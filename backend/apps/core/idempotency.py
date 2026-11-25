@@ -96,6 +96,13 @@ def run_idempotent(request, action: str, work):
     key = scoped_key(action, org.id, raw_key, request.user.id)
     body_hash = _body_hash(request)
 
+    # A row left by older code (key without the user in it, claimed before the work and
+    # saved after): honour it during a rolling deploy, so a retry is not run twice.
+    legacy = IdempotencyRecord.objects.filter(
+        user_id=request.user.id, key=scoped_key(action, org.id, raw_key)).first()
+    if legacy is not None and (legacy.expires_at > timezone.now() or legacy.response_status == 0):
+        return _replay(legacy, body_hash)
+
     for _attempt in range(2):
         with transaction.atomic():
             record = None

@@ -11,6 +11,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from apps.sales import refunds
 from apps.accounting.management.commands.repair_vat_input_account import Command as RepairVatCommand
 from apps.accounting.exceptions import PeriodLockedError
 from apps.accounting.models import (
@@ -400,7 +401,7 @@ class CogsNotSilentlyDroppedTests(TestCase):
         from apps.sales.services import SaleService
         self._unmap("cogs_account")
         inv = self._sell("credit")
-        SaleService.void_invoice(inv, self.user)
+        refunds.submit_void(inv, self.user, "entered_by_mistake", "Entered by mistake")["invoice"]
         self.assertEqual(bal(self.org, "4001"), ZERO)
         self.assertEqual(bal(self.org, "5001"), ZERO)
         self.assertEqual(bal(self.org, "1200"), ZERO)
@@ -408,7 +409,7 @@ class CogsNotSilentlyDroppedTests(TestCase):
     def test_voiding_a_normal_sale_reverses_revenue_and_cost(self):
         from apps.sales.services import SaleService
         inv = self._sell("credit")
-        SaleService.void_invoice(inv, self.user)
+        refunds.submit_void(inv, self.user, "entered_by_mistake", "Entered by mistake")["invoice"]
         self.assertEqual(bal(self.org, "4001"), ZERO)
         self.assertEqual(bal(self.org, "5001"), ZERO)
 

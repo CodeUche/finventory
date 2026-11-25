@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from django.test import override_settings
 
+from apps.customers.testing import give_store_credit
 from apps.accounting.models import FinancialPeriod, JournalEntry, JournalLine
 from apps.accounting.services import AccountingService, AccountMappingService
 from apps.customers.models import Customer
@@ -423,8 +424,7 @@ class StoreCreditLedgerTests(LedgerBase):
         p = Product.objects.create(
             organisation=self.org, sku="INC2", name="Inc2", product_type="service", cost_price=0,
             selling_price=1075, is_taxable=True, tax_class=self.vat, tax_type="inclusive")
-        self.customer.store_credit = D("300")
-        self.customer.save()
+        give_store_credit(self.customer, D("300"))
         inv = self.ok(items=[self.line(p, 1, "1075")], credit_applied="300", amount_paid="775")
         self.assertEqual((inv.status, inv.amount_due, inv.credit_applied), ("paid", D("0"), D("300")))
         self.assertEqual(self.entry_lines(self.entries("sale", inv.id)[0]), {
@@ -445,7 +445,7 @@ class VoidTests(LedgerBase):
                       items=[self.line(discount_percent="10")])       # net 1,800 VAT 135 total 1,935
         self.assertEqual((inv.discount_amount, inv.tax_amount, inv.total_amount),
                          (D("200"), D("135"), D("1935")))
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.zero_everywhere()
         self.assertEqual(self.on_hand(self.taxed), D("100"))
@@ -456,14 +456,14 @@ class VoidTests(LedgerBase):
     def test_void_with_shipping_mirrors_exactly(self):
         inv = self.ok(payment_method="credit", amount_paid="0", shipping_amount="300",
                       items=[self.line()])
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.zero_everywhere()
         self.assert_all_balanced()
 
     def test_void_partly_paid_invoice_refunds_the_payment(self):
         inv = self.sale(amount_paid="1000.00")
         self.pay(inv, 500)
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.zero_everywhere()
         self.assertEqual(sum(p.amount for p in inv.payments.all()), D("0"))
         self.assertEqual(inv.payments.filter(amount__lt=0).count(), 2)
@@ -473,7 +473,7 @@ class VoidTests(LedgerBase):
     def test_void_failure_is_not_swallowed(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
         with patch("apps.sales.ledger.void_invoice_entry", side_effect=ValueError("boom")):
-            res = self.api.post(f"{URL}{inv.id}/void/")
+            res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 422)
         inv.refresh_from_db()
         self.assertEqual(inv.status, "credit")                        # not voided
@@ -481,7 +481,7 @@ class VoidTests(LedgerBase):
 
     def test_void_unfulfilled_unpaid_deferred_invoice(self):
         inv = self.sale(defer_fulfillment=True, amount_paid="0")
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.zero_everywhere()
         self.assertEqual(self.on_hand(self.taxed), D("100"))
         self.assertEqual(StockMovement.objects.filter(organisation=self.org, movement_type="return_in").count(), 0)
@@ -491,7 +491,7 @@ class VoidTests(LedgerBase):
     def test_void_unfulfilled_paid_deferred_invoice_refunds_the_deposit(self):
         inv = self.sale(defer_fulfillment=True)
         self.assertEqual(inv.status, "paid")
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.zero_everywhere()
         self.assertEqual(inv.payments.filter(amount__lt=0).get().amount, D("-2150"))
@@ -499,29 +499,28 @@ class VoidTests(LedgerBase):
     def test_void_after_delivery_restocks_and_reverses_both_entries(self):
         inv = self.sale(defer_fulfillment=True, amount_paid="0")
         self.api.post(f"{URL}{inv.id}/fulfill/")
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.zero_everywhere()
         self.assertEqual(self.on_hand(self.taxed), D("100"))
 
     def test_paid_fulfil_now_invoice_still_cannot_be_voided(self):
         inv = self.sale()
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 422)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 422)
 
     def test_void_restores_store_credit(self):
-        self.customer.store_credit = D("300")
-        self.customer.save()
+        give_store_credit(self.customer, D("300"))
         inv = self.ok(items=[self.line()], credit_applied="300", amount_paid="0", payment_method="credit")
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.store_credit, D("0"))
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.store_credit, D("300"))
         self.assertEqual(self.customer.outstanding_balance, D("0"))
 
     def test_void_twice_is_refused(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
-        self.api.post(f"{URL}{inv.id}/void/")
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 422)
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 422)
         self.zero_everywhere()
 
     def test_delete_fulfilled_deferred_invoice_leaves_nothing_behind(self):

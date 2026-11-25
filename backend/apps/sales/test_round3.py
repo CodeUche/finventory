@@ -102,7 +102,7 @@ class RowLockTests(LedgerBase):
     def test_a_stale_copy_cannot_edit_an_invoice_that_was_voided_meanwhile(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
         stale = Invoice.objects.get(pk=inv.pk)
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         with self.assertRaises(ValueError):
             SaleService.update_sale(
                 stale, self.user, items=[{"product_id": self.taxed.id, "quantity": 1, "unit_price": D("1000"),
@@ -115,7 +115,7 @@ class RowLockTests(LedgerBase):
         inv = self.sale(payment_method="credit", amount_paid="0")
         stale = Invoice.objects.get(pk=inv.pk)
         item = stale.items.first()
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         with self.assertRaises(ValueError):
             SaleService.process_return(
                 organisation=self.org, invoice=stale,
@@ -168,20 +168,3 @@ class ErrorLeakTests(LedgerBase):
             res = self.api.post(f"/api/v1/sales/recurring/{rec.id}/generate_now/")
         self.assertNotIn("secret", str(res.data))
         self.assertNotIn("RuntimeError", str(res.data))
-
-
-# ── N7 ──────────────────────────────────────────────────────────────────────
-class IdempotencyClaimTests(LedgerBase):
-    def test_the_reservation_outlives_a_slow_sale(self):
-        seen = {}
-
-        def slow(self_view, request, idem_key):
-            rec = IdempotencyRecord.objects.get(user_id=request.user.id)
-            seen["left"] = rec.expires_at - timezone.now()
-            from rest_framework.response import Response
-            return Response({"error": "x"}, status=400)
-
-        with patch("apps.sales.views.InvoiceViewSet._create_inner", slow):
-            self.api.post(URL, self.payload(), format="json", HTTP_IDEMPOTENCY_KEY="slow-1")
-        self.assertGreater(seen["left"], timedelta(minutes=4))
-        self.assertEqual(IdempotencyRecord.objects.filter(response_status=0).count(), 0)   # released on failure

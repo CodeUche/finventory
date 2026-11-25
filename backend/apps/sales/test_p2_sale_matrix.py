@@ -360,7 +360,7 @@ class StockAndFulfilment(Base):
         self.assertEqual(self.on_hand(), D("8"))
 
     def _net_after_void(self, inv):
-        res = self.api.post(f"{URL}{inv.id}/void/", {"reason": "qa"}, format="json")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         inv.refresh_from_db()
         self.assertEqual(inv.status, "voided")
@@ -400,7 +400,7 @@ class StockAndFulfilment(Base):
 
     def test_a_paid_sale_cannot_be_voided_it_needs_a_return(self):
         inv = self.sell([self.line(qty="1")], "cash")
-        res = self.api.post(f"{URL}{inv.id}/void/", {"reason": "qa"}, format="json")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 422)
         self.assertIn("return", str(res.data).lower())
         self.assertEqual(self.on_hand(), D("9"))

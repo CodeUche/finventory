@@ -74,7 +74,7 @@ class VoidLockOrderTests(LedgerBase):
             return real(qs, *a, **k)
 
         with patch.object(QuerySet, "select_for_update", spy):
-            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.assertIn("Customer", order)
         self.assertIn("StockItem", order)
         self.assertLess(order.index("Customer"), order.index("StockItem"), order)

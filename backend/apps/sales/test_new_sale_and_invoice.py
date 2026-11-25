@@ -30,6 +30,7 @@ from apps.tax.models import TaxClass
 from apps.tenancy.models import EmailConfig, Membership
 from apps.tenancy.services import OrganisationService
 
+from apps.customers.testing import give_store_credit
 D = Decimal
 URL = "/api/v1/sales/invoices/"
 
@@ -279,8 +280,7 @@ class ProformaTests(Base):
         self.assertEqual((inv.amount_paid, inv.amount_due), (D("0"), D("2000")))
 
     def test_proforma_ignores_store_credit_and_credit_method(self):
-        self.customer.store_credit = D("500")
-        self.customer.save()
+        give_store_credit(self.customer, D("500"))
         inv = self.ok(is_proforma=True, payment_method="credit", credit_applied="500.00", amount_paid="0")
         self.assertEqual(inv.status, "proforma")
         self.customer.refresh_from_db()
@@ -395,7 +395,7 @@ class FulfilLaterTests(Base):
         """Regression: void restored stock that never left and posted a
         reversing journal for a sale that was never posted."""
         inv = self.ok(defer_fulfillment=True, amount_paid="0")
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(self.on_hand(), D("100"))                      # not 102
         self.assertEqual(StockMovement.objects.filter(
@@ -413,7 +413,7 @@ class FulfilLaterTests(Base):
         inv = self.ok(defer_fulfillment=True, amount_paid="0")
         self.api.post(f"{URL}{inv.id}/fulfill/")
         self.assertEqual(self.on_hand(), D("98"))
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.assertEqual(self.on_hand(), D("100"))
         self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="invoice_void").count(), 1)
 
@@ -436,8 +436,7 @@ class FulfilLaterTests(Base):
 class StoreCreditTests(Base):
     def setUp(self):
         super().setUp()
-        self.customer.store_credit = D("500")
-        self.customer.save()
+        give_store_credit(self.customer, D("500"))
 
     def test_store_credit_part_pays_and_is_deducted(self):
         inv = self.ok(credit_applied="500.00", amount_paid="1500.00")
@@ -455,8 +454,7 @@ class StoreCreditTests(Base):
         self.assertEqual(self.customer.store_credit, D("500"))
 
     def test_credit_covering_the_whole_invoice_is_clamped_to_the_total(self):
-        self.customer.store_credit = D("3000")
-        self.customer.save()
+        give_store_credit(self.customer, D("2500"))        # 500 from setUp + 2500 = 3000 in the ledger
         inv = self.ok(credit_applied="3000.00", amount_paid="0")
         self.assertEqual((inv.status, inv.credit_applied, inv.amount_due), ("paid", D("2000"), D("0")))
         self.customer.refresh_from_db()

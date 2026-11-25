@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 
 from django.test import override_settings
 
+from apps.customers.testing import give_store_credit
+from apps.sales import refunds
 from apps.accounting.models import Account, FinancialPeriod, JournalEntry
 from apps.core.models import AuditLog, IdempotencyRecord
 from apps.customers.models import Customer
@@ -43,8 +45,7 @@ LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 class StoreCreditDoubleSpendTests(LedgerBase):
     def setUp(self):
         super().setUp()
-        self.customer.store_credit = D("500")
-        self.customer.save()
+        give_store_credit(self.customer, D("500"))
 
     def _sale(self, customer_obj, credit):
         return SaleService.create_sale(
@@ -55,7 +56,8 @@ class StoreCreditDoubleSpendTests(LedgerBase):
 
     def test_a_stale_copy_of_the_customer_cannot_spend_credit_that_is_gone(self):
         stale = Customer.objects.get(pk=self.customer.pk)            # still shows 500
-        Customer.objects.filter(pk=self.customer.pk).update(store_credit=D("0"))   # another sale spent it
+        from apps.customers import store_credit as sc
+        sc._move(self.org, self.customer.pk, "spent", D("-500"), source_ref="another till")   # another sale spent it
         with self.assertRaises(ValueError):
             self._sale(stale, "500")
         self.customer.refresh_from_db()
@@ -64,15 +66,15 @@ class StoreCreditDoubleSpendTests(LedgerBase):
 
     def test_the_balance_is_reduced_from_the_stored_value_not_the_callers_copy(self):
         stale = Customer.objects.get(pk=self.customer.pk)            # shows 500
-        Customer.objects.filter(pk=self.customer.pk).update(store_credit=D("800"))
+        give_store_credit(self.customer, D("300"))                   # now 800 in the ledger
         self._sale(stale, "300")
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.store_credit, D("500"))       # 800 - 300, not 500 - 300
 
     def test_void_gives_the_credit_back_on_top_of_the_current_balance(self):
         inv = self._sale(Customer.objects.get(pk=self.customer.pk), "300")     # 500 -> 200
-        Customer.objects.filter(pk=self.customer.pk).update(store_credit=D("1000"))
-        SaleService.void_invoice(inv, voided_by=self.user)
+        give_store_credit(self.customer, D("800"))                   # 200 -> 1000 in the ledger
+        refunds.submit_void(inv, self.user, "entered_by_mistake", "Entered by mistake")["invoice"]
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.store_credit, D("1300"))
 
@@ -96,7 +98,7 @@ class ReturnOnDeadInvoiceTests(LedgerBase):
 
     def test_no_return_after_void(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         stock = self.on_hand(self.taxed)
         res = self._return(inv)
         self.assertEqual(res.status_code, 422)
@@ -222,7 +224,7 @@ class GatewayMoneyThatCannotBeAppliedTests(LedgerBase):
                             channel="bank_transfer", raw={"id": event_id})
 
     def test_payment_for_a_voided_invoice_is_parked_not_applied_and_does_not_raise(self):
-        self.api.post(f"{URL}{self.inv.id}/void/")
+        self.api.post(f"{URL}{self.inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         outcome = PaymentService.settle(self.org, "paystack", self.event())
         self.assertIn("needs review", outcome)
         self.assertEqual(SalePayment.objects.filter(invoice=self.inv, amount__gt=0).count(), 0)
@@ -233,14 +235,14 @@ class GatewayMoneyThatCannotBeAppliedTests(LedgerBase):
         va = VirtualAccount.objects.create(
             organisation=self.org, invoice=self.inv, provider="paystack", reference="VA-1",
             account_number="0123456789", amount=D("1000"))
-        self.api.post(f"{URL}{self.inv.id}/void/")
+        self.api.post(f"{URL}{self.inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.link.refresh_from_db()
         va.refresh_from_db()
         self.assertEqual(self.link.status, PaymentLink.CANCELLED)
         self.assertEqual(va.status, VirtualAccount.CANCELLED)
 
     def test_a_new_pay_link_cannot_be_made_for_a_voided_invoice(self):
-        self.api.post(f"{URL}{self.inv.id}/void/")
+        self.api.post(f"{URL}{self.inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         inv = Invoice.objects.get(pk=self.inv.pk)
         with self.assertRaises(PaymentProviderError):
             PaymentService.create_payment_link(inv, config=MagicMock(allow_card=True))
@@ -469,7 +471,7 @@ class WhtOnVoidTests(LedgerBase):
         inv = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
         self.pay(inv, 1000)
         self.assertEqual(self.wht(), 1)
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.assertEqual(self.wht(), 0)
 
     def test_delete_withdraws_the_wht_records(self):
@@ -482,7 +484,7 @@ class WhtOnVoidTests(LedgerBase):
         inv = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
         self.pay(inv, 1000)
         WHTTransaction.objects.filter(organisation=self.org).update(status="remitted")
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(self.wht(), 1)
 
     def test_another_invoices_wht_is_not_touched(self):
@@ -490,5 +492,5 @@ class WhtOnVoidTests(LedgerBase):
         b = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
         self.pay(a, 500)
         self.pay(b, 700)
-        self.api.post(f"{URL}{a.id}/void/")
+        self.api.post(f"{URL}{a.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual([t.gross_amount for t in WHTTransaction.objects.filter(organisation=self.org)], [D("700")])

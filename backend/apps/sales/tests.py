@@ -225,7 +225,7 @@ class InvoicePaymentTests(TestCase):
 
     def test_void_invoice(self):
         inv_id = self._create_unpaid_invoice()
-        res = self.client.post(f"/api/v1/sales/invoices/{inv_id}/void/")
+        res = self.client.post(f"/api/v1/sales/invoices/{inv_id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertIn(res.status_code, [200, 204])
 
 

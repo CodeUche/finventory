@@ -181,7 +181,7 @@ class FulfilLaterTests(PnlBase):
 
     def test_voided_sale_is_out(self):
         inv = self.sale(defer_fulfillment=True, amount_paid="0")
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         p = self.pnl()
         self.assertEqual((p["revenue"]["gross_sales"], p["net_profit"]), (D("0"), D("0")))
         self.assertEqual(p["ledger_reconciliation"]["difference"], D("0"))
