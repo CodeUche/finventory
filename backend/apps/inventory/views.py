@@ -5,6 +5,7 @@ import logging
 import django_filters
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -995,13 +996,26 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     filterset_fields = ["product", "warehouse", "movement_type"]
     ordering_fields = ["created_at"]
 
+    @action(detail=False, methods=["get"], url_path="reasons")
+    def reasons(self, request):
+        """GET /api/v1/inventory/movements/reasons/ - the reason codes for a stock
+        adjustment, and which of them are casualty losses (own P&L line)."""
+        from . import stock_reasons
+        return Response({"results": stock_reasons.options(), "note_min_chars": stock_reasons.CASUALTY_NOTE_MIN_CHARS})
+
     @action(
         detail=False,
         methods=["post"],
         permission_classes=[IsAuthenticated, IsManager, _ModAccess_inventory],
+        parser_classes=[JSONParser, MultiPartParser, FormParser],
     )
     def adjust(self, request):
-        """POST /api/v1/inventory/movements/adjust/ — Manual stock adjustment."""
+        """POST /api/v1/inventory/movements/adjust/ — Manual stock adjustment.
+
+        JSON, or multipart when a casualty write-off carries its report. The caller
+        is a manager or above (permission class), which is the approval casualty
+        write-offs need. The reply carries `shrinkage_warning` when this month's
+        ordinary stock losses are unusually high."""
         serializer = StockAdjustmentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
@@ -1021,8 +1035,18 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 quantity=d["quantity"],
                 reason=d["reason"],
                 created_by=request.user,
+                reason_code=d.get("reason_code", ""),
+                approved_by=request.user,
+                attachment=d.get("attachment"),
             )
-            return Response(StockMovementSerializer(movement).data, status=201)
+            data = dict(StockMovementSerializer(movement).data)
+            try:
+                warning = InventoryService.shrinkage_warning(org)
+            except Exception:  # a warning must never undo a stock count
+                warning = None
+            if warning:
+                data["shrinkage_warning"] = warning
+            return Response(data, status=201)
         except ValueError as e:
             return Response({"error": str(e)}, status=422)
 
