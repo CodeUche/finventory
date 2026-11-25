@@ -138,8 +138,10 @@ def run_daily(organisation, run_date=None):
     newly_failing = []
     results = run_checks(organisation)
     for r in results:
+        # "new failure" = not already failing as of the last recorded run (today's own
+        # earlier run counts, so running twice in a day does not alert twice)
         prev = ControlCheckRun.objects.filter(
-            organisation=organisation, check_key=r["key"], run_date__lt=run_date).order_by("-run_date").first()
+            organisation=organisation, check_key=r["key"], run_date__lte=run_date).order_by("-run_date").first()
         row, created = ControlCheckRun.objects.update_or_create(
             organisation=organisation, check_key=r["key"], run_date=run_date,
             defaults=dict(label=r["label"], control_balance=r["control"], subledger_balance=r["subledger"],

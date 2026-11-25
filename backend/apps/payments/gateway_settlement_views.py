@@ -99,4 +99,5 @@ class GatewaySettlementViewSet(TenantFilterMixin, viewsets.ViewSet):
         except (ValueError, DjangoValidationError, PeriodLockedError, GLAccountNotConfigured) as exc:
             msg = exc.messages[0] if isinstance(exc, DjangoValidationError) else str(exc)
             return Response({"error": msg}, status=422)
+        s.refresh_from_db()
         return Response(settlement_row(s), status=201)
