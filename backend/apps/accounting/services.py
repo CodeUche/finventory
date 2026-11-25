@@ -2093,84 +2093,126 @@ class AccountingService:
     @staticmethod
     def post_bill_approved_journal(organisation, bill, user=None):
         """
-        DR Expense (net) + DR 1500 Fixed Assets (capitalised lines, net) + DR 1400
-        Input VAT → CR Accounts Payable (gross).
+        The supplier bill reaches the ledger, line by line (0.4.3):
 
-        Bill lines flagged capitalise=True redirect their VAT-exclusive share from the
-        expense account to Fixed Assets (1500) and create a FixedAsset register record
-        on approval. The split is proportional to line_total so the entry stays balanced
-        regardless of whether line totals are VAT-inclusive or exclusive.
+            DR cost of each line (inventory / expense / fixed asset)   net
+            DR the SAME cost account for VAT that is NOT claimable     (added to that line's cost)
+            DR 1400 Input VAT                                          claimable VAT only
+            CR Accounts Payable                                        gross
+
+        Whether a line's VAT is claimable is decided by apps/tax/input_vat.py (supplier VAT
+        status, the business being VAT registered, a hand-made "VAT claimable?" flag with a reason
+        code). The decision is stored on the line, so the VAT worksheet reads exactly what was
+        booked here. The "share used for taxable supplies" % is NOT applied here (worksheet only).
+
+        A line that bills goods already received on a purchase order (``po_item``) clears Goods
+        Received Not Invoiced instead of going to cost again:
+
+            DR GRNI (what the receipt posted)    DR/CR Inventory (price difference)
+            DR 1400 Input VAT (or Inventory if not claimable)    CR Accounts Payable
+
+        Lines flagged capitalise=True go to Fixed Assets (1500) and create a FixedAsset register
+        record. Stocked lines (physical product on a manual bill) go to Inventory and the stock is
+        received at cost including any VAT that was added to cost.
         """
-        zero     = Decimal('0')
-        total    = Decimal(str(bill.total_amount))
-        vat      = Decimal(str(bill.tax_amount or 0))
-        net_cost = total - vat
+        from apps.tax import input_vat
+        from apps.accounting.foundation_accounts import grni_account
+        zero = Decimal('0')
+        total = Decimal(str(bill.total_amount)).quantize(Decimal('0.01'))
 
-        expense_acct  = AccountMappingService.resolve(organisation, 'general_expense_account')
-        ap_acct       = AccountingService._resolve_party_account(
+        expense_acct = AccountMappingService.resolve(organisation, 'general_expense_account')
+        ap_acct = AccountingService._resolve_party_account(
             organisation, bill.supplier, 'payable_account', 'accounts_payable', '2001')
-        # ONE mapping for Input VAT: the same account PO receipts, PO->bill
-        # conversions and purchase returns use. (This used to hard-code 1400
-        # while those flows used the mapped account, which could be 1300.)
-        input_vat_acct = AccountMappingService.resolve(organisation, 'vat_input_account') if vat > 0 else None
 
-        # Split the net cost between capitalised lines (→ 1500) and expenses.
-        items = list(bill.items.select_related('product').all())
-        capital_items = [it for it in items if getattr(it, 'capitalise', False)]
+        items = list(bill.items.select_related('product', 'po_item').all())
+        splits = input_vat.split_bill(organisation, bill, items)
+        vat_sum = sum((s.vat for s in splits), zero)
+        claimable_total = sum((s.claimable for s in splits), zero)
+        # ONE mapping for Input VAT: the same account PO receipts and purchase returns use.
+        input_vat_acct = AccountMappingService.resolve(organisation, 'vat_input_account') if claimable_total > 0 else None
+        net_cost = total - vat_sum
+
+        # Net value of each line: net_cost shared by line value; the last line takes the rounding.
         all_lines_total = sum((Decimal(str(it.line_total or 0)) for it in items), zero)
-        capital_lines_total = sum((Decimal(str(it.line_total or 0)) for it in capital_items), zero)
+        nets = []
+        running = zero
+        for pos, it in enumerate(items):
+            if all_lines_total <= 0:
+                nets.append(net_cost if pos == 0 else zero)
+            elif pos == len(items) - 1:
+                nets.append(net_cost - running)
+            else:
+                n = (net_cost * Decimal(str(it.line_total or 0)) / all_lines_total).quantize(Decimal('0.01'))
+                nets.append(n)
+                running += n
+        if not items:
+            nets = [net_cost]
 
-        fa_acct = AccountingService._get_account_by_code(organisation, '1500') if capital_items else None
-        capital_net = zero
-        if fa_acct and capital_lines_total > 0 and all_lines_total > 0:
-            capital_net = (net_cost * capital_lines_total / all_lines_total).quantize(Decimal('0.01'))
-            capital_net = min(capital_net, net_cost)
-
-        # Stocked lines: a manual bill line linked to a stock-tracked (physical)
-        # product is goods bought for resale. It goes to Inventory (the product's
-        # own account, its item-class default, else the mapped inventory account),
-        # NOT to expense, and the stock is received below. A bill raised from a
-        # purchase order never does this: the PO's own receipt already booked and
-        # received the goods. Capitalised lines stay capitalised.
-        stock_items = []
-        if not bill.source_purchase_order_id:
-            stock_items = [
-                it for it in items
-                if it.product_id and it.product.product_type == 'physical'
-                and not getattr(it, 'capitalise', False)
-            ]
-        stock_buckets = {}          # inventory account id -> [account, net]
-        stock_net = zero
-        stock_item_net = {}         # item id -> net share (for the stock cost)
+        fa_acct = AccountingService._get_account_by_code(organisation, '1500') \
+            if any(getattr(it, 'capitalise', False) for it in items) else None
+        mapped_inventory = None
+        class_defaults = None
         warehouse = None
-        if stock_items and all_lines_total > 0:
-            warehouse = AccountingService.default_receiving_warehouse(organisation)
-            class_defaults = AccountMappingService.get_item_class_defaults(organisation)
-            mapped_inventory = AccountMappingService.resolve(organisation, 'inventory_account')
-            for it in stock_items:
-                share = (net_cost * Decimal(str(it.line_total or 0)) / all_lines_total).quantize(Decimal('0.01'))
-                share = min(share, net_cost - capital_net - stock_net)
-                if share <= 0:
-                    continue
-                row = class_defaults.get(it.product.product_type)
+        buckets = {}                  # account id -> [account, debit, credit]
+
+        def _add(acct, debit=zero, credit=zero):
+            slot = buckets.setdefault(acct.id, [acct, zero, zero])
+            slot[1] += debit
+            slot[2] += credit
+
+        stock_receipts = []           # (item, cost to receive the stock at)
+        capital_regs = []             # (item, cost, claimable vat)
+        grni_lines = []               # (item, grni cleared, price difference + cost-added VAT)
+        for it, net, sp in zip(items if items else [None], nets, splits):
+            to_cost = sp.to_cost
+            if it is not None and it.po_item_id and it.po_quantity:
+                # Goods already received on a PO: clear GRNI, book only the price difference and VAT.
+                if mapped_inventory is None:
+                    mapped_inventory = AccountMappingService.resolve(organisation, 'inventory_account')
+                cleared = Decimal(str(it.grni_cleared or 0))
+                diff = net - cleared
+                _add(grni_account(organisation), debit=cleared)
+                if diff > 0:
+                    _add(mapped_inventory, debit=diff)
+                elif diff < 0:
+                    _add(mapped_inventory, credit=-diff)
+                if to_cost > 0:
+                    _add(mapped_inventory, debit=to_cost)
+                grni_lines.append((it, diff + to_cost))
+                continue
+            if it is not None and getattr(it, 'capitalise', False) and fa_acct is not None and net + to_cost > 0:
+                _add(fa_acct, debit=net + to_cost)
+                capital_regs.append((it, net + to_cost, sp.claimable))
+                continue
+            if it is not None and not bill.source_purchase_order_id and it.product_id \
+                    and it.product.product_type == 'physical' and not getattr(it, 'capitalise', False) and net > 0:
+                if mapped_inventory is None:
+                    mapped_inventory = AccountMappingService.resolve(organisation, 'inventory_account')
+                    class_defaults = AccountMappingService.get_item_class_defaults(organisation)
+                row = (class_defaults or {}).get(it.product.product_type)
                 inv_acct = it.product.inventory_account or (getattr(row, 'inventory_account', None) if row else None) \
                     or mapped_inventory
-                slot = stock_buckets.setdefault(inv_acct.id, [inv_acct, zero])
-                slot[1] += share
-                stock_net += share
-                stock_item_net[it.id] = share
-        expense_net = net_cost - capital_net - stock_net
+                _add(inv_acct, debit=net + to_cost)
+                stock_receipts.append((it, net + to_cost))
+                continue
+            _add(expense_acct, debit=net + to_cost)
+        if claimable_total > 0:
+            _add(input_vat_acct, debit=claimable_total)
 
         lines = []
-        if expense_net > 0:
-            lines.append((expense_acct, expense_net, zero))   # DR Expense (VAT-exclusive)
-        for inv_acct, amt in stock_buckets.values():
-            lines.append((inv_acct, amt, zero))                # DR Inventory (stocked lines)
-        if capital_net > 0:
-            lines.append((fa_acct, capital_net, zero))         # DR Fixed Assets (capitalised)
-        if vat > 0:
-            lines.append((input_vat_acct, vat, zero))          # DR Input VAT Receivable
-        lines.append((ap_acct, zero, total))                   # CR Accounts Payable (gross)
+        for acct, debit, credit in buckets.values():
+            # A price difference can be a credit on a line that is otherwise debit: net them per account.
+            if debit > credit:
+                lines.append((acct, debit - credit, zero))
+            elif credit > debit:
+                lines.append((acct, zero, credit - debit))
+        lines.append((ap_acct, zero, net_cost + vat_sum))      # CR Accounts Payable (gross)
+
+        if stock_receipts:
+            warehouse = AccountingService.default_receiving_warehouse(organisation)
+
+        existed = JournalEntry.objects.filter(
+            organisation=organisation, source_type='bill_approved', source_ref=str(bill.id)).exists()
 
         # Journal and stock receipt succeed or fail together.
         with transaction.atomic():
@@ -2181,22 +2223,23 @@ class AccountingService:
                 source_type='bill_approved',
                 source_ref=str(bill.id),
             )
-            for it in stock_items:
-                if it.id in stock_item_net:
-                    AccountingService._receive_bill_line_stock(
-                        organisation, bill, it, stock_item_net[it.id], warehouse, user)
+            for it, cost in stock_receipts:
+                AccountingService._receive_bill_line_stock(organisation, bill, it, cost, warehouse, user)
+            if not existed:
+                # Only the first posting stores the decision and adjusts stock cost: a retry
+                # must not re-decide (supplier status may have changed since it was booked).
+                if grni_lines:
+                    from apps.purchases.services import add_cost_to_received_stock
+                    for it, extra in grni_lines:
+                        if extra:
+                            add_cost_to_received_stock(it.po_item, extra)
+                input_vat.persist_split(bill, splits)
 
         # Register the FixedAsset(s) for capitalised lines (idempotent; no separate JE).
-        if capital_net > 0 and all_lines_total > 0:
-            for it in capital_items:
-                line_total = Decimal(str(it.line_total or 0))
-                if line_total <= 0:
-                    continue
-                net_share = (net_cost * line_total / all_lines_total).quantize(Decimal('0.01'))
-                vat_share = (vat * line_total / all_lines_total).quantize(Decimal('0.01')) if vat > 0 else zero
-                CapitalisationService.register_asset_for_bill_line(
-                    organisation, bill, it, net_share=net_share, vat_share=vat_share, created_by=user,
-                )
+        for it, cost, claimed in capital_regs:
+            CapitalisationService.register_asset_for_bill_line(
+                organisation, bill, it, net_share=cost, vat_share=claimed, created_by=user,
+            )
 
         return entry
 
@@ -2310,10 +2353,22 @@ class AccountingService:
         )
 
     @staticmethod
-    def post_bill_payment_journal(organisation, bill, payment, user=None):
-        """DR Accounts Payable → CR Bank/Cash."""
+    def post_bill_payment_journal(organisation, bill, payment, user=None, wht_amount=None):
+        """DR Accounts Payable (what the payment settles) -> CR Bank/Cash (what leaves the bank).
+
+        With withholding tax (we withhold from the supplier): the bank gets only the NET amount and the
+        tax withheld is a liability until it is paid over by the 21st:
+            DR Accounts Payable (gross)   CR Bank (net)   CR WHT Payable (tax withheld)
+        ``wht_amount`` defaults to the payment's own WHT deduction, when it has one."""
         zero = Decimal('0')
         amount = Decimal(str(payment.amount))
+        if wht_amount is None:
+            ded = getattr(payment, 'wht_deduction', None) if getattr(payment, 'pk', None) else None
+            try:
+                wht_amount = Decimal(str(ded.wht_amount)) if ded is not None else zero
+            except Exception:
+                wht_amount = zero
+        wht_amount = Decimal(str(wht_amount or 0))
 
         ap_acct = AccountingService._resolve_party_account(
             organisation, bill.supplier, 'payable_account', 'accounts_payable', '2001')
@@ -2324,8 +2379,11 @@ class AccountingService:
 
         lines = [
             (ap_acct, amount, zero),
-            (bank_acct, zero, amount),
+            (bank_acct, zero, amount - wht_amount),
         ]
+        if wht_amount > 0:
+            from .foundation_accounts import wht_payable_account
+            lines.append((wht_payable_account(organisation), zero, wht_amount))
         return AccountingService.post_journal_entry(
             organisation, f"Bill payment {bill.bill_number}", payment.payment_date,
             lines, user,
@@ -3060,9 +3118,14 @@ class AccountingService:
             'till', 'id', 'closed_at', 'cash_variance',
         )
 
+        # Goods that arrived but the supplier has not invoiced (WP-B): no VAT is booked until the invoice.
+        from apps.purchases.services import PurchaseInvoiceService
+        received_not_invoiced = PurchaseInvoiceService.received_not_invoiced(organisation)
+
         return {
             'summary': summary,
             'failures': failures,
+            'received_not_invoiced': received_not_invoiced,
             'cogs_missing_invoices': AccountingService.cogs_missing_count(organisation),
             'reconciliations': AccountingService.gl_health_reconciliations(organisation),
         }
@@ -3317,11 +3380,11 @@ class AccountingService:
         elif model_name == 'bill':
             from apps.bills.models import Bill
             obj = Bill.objects.get(id=object_id, organisation=organisation)
-            if obj.source_purchase_order_id:
-                # A bill raised from a purchase order is booked by the PO's own
-                # journal (goods received / converted to bill). Re-posting it as a
-                # normal approved bill would debit General Expense and claim the
-                # input VAT a second time. Retry the PO journal instead.
+            if obj.source_purchase_order_id and obj.source_purchase_order.billed_before_receipt:
+                # A bill made by "Convert to bill" before the goods arrived is booked by the PO's own
+                # journal. Re-posting it as a normal approved bill would book the cost twice.
+                # Retry the PO journal instead. (A bill recorded from the supplier's invoice for goods
+                # already received posts as a normal bill: it clears Goods Received Not Invoiced.)
                 from apps.purchases.services import retry_po_bill_journal
                 success, err = safe_post_gl(
                     retry_po_bill_journal, obj, user, model_instance=obj,

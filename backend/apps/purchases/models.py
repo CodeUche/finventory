@@ -60,6 +60,11 @@ class PurchaseOrder(TenantAwareModel):
     # goods-in-transit clearing account into Inventory. See
     # PurchaseService.convert_to_bill / _upsert_bill_for_po.
     billed_before_receipt = models.BooleanField(default=False)
+    # Goods Received Not Invoiced (GRNI). Each receipt posts DR Inventory / CR GRNI at net value, with
+    # no VAT. The supplier's bill later clears it. Outstanding = received - billed.
+    grni_value_received = MoneyField(default=0, db_default=0)
+    grni_value_billed = MoneyField(default=0, db_default=0)
+    first_receipt_date = models.DateField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="purchase_orders"
     )
@@ -69,6 +74,11 @@ class PurchaseOrder(TenantAwareModel):
 
     def __str__(self):
         return self.po_number
+
+    @property
+    def grni_outstanding(self):
+        """Value received but not yet invoiced by the supplier (net, no VAT)."""
+        return (self.grni_value_received or 0) - (self.grni_value_billed or 0)
 
     @classmethod
     def generate_number(cls, organisation):
@@ -114,6 +124,8 @@ class PurchaseOrderItem(TenantAwareModel):
     )
     quantity_ordered = models.DecimalField(max_digits=12, decimal_places=2)
     quantity_received = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # How much of the received quantity the supplier has invoiced (bill lines that clear GRNI).
+    quantity_billed = models.DecimalField(max_digits=12, decimal_places=2, default=0, db_default=0)
     unit_cost = MoneyField()
     discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     discount_amount = MoneyField(default=0)
@@ -132,6 +144,11 @@ class PurchaseOrderItem(TenantAwareModel):
 
     def __str__(self):
         return f"{self.product.sku} × {self.quantity_ordered}"
+
+    @property
+    def quantity_not_invoiced(self):
+        """Received but not yet on a supplier bill."""
+        return max(self.quantity_received - self.quantity_billed, 0)
 
     @property
     def is_fully_received(self) -> bool:

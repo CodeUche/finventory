@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -65,6 +66,21 @@ class BillFolderViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             'children': BillFolderSerializer(children, many=True).data,
             'bills': BillSerializer(bills, many=True).data,
         })
+
+
+def _copy_vat_fields(item, entry):
+    """Carry a line's VAT inputs (amount, claimable?, reason) from the request into the service dict."""
+    if item.get('vat_amount') is not None:
+        entry['vat_amount'] = item['vat_amount']
+    if 'vat_claimable' in item:
+        entry['vat_claimable'] = item['vat_claimable']
+    if item.get('vat_reason'):
+        entry['vat_reason'] = item['vat_reason']
+
+
+def wht_service_tin_ok(supplier):
+    from apps.suppliers import tin as tin_helpers
+    return tin_helpers.has_valid_tin(supplier)
 
 
 class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
@@ -155,6 +171,7 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 entry['capitalise'] = True
                 entry['asset_category'] = item.get('asset_category', '')
                 entry['useful_life_years'] = item.get('useful_life_years')
+            _copy_vat_fields(item, entry)
             items_data.append(entry)
         bill_data = {
             'supplier': supplier,
@@ -279,6 +296,7 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 entry['capitalise'] = True
                 entry['asset_category'] = item.get('asset_category', '')
                 entry['useful_life_years'] = item.get('useful_life_years')
+            _copy_vat_fields(item, entry)
             items_data.append(entry)
 
         bill_data = {
@@ -334,7 +352,7 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             payment = BillService.record_payment(
                 bill, d['amount'], d['payment_date'], d['method'],
                 d.get('reference', ''), d.get('notes', ''), request.user,
-                wht_rate_id=d.get('wht_rate_id'),
+                wht_payment_type=(d.get('wht_payment_type') or None),
             )
         except ValueError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -361,6 +379,69 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             pass
 
         return Response(BillSerializer(bill).data)
+
+    @action(detail=True, methods=['post'], url_path='wht-preview')
+    def wht_preview(self, request, pk=None):
+        """POST /bills/{id}/wht-preview/ {amount, payment_type, payment_date?}
+        What a payment would look like if we withhold tax: the rate (from the schedule), the base (the
+        payment WITHOUT VAT), the tax and the cash that leaves the bank. Nothing is saved."""
+        from datetime import date as _date
+        from apps.tax import wht as wht_service
+        bill = self.get_object()
+        try:
+            amount = Decimal(str(request.data.get('amount')))
+            if amount <= 0:
+                raise ValueError
+        except Exception:
+            return Response({'error': 'Enter the amount to pay.'}, status=status.HTTP_400_BAD_REQUEST)
+        ptype = (request.data.get('payment_type') or '').strip()
+        if not ptype:
+            return Response({'error': 'Choose the kind of payment.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            on = _date.fromisoformat(str(request.data.get('payment_date') or timezone.localdate()))
+            c = wht_service.preview_for_payment(bill, amount, ptype, on)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'payment_type': ptype, 'payment_type_label': c['payment_type_label'],
+            'scheduled_rate_percent': str(c['scheduled_rate_percent']), 'rate_percent': str(c['rate_percent']),
+            'base_amount': str(c['base_amount']), 'wht_amount': str(c['wht_amount']),
+            'gross_paid': str(c['gross_paid']), 'net_paid': str(c['net_paid']),
+            'note': c['note'], 'exempt': c['exempt'], 'doubled': c['doubled'], 'due_date': str(c['due_date']),
+            'supplier_tin_valid': bool(wht_service_tin_ok(bill.supplier)),
+        })
+
+    @action(detail=False, methods=['post'], url_path='vat-preview')
+    def vat_preview(self, request):
+        """POST /bills/vat-preview/ {supplier, reference?, vat_treatment?, items:[{line_total|quantity+unit_cost,
+        vat_amount?, vat_claimable?, vat_reason?}]}
+        The default answer to "VAT claimable?" for each line, and the warnings, before the bill is saved."""
+        from apps.tax import input_vat
+        org = self._get_organisation()
+        supplier = None
+        if request.data.get('supplier'):
+            supplier = Supplier.objects.filter(id=request.data['supplier'], organisation=org).first()
+        registered = bool(org.charges_vat)
+        rows, warnings = [], []
+        ref = request.data.get('reference') or ''
+        for it in (request.data.get('items') or [])[:200]:
+            claimable = it.get('vat_claimable', None)
+            d = input_vat.decide(registered, supplier, reference=ref,
+                                 bill_treatment=request.data.get('vat_treatment') or 'standard',
+                                 line_claimable=claimable if claimable in (True, False) else None,
+                                 line_reason=it.get('vat_reason') or '')
+            rows.append({'claimable': d.claimable, 'reason_code': d.code, 'reason_text': d.text,
+                         'confirmation': d.confirmation, 'added_to_cost': not d.claimable})
+        if supplier is not None:
+            if supplier.vat_registered == 'no':
+                warnings.append("This supplier is marked as not VAT registered. If the bill shows VAT, that VAT is "
+                                "not valid input VAT and the whole amount is booked as cost.")
+            elif supplier.vat_registered == 'unknown':
+                warnings.append("We do not know if this supplier is VAT registered. The VAT counts only if the bill "
+                                "carries the supplier tax ID and the supplier invoice reference.")
+        if not registered:
+            warnings.append("Your business is not marked as registered for VAT, so no input VAT is claimed.")
+        return Response({'lines': rows, 'warnings': warnings, 'reasons': input_vat.USER_REASONS})
 
     @action(detail=True, methods=['post'])
     def void(self, request, pk=None):

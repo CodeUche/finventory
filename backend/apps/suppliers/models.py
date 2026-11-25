@@ -20,6 +20,19 @@ class Supplier(TenantAwareModel):
     VAT_YES = 'yes'; VAT_NO = 'no'; VAT_UNKNOWN = 'unknown'
     VAT_REGISTERED_CHOICES = [(VAT_YES, 'Yes'), (VAT_NO, 'No'), (VAT_UNKNOWN, 'Not known')]
     vat_registered = models.CharField(max_length=7, choices=VAT_REGISTERED_CHOICES, default=VAT_UNKNOWN, db_default='unknown')
+    # TIN checks. No lookup service is relied on: a person checks the TIN on the tax
+    # authority's website and records the date here (see apps/suppliers/tin.py).
+    tin_verified_on = models.DateField(null=True, blank=True)
+    tin_verified_by = models.ForeignKey(
+        'authentication.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    # Why the VAT status was set by hand (the manual override of the conservative rule).
+    vat_status_reason = models.CharField(max_length=300, blank=True, default='', db_default='')
+    # Withholding tax: who we are paying (rates differ for companies and individuals)
+    # and the kind of payment we usually make to them (a code from the WHT schedule).
+    PAYEE_COMPANY = 'company'; PAYEE_INDIVIDUAL = 'individual'
+    PAYEE_CHOICES = [(PAYEE_COMPANY, 'Company'), (PAYEE_INDIVIDUAL, 'Individual')]
+    payee_type = models.CharField(max_length=10, choices=PAYEE_CHOICES, default=PAYEE_COMPANY, db_default='company')
+    wht_payment_type = models.CharField(max_length=30, blank=True, default='', db_default='')
     payment_terms_days = models.PositiveSmallIntegerField(default=30)
     notes = models.TextField(blank=True)
     # Take-on opening balance at migration into Audity. Signed: positive = we owe

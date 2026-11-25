@@ -224,12 +224,19 @@ class ZeroRatedAndInputTests(VatBase):
             po_number=f"PO-T-{next(_seq)}", order_date=date(2025, 10, 1), created_by=self.user,
         )
 
-    def test_po_origin_received_bill_is_a_memo_not_a_claim(self):
-        self.bill(date(2025, 10, 3), "500", status="received", source_purchase_order=self._po())
+    def test_goods_received_not_invoiced_is_a_memo_not_a_claim(self):
+        # No bill exists for goods that were received before the supplier's invoice: no VAT is booked,
+        # and the worksheet shows only a memo (the order's VAT rate on the value not yet invoiced).
+        po = self._po()
+        po.subtotal, po.tax_amount, po.total_amount = D("10000"), D("750"), D("10750")
+        po.grni_value_received, po.first_receipt_date = D("10000"), date(2025, 10, 3)
+        po.save()
         v = self.vat()
         self.assertEqual(v["input_vat_recoverable"], D("0"))
-        self.assertEqual(v["input_vat_awaiting_supplier_invoice"], D("500.00"))
+        self.assertEqual(v["input_vat_awaiting_supplier_invoice"], D("750.00"))
         self.assertEqual(v["input_vat_irrecoverable"], D("0"))
+        self.assertEqual(v["flags"]["goods_received_not_invoiced"], 1)
+        self.assertEqual(v["goods_received_not_invoiced"][0]["value_not_invoiced"], D("10000"))
 
     def test_purchase_return_reduces_input_vat_in_period_issued(self):
         from apps.purchases.models import PurchaseReturn

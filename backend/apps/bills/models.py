@@ -71,6 +71,10 @@ class Bill(TenantAwareModel):
         ('other', 'Other'),
     ]
     vat_not_claimable_reason = models.CharField(max_length=20, choices=NOT_CLAIMABLE_CHOICES, blank=True, default='', db_default='')
+    # True once the bill journal has posted with a per-line VAT split (claimable VAT to Input VAT,
+    # the rest added to each line's cost). The VAT worksheet then reads what was BOOKED, so it and
+    # the ledger always agree (see apps/tax/input_vat.py).
+    vat_split_booked = models.BooleanField(default=False, db_default=False)
     total_amount = MoneyField(default=0)
     amount_paid = MoneyField(default=0)
     amount_due = MoneyField(default=0)
@@ -137,6 +141,27 @@ class BillItem(TenantAwareModel):
     capitalise = models.BooleanField(default=False)
     asset_category = models.CharField(max_length=20, blank=True, default='')
     useful_life_years = models.PositiveIntegerField(null=True, blank=True)
+    # Input VAT on this line. 0 on older bills, where the bill's single VAT figure is spread over the
+    # lines instead (apps/tax/input_vat.py line_vat_amounts).
+    vat_amount = MoneyField(default=0, db_default=0)
+    # "VAT claimable?" chosen by the person: None = let Audity decide (supplier VAT status and the
+    # other rules), False = not claimable (add it to this line's cost), True = claimable.
+    vat_claimable = models.BooleanField(null=True, blank=True)
+    # Why, as a code from apps.tax.input_vat.REASON_LABELS (private_use, exempt, ...).
+    vat_reason = models.CharField(max_length=30, blank=True, default='', db_default='')
+    # What was actually booked when the bill journal posted (the final decision, kept for the worksheet).
+    vat_claimed = MoneyField(default=0, db_default=0)       # went to Input VAT
+    vat_to_cost = MoneyField(default=0, db_default=0)       # added to this line's own cost
+    vat_decision_code = models.CharField(max_length=30, blank=True, default='', db_default='')
+    vat_decision_text = models.CharField(max_length=300, blank=True, default='', db_default='')
+    # A line that bills goods already received on a purchase order (clears Goods Received Not Invoiced).
+    po_item = models.ForeignKey(
+        'purchases.PurchaseOrderItem', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='bill_items',
+    )
+    po_quantity = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # GRNI cleared by this line when it was booked.
+    grni_cleared = MoneyField(default=0, db_default=0)
 
     class Meta:
         ordering = ['created_at']

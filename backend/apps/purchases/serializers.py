@@ -61,6 +61,12 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
     # PO↔Bill link the reviewer asked for without a second round-trip.
     bill_id = serializers.SerializerMethodField()
     bill_number = serializers.SerializerMethodField()
+    # Goods received but not yet invoiced by the supplier (net value, no VAT).
+    value_not_invoiced = serializers.SerializerMethodField()
+
+    def get_value_not_invoiced(self, obj):
+        v = obj.grni_outstanding
+        return str(v if v > 0 else 0)
 
     def get_bill_id(self, obj):
         bill = obj.bills_from_po.first()
@@ -78,8 +84,10 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             "received_date", "subtotal", "discount_amount", "tax_amount", "delivery_amount", "total_amount",
             "delivery_type", "delivery_notes", "notes", "receipt", "items", "created_at",
             "billed_before_receipt", "bill_id", "bill_number",
+            "grni_value_received", "grni_value_billed", "value_not_invoiced", "first_receipt_date",
         ]
-        read_only_fields = ["id", "po_number", "subtotal", "discount_amount", "tax_amount", "total_amount", "created_at", "billed_before_receipt"]
+        read_only_fields = ["id", "po_number", "subtotal", "discount_amount", "tax_amount", "total_amount", "created_at", "billed_before_receipt",
+                            "grni_value_received", "grni_value_billed", "first_receipt_date"]
         extra_kwargs = {
             "notes": {"max_length": 2000, "required": False, "allow_blank": True},
             "supplier": {"required": False, "allow_null": True},
@@ -117,6 +125,33 @@ class ReceiveItemSerializer(serializers.Serializer):
     # Batch numbers are short reference codes — cap to prevent oversized strings
     batch_number = serializers.CharField(required=False, default="", max_length=100)
     expiry_date = serializers.DateField(required=False, allow_null=True)
+
+
+class SupplierInvoiceLineSerializer(serializers.Serializer):
+    """One line of the supplier's invoice for goods already received."""
+    po_item_id = serializers.UUIDField()
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    # The price on the supplier's invoice (before VAT). Leave out to use the order price.
+    unit_cost = serializers.DecimalField(max_digits=15, decimal_places=4, required=False, min_value=Decimal("0.0001"))
+    vat_amount = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, min_value=Decimal("0"))
+    vat_claimable = serializers.BooleanField(required=False, allow_null=True)
+    vat_reason = serializers.ChoiceField(
+        choices=["", "private_use", "entertainment", "motor_vehicle", "exempt", "no_valid_invoice", "no_vat", "other"],
+        required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if attrs.get("vat_claimable") is False and not attrs.get("vat_reason"):
+            raise serializers.ValidationError({"vat_reason": "Choose why this VAT cannot be claimed back."})
+        return attrs
+
+
+class SupplierInvoiceSerializer(serializers.Serializer):
+    issue_date = serializers.DateField()
+    due_date = serializers.DateField()
+    # The supplier's own invoice number. Needed for the input VAT to count when the supplier's VAT status is not known.
+    reference = serializers.CharField(required=False, allow_blank=True, default="", max_length=100)
+    notes = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
+    lines = SupplierInvoiceLineSerializer(many=True, min_length=1, max_length=200)
 
 
 from .models import PurchaseReturn, PurchaseReturnItem  # noqa: E402

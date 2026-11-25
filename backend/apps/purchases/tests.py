@@ -19,7 +19,7 @@ class PurchaseReturnTests(TestCase):
         self.user = _make_user("pret_owner@example.com")
         self.org = _make_org(self.user, "PRet Org")
         _upgrade_to_business(self.org)
-        self.supplier = Supplier.objects.create(organisation=self.org, name="Acme Supplies")
+        self.supplier = Supplier.objects.create(organisation=self.org, name="Acme Supplies", vat_registered="yes")
         self.warehouse = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="P-1", name="Widget", product_type="physical",
@@ -40,6 +40,7 @@ class PurchaseReturnTests(TestCase):
         PurchaseOrderItem.objects.create(
             organisation=self.org, purchase_order=self.po, product=self.product,
             quantity_ordered=Decimal("10"), quantity_received=Decimal("10"),
+            quantity_billed=Decimal("10"),      # the supplier has invoiced all of it
             unit_cost=Decimal("100"), line_total=Decimal("1000"),
         )
 
@@ -376,7 +377,7 @@ class ConvertToBillTests(TestCase):
         self.user = _make_user("convbill_owner@example.com")
         self.org = _make_org(self.user, "Convert Bill Org")
         _upgrade_to_business(self.org)
-        self.supplier = Supplier.objects.create(organisation=self.org, name="Early Invoice Supplies")
+        self.supplier = Supplier.objects.create(organisation=self.org, name="Early Invoice Supplies", vat_registered="yes")
         self.warehouse = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="CB-1", name="Widget", product_type="physical",
@@ -624,23 +625,39 @@ class PODeliveryChargeTests(TestCase):
         return PurchaseService.receive_purchase_order(
             self.po, [{"item_id": str(self.item.id), "quantity_received": str(qty)}], self.user)
 
-    def test_the_bill_carries_the_delivery_charge_across_partial_receipts(self):
-        from apps.bills.models import Bill
-        self._receive(8)
-        self._receive(12)
-        bill = Bill.objects.get(organisation=self.org, source_purchase_order=self.po)
-        self.assertEqual(bill.total_amount, Decimal("24150"))   # 22,000 + 500 delivery + 1,650 VAT
-        self.assertEqual(bill.subtotal, Decimal("22500"))
-
-    def test_the_ledger_holds_inventory_at_landed_cost(self):
+    def test_the_receipts_carry_the_delivery_charge_to_grni_across_partial_receipts(self):
         from apps.accounting.models import Account
         from apps.accounting.services import AccountingService
         self._receive(8)
         self._receive(12)
+        grni = Account.objects.get(organisation=self.org, code="2070")
+        # 22,000 goods + 500 delivery, no VAT and no bill yet.
+        self.assertEqual(AccountingService._ledger_balance(grni), Decimal("22500"))
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.grni_value_received, Decimal("22500"))
+
+    def test_the_ledger_holds_inventory_at_landed_cost_and_the_invoice_clears_grni(self):
+        from apps.accounting.models import Account
+        from apps.accounting.services import AccountingService
+        from apps.purchases.services import PurchaseInvoiceService
+        from datetime import date
+        self.po.supplier.vat_registered = "yes"
+        self.po.supplier.save(update_fields=["vat_registered"])
+        self._receive(8)
+        self._receive(12)
         inventory = Account.objects.get(organisation=self.org, code="1200")
+        grni = Account.objects.get(organisation=self.org, code="2070")
         ap = Account.objects.get(organisation=self.org, code="2001")
         self.assertEqual(AccountingService._ledger_balance(inventory), Decimal("22500"))
+        self.assertEqual(AccountingService._ledger_balance(ap), Decimal("0"))
+        bill = PurchaseInvoiceService.record(
+            self.po, [{"po_item_id": self.item.id, "quantity": Decimal("20")}],
+            date.today(), date.today(), "SUP-9", self.user)
+        self.assertEqual(bill.total_amount, Decimal("24150"))   # 22,500 + 1,650 VAT
+        self.assertEqual(bill.subtotal, Decimal("22500"))
         self.assertEqual(AccountingService._ledger_balance(ap), Decimal("24150"))
+        self.assertEqual(AccountingService._ledger_balance(grni), Decimal("0"))
+        self.assertEqual(AccountingService._ledger_balance(inventory), Decimal("22500"))
 
     def test_stock_is_costed_with_its_share_of_delivery(self):
         from apps.inventory.models import StockItem
