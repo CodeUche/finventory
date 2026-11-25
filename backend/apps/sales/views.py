@@ -170,6 +170,19 @@ class InvoiceFilter(django_filters.FilterSet):
     date_to = django_filters.DateFilter(field_name="issue_date", lookup_expr="lte")
     min_amount = django_filters.NumberFilter(field_name="total_amount", lookup_expr="gte")
     max_amount = django_filters.NumberFilter(field_name="total_amount", lookup_expr="lte")
+    # "Refunds pending at provider": invoices with a refund still waiting to be confirmed (or failed)
+    refund_pending = django_filters.BooleanFilter(method="filter_refund_pending")
+    approval_pending = django_filters.BooleanFilter(method="filter_approval_pending")
+
+    def filter_refund_pending(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(refund_payouts__status__in=("pending", "failed")).distinct()
+
+    def filter_approval_pending(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(refund_requests__status="pending", refund_requests__expires_at__gt=timezone.now()).distinct()
 
     class Meta:
         model = Invoice
@@ -223,25 +236,26 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
             ).update(status=Invoice.Status.OVERDUE)
         except Exception:
             pass
+        from django.db.models import Prefetch
+        from .models import RefundRequest
         return Invoice.objects.filter(organisation=org).select_related("customer", "warehouse").prefetch_related(
-            "items__product", "payments"
+            "items__product", "payments", "refund_payouts",
+            Prefetch(
+                "refund_requests",
+                queryset=RefundRequest.objects.filter(
+                    status=RefundRequest.Status.PENDING, expires_at__gt=timezone.now(),
+                ).select_related("requested_by"),
+                to_attr="open_refund_requests",
+            ),
         )
 
     def create(self, request, *args, **kwargs):
-        """Create a confirmed sale invoice."""
-        cached, idem_key = self.check_idempotency(request, 'invoice:create', claim=True)
-        if cached is not None:
-            return cached
-        try:
-            resp = self._create_inner(request, idem_key)
-        except BaseException:
-            self.release_idempotency(idem_key, request.user.id)
-            raise
-        if resp.status_code != status.HTTP_201_CREATED:
-            self.release_idempotency(idem_key, request.user.id)
-        return resp
+        """Create a confirmed sale invoice.
 
-    def _create_inner(self, request, idem_key):
+        The Idempotency-Key and the sale commit together (apps/core/idempotency.py)."""
+        return self.idempotent(request, 'invoice:create', lambda: self._create_inner(request))
+
+    def _create_inner(self, request):
 
         # ── Plan limit check (atomic to prevent race-condition bypass) ────────
         # Guarded end-to-end: a bug or transient DB error in the limit check itself
@@ -341,9 +355,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 )
             except Exception:
                 pass
-            resp = Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
-            self.save_idempotency(idem_key, request.user.id, resp)
-            return resp
+            return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
 
         except (Warehouse.DoesNotExist, Customer.DoesNotExist) as e:
             return Response({"error": str(e)}, status=404)
@@ -393,6 +405,11 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
             )
 
         invoice = self.get_object()
+        from . import refunds as _refunds
+        try:
+            _refunds.assert_not_pending(invoice, "edited")
+        except ValueError as e:
+            return Response({"error": str(e)}, status=422)
 
         LOCKED_STATUSES = {Invoice.Status.PAID, Invoice.Status.VOIDED}
         if invoice.status in LOCKED_STATUSES:
@@ -552,19 +569,9 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
     @action(detail=True, methods=["post"])
     def pay(self, request, pk=None):
         """POST /api/v1/sales/invoices/{id}/pay/ — Record a payment."""
-        cached, idem_key = self.check_idempotency(request, f'invoice:pay:{pk}', claim=True)
-        if cached is not None:
-            return cached
-        try:
-            resp = self._pay_inner(request, pk, idem_key)
-        except BaseException:
-            self.release_idempotency(idem_key, request.user.id)
-            raise
-        if resp.status_code != 201:
-            self.release_idempotency(idem_key, request.user.id)
-        return resp
+        return self.idempotent(request, f'invoice:pay:{pk}', lambda: self._pay_inner(request, pk))
 
-    def _pay_inner(self, request, pk, idem_key):
+    def _pay_inner(self, request, pk):
         invoice = self.get_object()
         serializer = RecordPaymentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -578,9 +585,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 reference=d.get("reference", ""),
                 received_by=request.user,
             )
-            resp = Response(SalePaymentSerializer(payment).data, status=201)
-            self.save_idempotency(idem_key, request.user.id, resp)
-            return resp
+            return Response(SalePaymentSerializer(payment).data, status=201)
         except Exception as e:
             return _error_response(e, "record this payment")
 
@@ -592,6 +597,9 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
     def pay_split(self, request, pk=None):
         """POST /api/v1/sales/invoices/{id}/pay_split/ — record multiple tenders
         (split payment: e.g. part cash + part transfer) in one call."""
+        return self.idempotent(request, f'invoice:pay_split:{pk}', lambda: self._pay_split_inner(request, pk))
+
+    def _pay_split_inner(self, request, pk):
         invoice = self.get_object()
         tenders = request.data.get("tenders") or request.data.get("payments") or []
         try:
@@ -610,10 +618,15 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
         permission_classes=[IsAuthenticated, IsStaff, _ModAccess_sales],
     )
     def void(self, request, pk=None):
-        """POST /api/v1/sales/invoices/{id}/void/
+        """POST /api/v1/sales/invoices/{id}/void/   {reason_code, reason_note}
 
         Destructive (reverses the GL entry), so it needs 'edit' level on the
         sales tick, not just 'write' (POST alone counts as create).
+
+        A reason is required. If money was taken on the invoice a second person
+        (manager / admin) must approve: the answer is then 202 with outcome
+        "requested" and nothing is posted yet. The owner approves their own void
+        at once (recorded as self-approved). 200 with outcome "voided" otherwise.
         """
         if not (
             request.user.is_superuser or self._check_invoice_edit_permission(request)
@@ -623,12 +636,93 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                           "Ask an owner or admin."},
                 status=403,
             )
+        return self.idempotent(request, f'invoice:void:{pk}', lambda: self._void_inner(request, pk))
+
+    def _void_inner(self, request, pk):
+        from . import refunds
+        from .serializers import RefundRequestSerializer
         invoice = self.get_object()
         try:
-            invoice = SaleService.void_invoice(invoice, voided_by=request.user)
-            return Response(InvoiceSerializer(invoice).data)
+            result = refunds.submit_void(
+                invoice, request.user, request.data.get("reason_code"), request.data.get("reason_note"),
+                request=request,
+            )
+        except refunds.RefundError as e:
+            return Response({"error": str(e)}, status=e.status)
+        except PermissionDenied as e:
+            return Response({"error": str(e) or "You are not allowed to do this."}, status=403)
         except Exception as e:
             return _error_response(e, "void this invoice")
+        data = dict(InvoiceSerializer(self.get_queryset().get(pk=invoice.pk)).data)
+        data["outcome"] = result["outcome"]
+        if result["request"] is not None:
+            data["refund_request"] = RefundRequestSerializer(result["request"]).data
+        return Response(data, status=202 if result["outcome"] == "requested" else 200)
+
+    @action(detail=True, methods=["get"], url_path="void_preview",
+            permission_classes=[IsAuthenticated, IsStaff, _ModAccess_sales])
+    def void_preview(self, request, pk=None):
+        """GET .../void_preview/ — what a void would do, in numbers, for the confirmation."""
+        from . import refunds
+        data = refunds.describe_void(self.get_object())
+        data["can_self_approve"] = refunds.may_self_approve(request.user, request.organisation)
+        return Response(data)
+
+    @action(detail=True, methods=["get"], url_path="refund_info",
+            permission_classes=[IsAuthenticated, IsStaff, _ModAccess_sales])
+    def refund_info(self, request, pk=None):
+        """GET .../refund_info/ — how much can be given back without a void, and by which method."""
+        from . import refunds
+        invoice = self.get_object()
+        held = {k: str(v) for k, v in refunds.held_by_method(invoice).items() if v > 0}
+        return Response({
+            "cap": str(refunds.deposit_refund_cap(invoice)),
+            "money_received": str(refunds.money_received(invoice)),
+            "value_delivered": str(refunds.value_delivered(invoice)),
+            "held_by_method": held,
+            "reasons": [{"code": c, "label": l} for c, l in refunds.VOID_REASONS],
+        })
+
+    @action(detail=True, methods=["post"], url_path="refund_deposit",
+            permission_classes=[IsAuthenticated, IsStaff, _ModAccess_sales])
+    def refund_deposit(self, request, pk=None):
+        """POST .../refund_deposit/ {amount, method, reason_code, reason_note}
+
+        Give back part of the money paid on an invoice (not a void). Always needs a
+        second person's approval; the owner approves their own at once."""
+        if not (request.user.is_superuser or self._check_invoice_edit_permission(request)):
+            return Response({"error": "Giving money back needs full edit access to Sales. Ask an owner or admin."}, status=403)
+        return self.idempotent(request, f'invoice:refund_deposit:{pk}', lambda: self._refund_deposit_inner(request, pk))
+
+    def _refund_deposit_inner(self, request, pk):
+        from . import refunds
+        from .serializers import RefundRequestSerializer
+        invoice = self.get_object()
+        try:
+            result = refunds.submit_deposit_refund(
+                invoice, request.user, request.data.get("amount"), request.data.get("method"),
+                request.data.get("reason_code"), request.data.get("reason_note"), request=request,
+            )
+        except refunds.RefundError as e:
+            return Response({"error": str(e)}, status=e.status)
+        except PermissionDenied as e:
+            return Response({"error": str(e) or "You are not allowed to do this."}, status=403)
+        except Exception as e:
+            return _error_response(e, "refund this money")
+        data = dict(InvoiceSerializer(self.get_queryset().get(pk=invoice.pk)).data)
+        data["outcome"] = result["outcome"]
+        data["refund_request"] = RefundRequestSerializer(result["request"]).data
+        return Response(data, status=202 if result["outcome"] == "requested" else 200)
+
+    @action(detail=True, methods=["get"], url_path="refund_audit",
+            permission_classes=[IsAuthenticated, IsStaff, _ModAccess_sales])
+    def refund_audit(self, request, pk=None):
+        """GET .../refund_audit/ — the append-only record of every void / refund step on this invoice."""
+        from .models import RefundAuditEntry
+        from .serializers import RefundAuditEntrySerializer
+        invoice = self.get_object()
+        rows = RefundAuditEntry.objects.filter(organisation=request.organisation, invoice=invoice)
+        return Response(RefundAuditEntrySerializer(rows, many=True).data)
 
     @action(
         detail=True,
@@ -637,6 +731,9 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
     )
     def process_return(self, request, pk=None):
         """POST /api/v1/sales/invoices/{id}/process_return/ — Create a sales return."""
+        return self.idempotent(request, f'invoice:return:{pk}', lambda: self._process_return_inner(request, pk))
+
+    def _process_return_inner(self, request, pk):
         invoice = self.get_object()
         serializer = ProcessReturnSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1302,7 +1399,7 @@ class InvoiceFolderViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         children = InvoiceFolder.objects.filter(parent=folder, organisation=org)
         invoices = Invoice.objects.filter(folder=folder, organisation=org).select_related(
             'customer', 'warehouse'
-        ).prefetch_related('items__product', 'payments')
+        ).prefetch_related('items__product', 'payments', 'refund_payouts')
         from .serializers import InvoiceSerializer
         return Response({
             'folder': InvoiceFolderSerializer(folder).data,

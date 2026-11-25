@@ -128,6 +128,8 @@ class IdempotencyRecord(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user_id = models.UUIDField(db_index=True)
+    # The business the key belongs to. Null only on rows written by older code.
+    organisation_id = models.UUIDField(null=True, blank=True, db_index=True)
     key = models.CharField(max_length=256)
     response_body = models.TextField()
     response_status = models.PositiveSmallIntegerField()
@@ -137,6 +139,14 @@ class IdempotencyRecord(models.Model):
     class Meta:
         unique_together = [('user_id', 'key')]
         app_label = 'core'
+        constraints = [
+            # One key, one business: written in the SAME transaction as the sale / payment /
+            # refund / top-up / void it produced (apps/core/idempotency.py).
+            models.UniqueConstraint(
+                fields=['organisation_id', 'key'], name='uniq_idempotency_org_key',
+                condition=models.Q(organisation_id__isnull=False),
+            ),
+        ]
 
     def __str__(self):
         return f"IdempotencyRecord(user={self.user_id}, key={self.key[:20]}…)"

@@ -125,11 +125,13 @@ class SaleService:
             # copy the caller holds may be stale, and two sales spending the same
             # credit at once must queue up, not both pass the check.
             from apps.customers.models import Customer as CustomerModel
+            from apps.customers import store_credit as _sc
             locked = CustomerModel.objects.select_for_update().get(
                 pk=customer.pk, organisation=organisation)
-            if credit_applied > locked.store_credit:
+            available = _sc.balance_of(locked.pk, organisation)     # the sum of the movements
+            if credit_applied > available:
                 raise ValueError(
-                    f"Cannot apply {credit_applied} — customer only has {locked.store_credit} store credit."
+                    f"Cannot apply {credit_applied} — customer only has {available} store credit."
                 )
             credit_to_apply = credit_applied
 
@@ -234,10 +236,8 @@ class SaleService:
 
         # Deduct store credit from customer balance (atomic with the transaction)
         if credit_to_apply > Decimal("0") and customer:
-            from apps.customers.models import Customer as CustomerModel
-            CustomerModel.objects.filter(pk=customer.pk, organisation=organisation).update(
-                store_credit=F("store_credit") - credit_to_apply
-            )
+            from apps.customers import store_credit as _sc
+            _sc.spend(organisation, customer, credit_to_apply, invoice, created_by, issue_date)
 
         # Auto-record cash payment for non-credit, non-proforma sales
         paid = Decimal("0")
@@ -687,6 +687,8 @@ class SaleService:
         # from before a payment landed or a void happened, and saving it would
         # overwrite them. Status is judged after the lock.
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk, organisation=invoice.organisation)
+        from . import refunds as _refunds
+        _refunds.assert_not_pending(invoice, "edited")
 
         EDITABLE_STATUSES = {
             Invoice.Status.DRAFT, Invoice.Status.PROFORMA,
@@ -890,6 +892,10 @@ class SaleService:
                 raise ValueError("This invoice has already been fully paid.")
             if invoice.status == Invoice.Status.VOIDED:
                 raise ValueError("A voided invoice cannot take payments.")
+            if received_by is not None:
+                # staff payments wait; a provider webhook (no user) is real money and is let through
+                from . import refunds as _refunds
+                _refunds.assert_not_pending(invoice, "paid")
             if amount > invoice.amount_due:
                 raise ValueError(
                     f"Payment of {amount} exceeds the outstanding balance of {invoice.amount_due}."
@@ -1039,6 +1045,8 @@ class SaleService:
 
         # Re-read with row lock to prevent concurrent double-fulfillment
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        from . import refunds as _refunds
+        _refunds.assert_not_pending(invoice, "delivered")
 
         if not invoice.is_deferred:
             raise ValueError("This invoice was not created with deferred fulfillment.")
@@ -1225,31 +1233,37 @@ class SaleService:
 
     @staticmethod
     @transaction.atomic
-    def void_invoice(invoice: Invoice, voided_by) -> Invoice:
+    def void_invoice(invoice: Invoice, voided_by, reason_code: str = "", reason_note: str = "",
+                     refund_request=None) -> Invoice:
         """
-        Void an invoice. Everything it did is undone together, or none of it:
+        Void an invoice. A reason is required (the endpoint contract); when money was
+        taken the second-person approval has already happened (apps.sales.refunds).
+        Everything it did is undone together, or none of it:
 
         * every journal entry it owns is reversed line for line (so discount,
           VAT-inclusive prices, shipping, store credit and deposits all mirror
           exactly -- nothing is recomputed);
         * stock goes back only if stock actually left (a fulfil-later invoice
           that was never delivered, and a proforma, never moved any);
-        * payments taken are paid back (negative payment rows; the receipt
-          entries are reversed with the rest);
+        * payments taken are paid back (negative payment rows). The money is owed to the
+          customer in 2060 Customer Refunds Payable; cash is paid out at once, card /
+          transfer / online money shows "Refund pending at provider" until a manager
+          confirms it (apps.sales.refunds);
         * what the customer owed on this invoice comes off their balance, and
           store credit they used is given back.
         A paid, delivered invoice still needs a return (Process return).
         """
-        from . import ledger
+        from . import ledger, refunds
 
+        reason_code = (reason_code or "").strip()
+        if reason_code not in refunds.REASON_CODES:
+            raise ValueError("A reason is required to void an invoice. Choose one from the list.")
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
-        if invoice.status == Invoice.Status.VOIDED:
-            raise ValueError("This invoice has already been voided.")
         undelivered = bool(invoice.is_deferred) and invoice.fulfilled_at is None
-        if invoice.status == Invoice.Status.PAID and not undelivered:
-            raise ValueError("Paid invoices cannot be voided without a return process.")
-        if SaleReturn.objects.filter(invoice=invoice).exists():
-            raise ValueError("This invoice has returns against it and cannot be voided.")
+        refunds.void_blockers(invoice)
+        if refund_request is None and refunds.money_received(invoice) > 0:
+            raise ValueError("Money was taken on this invoice, so a manager has to approve the void.")
+        money_before = refunds.money_received(invoice)
 
         previous_status = invoice.status
         stock_left = (
@@ -1279,19 +1293,35 @@ class SaleService:
 
         # Reverse every journal entry the invoice owns. Raises on failure --
         # the void then rolls back as a whole instead of committing half.
-        ledger.void_invoice_entry(invoice, voided_by)
+        _entry, owed_back = ledger.void_invoice_entry(invoice, voided_by)
         SaleService._reverse_wht(invoice)
         SaleService._close_payment_requests(invoice)
 
-        # Pay back what was taken.
-        for p in list(invoice.payments.filter(amount__gt=0)):
-            SalePayment.objects.create(
+        # Pay back what was taken. The mirror entry above left it in 2060; each payment
+        # becomes a refund row, and cash goes out at once while card / transfer waits for
+        # a manager to confirm the provider paid it.
+        payout_rows = []
+        remaining = owed_back
+        taken = sorted(invoice.payments.filter(amount__gt=0), key=lambda pay: pay.method != "cash")
+        for p in taken:
+            refund_row = SalePayment.objects.create(
                 organisation=invoice.organisation, invoice=invoice, amount=-p.amount,
                 method=p.method, reference=f"VOID-{invoice.invoice_number}",
                 notes=f"Refund on void of {invoice.invoice_number}", received_by=voided_by,
                 till_session=SaleService._open_till_for(invoice.organisation, voided_by)
                 if p.method == "cash" else None,
             )
+            portion = min(Decimal(str(p.amount)), remaining)
+            remaining -= portion
+            if portion > 0:
+                payout_rows.append({"method": p.method, "amount": portion, "liability": portion, "payment": refund_row})
+        if remaining > Decimal("0.005") and payout_rows:
+            payout_rows[-1]["amount"] += remaining       # money in the books with no payment row: still owed back
+            payout_rows[-1]["liability"] += remaining
+        refunds.create_payouts(
+            invoice.organisation, actor=voided_by, invoice=invoice, req=refund_request, rows=payout_rows,
+            reason_code=reason_code,
+        )
 
         # The customer's own balance for this invoice goes to zero.
         if invoice.customer_id:
@@ -1305,13 +1335,9 @@ class SaleService:
                 )
             credit_used = Decimal(str(invoice.credit_applied or 0))
             if credit_used > 0:
-                from apps.customers.models import Customer as CustomerModel
-                # lock, then add to the row's own value (never a Python-held copy)
-                CustomerModel.objects.select_for_update().get(
-                    pk=invoice.customer_id, organisation=invoice.organisation)
-                CustomerModel.objects.filter(
-                    pk=invoice.customer_id, organisation=invoice.organisation,
-                ).update(store_credit=F("store_credit") + credit_used)
+                # the mirror entry credited 2050; the customer balance gets its ledger line
+                from apps.customers import store_credit as _sc
+                _sc.restore_on_void(invoice.organisation, invoice, credit_used, voided_by)
 
         invoice.status = Invoice.Status.VOIDED
         invoice.save(update_fields=["status", "updated_at"])
@@ -1322,10 +1348,29 @@ class SaleService:
                 action=AuditLog.UPDATE, user=voided_by,
                 organisation=invoice.organisation, model_name='Invoice',
                 object_id=str(invoice.id), object_repr=str(invoice),
-                changes={'status': {'old': previous_status, 'new': invoice.status}},
+                changes={
+                    'status': {'old': previous_status, 'new': invoice.status},
+                    'void_reason': {'code': reason_code, 'note': reason_note},
+                    'refund_owed': str(owed_back),
+                },
             )
         except Exception:
             pass
+
+        # The immutable record of this void: reason, who, how much, by which tender.
+        # (A request, when there was one, already has its requested / approved entries.)
+        from .models import RefundAuditEntry
+        refunds.audit(
+            invoice.organisation, RefundAuditEntry.Event.EXECUTED, req=refund_request, invoice=invoice,
+            actor=voided_by, old_status=previous_status, new_status=invoice.status, amount=owed_back,
+            reason_code=reason_code, reason_note=reason_note, document_number=invoice.invoice_number,
+            self_approved=bool(refund_request.self_approved) if refund_request else False,
+            details={
+                "money_received": str(money_before),
+                "refund_by_method": {r["method"]: str(r["amount"]) for r in payout_rows},
+                "store_credit_returned": str(invoice.credit_applied or 0),
+            },
+        )
 
         return invoice
 
@@ -1516,6 +1561,10 @@ class SaleService:
 
         # lock + re-read so a void or another return that just happened is seen
         invoice = Invoice.objects.select_for_update().get(pk=invoice.pk, organisation=organisation)
+        from . import refunds as _refunds
+        _refunds.assert_not_pending(invoice, "returned")
+        if refund_method == "store_credit" and not invoice.customer_id:
+            raise ValueError("Store credit needs a named customer. Pick cash or bank for a walk-in sale.")
         if invoice.status in (
             Invoice.Status.VOIDED, Invoice.Status.DRAFT, Invoice.Status.PROFORMA, Invoice.Status.RETURNED,
         ):
@@ -1625,8 +1674,42 @@ class SaleService:
         # Receivable, even for a walk-in cash sale: an AR credit with no customer
         # behind it, Cash in the ledger above the drawer, and the till reading a
         # shortage equal to the refund.
-        payout, payout_tender = SaleService._refund_payout(invoice, total_refund, refund_method)
+        #
+        # Store credit (two steps, see apps.customers.store_credit): the part of the sale the
+        # customer paid with their store credit goes back to it (credit 2050, not AR, or the
+        # business would be left with an unspendable negative receivable); and a named
+        # customer may choose to take the rest of what they paid as store credit too.
+        from apps.customers import store_credit as _sc
+        sale_total = Decimal(str(invoice.total_amount))
+        credit_applied = Decimal(str(invoice.credit_applied or 0))
+        credit_share = Decimal("0")
+        if credit_applied > 0 and sale_total > 0 and invoice.customer_id:
+            from apps.customers.models import StoreCreditMovement as _SCM
+            already = _SCM.objects.filter(
+                organisation=organisation, invoice=invoice, kind=_SCM.Kind.RETURNED,
+            ).aggregate(t=Sum("amount"))["t"] or Decimal("0")
+            credit_share = min(round_money(total_refund * credit_applied / sale_total),
+                               max(credit_applied - Decimal(str(already)), Decimal("0")), total_refund)
+        refundable_cash = total_refund - credit_share
+        sc_extra = Decimal("0")
+        if refund_method == "store_credit":
+            refunded_before = -(invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or Decimal("0"))
+            paid_net = max(Decimal(str(invoice.amount_paid or 0)) - Decimal(str(refunded_before)), Decimal("0"))
+            sc_extra = min(refundable_cash, paid_net)
+            payout, payout_tender = Decimal("0"), None
+        else:
+            payout, payout_tender = SaleService._refund_payout(invoice, refundable_cash, refund_method)
+        sc_part = credit_share + sc_extra
         ar_part = total_refund - payout
+        if sc_extra > 0:
+            # the money they paid is now credit, not cash: record it so it cannot be refunded twice
+            SalePayment.objects.create(
+                organisation=organisation, invoice=invoice, amount=-sc_extra, method="store_credit",
+                reference=sale_return.return_number, notes=f"Moved to store credit: {sale_return.return_number}",
+                received_by=processed_by,
+            )
+        SaleReturn.objects.filter(pk=sale_return.pk).update(
+            refund_method=(refund_method or "")[:20], store_credit_amount=sc_part)
         if payout > 0:
             from apps.sales.models import SalePayment
             SalePayment.objects.create(
@@ -1643,12 +1726,12 @@ class SaleService:
         # GL's AR line and the customer's CreditTransaction ledger must move
         # together, or the customer's own balance never reflects money the
         # business now owes them back, even though the books show it.
-        if ar_part > 0 and invoice.customer:
+        if ar_part - sc_part > 0 and invoice.customer:
             from apps.credits.services import CreditService
             CreditService.record_payment(
                 organisation=organisation,
                 customer=invoice.customer,
-                amount=ar_part,
+                amount=ar_part - sc_part,
                 recorded_by=processed_by,
                 description=f"Sales return – {sale_return.return_number}",
                 post_gl=False,   # the return's own journal below credits AR
@@ -1697,6 +1780,10 @@ class SaleService:
             # of it does, and the caller sees why.
             logger.error("Credit note GL journal failed for %s: %s", sale_return.return_number, exc)
             raise
+
+        # Step 2 of a return that gives store credit: DR AR  CR 2050, plus the customer's ledger line.
+        if sc_part > 0:
+            _sc.credit_from_return(organisation, invoice, sale_return, sc_part, processed_by, entry_date=return_date)
 
         logger.info(
             "Return %s processed for invoice %s — refund %s (VAT %s)",

@@ -4,7 +4,10 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import Invoice, InvoiceFolder, Location, SaleItem, SalePayment, RecurringInvoice, SaleReturn, SaleReturnItem
+from .models import (
+    Invoice, InvoiceFolder, Location, RefundAuditEntry, RefundPayout, RefundRequest, SaleItem, SalePayment,
+    RecurringInvoice, SaleReturn, SaleReturnItem,
+)
 
 
 class LocationSerializer(serializers.ModelSerializer):
@@ -70,12 +73,115 @@ class SalePaymentSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "received_at"]
 
 
+def _person(user):
+    if not user:
+        return None
+    return f"{user.first_name} {user.last_name}".strip() or user.email
+
+
+class RefundRequestSerializer(serializers.ModelSerializer):
+    requested_by_name = serializers.SerializerMethodField()
+    decided_by_name = serializers.SerializerMethodField()
+    reason_label = serializers.SerializerMethodField()
+    invoice_id = serializers.UUIDField(read_only=True, allow_null=True)
+    customer_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = RefundRequest
+        fields = [
+            "id", "kind", "status", "invoice_id", "customer_id", "document_number", "amount", "refund_method",
+            "reason_code", "reason_label", "reason_note", "requested_by", "requested_by_name", "requested_at",
+            "decided_by", "decided_by_name", "decided_at", "decision_note", "self_approved", "expires_at",
+        ]
+        read_only_fields = fields
+
+    def get_requested_by_name(self, obj):
+        return _person(obj.requested_by)
+
+    def get_decided_by_name(self, obj):
+        return _person(obj.decided_by)
+
+    def get_reason_label(self, obj):
+        from .refunds import REASON_LABELS
+        return REASON_LABELS.get(obj.reason_code, obj.reason_code)
+
+
+class RefundPayoutSerializer(serializers.ModelSerializer):
+    status_label = serializers.SerializerMethodField()
+    invoice_id = serializers.UUIDField(read_only=True, allow_null=True)
+    customer_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RefundPayout
+        fields = [
+            "id", "invoice_id", "document_number", "customer", "customer_name", "amount", "method", "status",
+            "status_label", "provider_reference", "done_on", "confirmed_at", "failure_note", "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_status_label(self, obj):
+        # never "Refunded" before a person confirmed provider money
+        if obj.status == RefundPayout.Status.PENDING and obj.method == "bank_transfer":
+            return "Refund not paid yet: pay it back by transfer, then mark it done"
+        return obj.get_status_display()
+
+    def get_customer_name(self, obj):
+        return obj.customer.name if obj.customer_id else None
+
+
+class RefundAuditEntrySerializer(serializers.ModelSerializer):
+    event_label = serializers.CharField(source="get_event_display", read_only=True)
+
+    class Meta:
+        model = RefundAuditEntry
+        fields = [
+            "id", "event", "event_label", "kind", "document_number", "actor_email", "requested_by_email",
+            "self_approved", "occurred_at", "old_status", "new_status", "amount", "refund_method",
+            "reason_code", "reason_note", "provider_reference", "details",
+        ]
+        read_only_fields = fields
+
+
 class InvoiceSerializer(serializers.ModelSerializer):
     items = SaleItemSerializer(many=True, read_only=True)
     payments = SalePaymentSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True, allow_null=True)
     folder_name = serializers.CharField(source="folder.name", read_only=True, allow_null=True)
     location_name = serializers.CharField(source="location.name", read_only=True, allow_null=True)
+    # Money given back and any request waiting for approval (prefetched by the list view)
+    pending_refund_request = serializers.SerializerMethodField()
+    refund_payouts = serializers.SerializerMethodField()
+    refund_status = serializers.SerializerMethodField()
+
+    def _open_requests(self, obj):
+        cached = getattr(obj, "open_refund_requests", None)
+        if cached is not None:
+            return cached
+        from django.utils import timezone
+        return list(RefundRequest.objects.filter(
+            invoice=obj, status=RefundRequest.Status.PENDING, expires_at__gt=timezone.now(),
+        ).select_related("requested_by"))
+
+    def _payouts(self, obj):
+        cached = getattr(obj, "_prefetched_objects_cache", {}).get("refund_payouts")
+        return list(cached) if cached is not None else list(obj.refund_payouts.all())
+
+    def get_pending_refund_request(self, obj):
+        reqs = self._open_requests(obj)
+        return RefundRequestSerializer(reqs[0]).data if reqs else None
+
+    def get_refund_payouts(self, obj):
+        return RefundPayoutSerializer(self._payouts(obj), many=True).data
+
+    def get_refund_status(self, obj):
+        statuses = {p.status for p in self._payouts(obj)}
+        if RefundPayout.Status.FAILED in statuses:
+            return "failed"
+        if RefundPayout.Status.PENDING in statuses:
+            return "pending_provider"
+        if statuses:
+            return "refunded"
+        return "none"
 
     class Meta:
         model = Invoice
@@ -88,6 +194,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "credit_applied", "amount_paid", "amount_due", "notes", "sold_by",
             "is_deferred", "fulfilled_at",
             "items", "payments", "created_at",
+            "pending_refund_request", "refund_payouts", "refund_status",
             # ── FIRS e-invoicing fields ───────────────────────────────────────────
             # All fields are read-only from the API consumer's perspective;
             # they are written only by EInvoicingService / webhook callbacks.
@@ -224,7 +331,7 @@ class ProcessReturnSerializer(serializers.Serializer):
     restocked = serializers.BooleanField(default=True)
     return_date = serializers.DateField(required=False)
     # How the customer is refunded; omitted = the way the invoice was paid.
-    refund_method = serializers.ChoiceField(choices=["cash", "bank", "account"], required=False, allow_null=True)
+    refund_method = serializers.ChoiceField(choices=["cash", "bank", "account", "store_credit"], required=False, allow_null=True)
 
 
 class RecurringInvoiceSerializer(serializers.ModelSerializer):

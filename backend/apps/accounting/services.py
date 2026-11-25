@@ -3128,6 +3128,15 @@ class AccountingService:
             # the expense account, hence the sign flip.
             _recon('Till Cash Over & Short', over_short_acct, -Decimal(str(till_variance))),
         ]
+        # Customer money: store-credit balances (+ money held for undelivered sales) against 2050,
+        # and refunds still owed against 2060. A failure to compute either must not hide the rest.
+        try:
+            from apps.customers.store_credit import deposits_reconciliation
+            from apps.sales.refunds import refunds_payable_reconciliation
+            subledgers.append(deposits_reconciliation(organisation))
+            subledgers.append(refunds_payable_reconciliation(organisation))
+        except Exception:
+            logger.exception("customer-money reconciliation could not be computed")
         # The balance sheet shows any gap between assets and liabilities + equity
         # on an "Unreconciled difference" line. A non-zero one is a ledger fault.
         unreconciled = AccountingService.balance_sheet(organisation)['unreconciled_amount']

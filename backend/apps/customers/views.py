@@ -9,6 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core.idempotency import IdempotencyMixin
 from apps.core.mixins import ExportMixin, TenantFilterMixin
 from apps.core.permissions import IsStaff
 from apps.core.permissions import requires_module
@@ -39,7 +40,7 @@ class CustomerFilter(django_filters.FilterSet):
         fields = ["name", "customer_type", "is_active"]
 
 
-class CustomerViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
     export_filename = 'customers'
     export_fields = [
         ('Name', 'name'),
@@ -228,6 +229,7 @@ class CustomerViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
         )
 
         return Response({
+            "store_credit": self._statement_store_credit(request, customer, date_from, date_to),
             "customer": CustomerSerializer(customer).data,
             "period_start": date_from,
             "period_end": date_to,
@@ -270,6 +272,117 @@ class CustomerViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 "payment_by_method": payment_by_method,
             },
         })
+
+    def _statement_store_credit(self, request, customer, date_from, date_to):
+        """The credit the customer holds, kept apart from what they owe so nobody sees a confusing net."""
+        from django.db.models import Sum as _Sum
+        from .models import StoreCreditMovement
+        qs = StoreCreditMovement.objects.filter(organisation=request.organisation, customer=customer)
+        before = qs.filter(entry_date__lt=date_from).aggregate(t=_Sum("amount"))["t"] or Decimal("0")
+        lines = list(qs.filter(entry_date__gte=date_from, entry_date__lte=date_to).order_by("entry_date", "created_at"))
+        running = Decimal(str(before))
+        out = []
+        for m in lines:
+            running += Decimal(str(m.amount))
+            out.append({
+                "date": m.entry_date.isoformat(), "type": m.kind, "type_label": m.get_kind_display(),
+                "amount": str(m.amount), "balance": str(running), "reference": m.receipt_number or m.source_ref or m.reference,
+                "invoice_number": m.invoice.invoice_number if m.invoice_id else "",
+            })
+        return {
+            "opening": str(before), "closing": str(running), "current": str(customer.store_credit), "lines": out,
+        }
+
+    @action(detail=True, methods=["get"], url_path="store-credit")
+    def store_credit(self, request, pk=None):
+        """GET /customers/{id}/store-credit/ — the balance and the movement history (newest first)."""
+        from . import store_credit as sc
+        customer = self.get_object()
+        rows = customer.store_credit_movements.select_related("recorded_by", "invoice")[:500]
+        return Response({
+            "balance": str(sc.balance_of(customer.pk, request.organisation)),
+            "movements": [_movement_json(m) for m in rows],
+        })
+
+    @action(detail=True, methods=["post"], url_path="store-credit/topups")
+    def store_credit_topup(self, request, pk=None):
+        """POST /customers/{id}/store-credit/topups/ {amount, method, bank_account, reference, note, date}
+
+        Takes money into the customer's store credit and returns the receipt (SC-xxxx).
+        Send an Idempotency-Key header: a retry returns the same receipt, never a second top-up."""
+        customer = self.get_object()
+        return self.idempotent(request, f"store_credit:topup:{customer.pk}", lambda: self._topup(request, customer))
+
+    def _topup(self, request, customer):
+        from datetime import date as _d
+        from apps.accounting.models import Account
+        from . import store_credit as sc
+        d = request.data
+        entry_date = None
+        if d.get("date"):
+            try:
+                entry_date = _d.fromisoformat(str(d["date"]))
+            except ValueError:
+                return Response({"error": "Enter the date as YYYY-MM-DD."}, status=400)
+        bank = None
+        if d.get("bank_account"):
+            bank = Account.objects.filter(pk=d["bank_account"], organisation=request.organisation).first()
+            if bank is None:
+                return Response({"error": "Choose a bank or cash account from your own chart of accounts."}, status=400)
+        try:
+            movement = sc.topup(
+                request.organisation, customer, d.get("amount"), d.get("method"), actor=request.user,
+                bank_account=bank, reference=d.get("reference", ""), note=d.get("note", ""),
+                entry_date=entry_date, request=request,
+            )
+        except sc.StoreCreditError as e:
+            return Response({"error": str(e)}, status=400)
+        except Exception as e:
+            from apps.sales.views import _error_response
+            return _error_response(e, "add this store credit")
+        return Response({"movement": _movement_json(movement), "receipt": sc.receipt_data(movement)}, status=201)
+
+    @action(detail=True, methods=["get"], url_path=r"store-credit/receipts/(?P<movement_id>[0-9a-f-]+)")
+    def store_credit_receipt(self, request, pk=None, movement_id=None):
+        """GET /customers/{id}/store-credit/receipts/{movement_id}/ — the receipt again (A4 and 80mm print from this)."""
+        from . import store_credit as sc
+        from .models import StoreCreditMovement
+        customer = self.get_object()
+        m = StoreCreditMovement.objects.filter(
+            pk=movement_id, organisation=request.organisation, customer=customer,
+            kind=StoreCreditMovement.Kind.TOPUP,
+        ).select_related("recorded_by", "customer").first()
+        if m is None:
+            return Response({"error": "Receipt not found."}, status=404)
+        return Response(sc.receipt_data(m))
+
+    @action(detail=True, methods=["post"], url_path="store-credit/cash-out")
+    def store_credit_cash_out(self, request, pk=None):
+        """POST /customers/{id}/store-credit/cash-out/ {amount, method, reason_code, reason_note}
+
+        Pay a customer back unused credit. Needs a second person's approval (the owner approves
+        their own at once, flagged self-approved): 202 {outcome: "requested"} until then."""
+        customer = self.get_object()
+        return self.idempotent(request, f"store_credit:cash_out:{customer.pk}", lambda: self._cash_out(request, customer))
+
+    def _cash_out(self, request, customer):
+        from django.core.exceptions import PermissionDenied
+        from apps.sales import refunds
+        from apps.sales.serializers import RefundRequestSerializer
+        try:
+            result = refunds.submit_credit_cash_out(
+                customer, request.user, request.data.get("amount"), request.data.get("method"),
+                request.data.get("reason_code"), request.data.get("reason_note"), request=request,
+            )
+        except refunds.RefundError as e:
+            return Response({"error": str(e)}, status=e.status)
+        except PermissionDenied as e:
+            return Response({"error": str(e) or "You are not allowed to do this."}, status=403)
+        customer.refresh_from_db()
+        return Response({
+            "outcome": result["outcome"], "refund_request": RefundRequestSerializer(result["request"]).data,
+            "balance": str(customer.store_credit),
+        }, status=202 if result["outcome"] == "requested" else 200)
 
     @action(detail=True, methods=["post"], url_path="set-opening-balance")
     def set_opening_balance(self, request, pk=None):
@@ -326,3 +439,16 @@ class CustomerViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             recorded_by=request.user,
         )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+def _movement_json(m):
+    return {
+        "id": str(m.id), "kind": m.kind, "kind_label": m.get_kind_display(), "amount": str(m.amount),
+        "balance_after": str(m.balance_after), "date": m.entry_date.isoformat(), "created_at": m.created_at,
+        "receipt_number": m.receipt_number, "method": m.method, "reference": m.reference, "note": m.note,
+        "invoice_id": str(m.invoice_id) if m.invoice_id else None,
+        "invoice_number": m.invoice.invoice_number if m.invoice_id else "",
+        "source_ref": m.source_ref,
+        "recorded_by": (f"{m.recorded_by.first_name} {m.recorded_by.last_name}".strip() or m.recorded_by.email)
+        if m.recorded_by_id else "",
+    }

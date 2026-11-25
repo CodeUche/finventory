@@ -84,7 +84,9 @@ class TillService:
     def expected_cash(session: TillSession) -> Decimal:
         """Cash in the drawer = opening float + cash taken."""
         taken = session.payments.filter(method=CASH).aggregate(t=Sum("amount"))["t"] or ZERO
-        return Decimal(str(session.opening_float)) + Decimal(str(taken))
+        # cash taken for store credit (+) or paid out of it (-) also passes through the drawer
+        credit_cash = session.store_credit_movements.filter(method=CASH).aggregate(t=Sum("amount"))["t"] or ZERO
+        return Decimal(str(session.opening_float)) + Decimal(str(taken)) + Decimal(str(credit_cash))
 
     @staticmethod
     def summary(session: TillSession) -> dict:
