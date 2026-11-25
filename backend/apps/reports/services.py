@@ -117,12 +117,13 @@ def _ledger_pnl(organisation, date_from, date_to):
         for r in rev_entries:
             reversal_of[r.id] = next((v for k, v in origs.items() if str(k) == r.source_ref), "")
 
-    out = {"sales": Z, "returns": Z, "other_income": Z, "cogs": Z, "shrinkage": Z,
+    out = {"sales": Z, "returns": Z, "other_income": Z, "cogs": Z, "shrinkage": Z, "casualty": Z,
            "expenses": {g: Z for g in PNL_LEDGER_SOURCES}}
     out["expenses"]["other_postings"] = Z
+    casualty_id = _casualty_account_id(organisation)
     rows = lines.filter(account__account_type__in=[
         AccountType.REVENUE, AccountType.EXPENSE, AccountType.COST_OF_GOODS,
-    ]).values("journal_entry_id", "journal_entry__source_type", "account__account_type").annotate(
+    ]).values("journal_entry_id", "journal_entry__source_type", "account__account_type", "account_id").annotate(
         d=Sum("debit"), c=Sum("credit"))
     for r in rows:
         d, c = Decimal(str(r["d"] or 0)), Decimal(str(r["c"] or 0))
@@ -146,9 +147,20 @@ def _ledger_pnl(organisation, date_from, date_to):
                 out["shrinkage"] += d - c
             else:
                 out["cogs"] += d - c
+        elif casualty_id is not None and r["account_id"] == casualty_id:
+            # Casualty and other losses: its own line, outside cost of sales and
+            # outside the operating-expense subtotal (accountant ruling).
+            out["casualty"] += d - c
         else:
             out["expenses"][group_of.get(src, "other_postings")] += d - c
     return out
+
+
+def _casualty_account_id(organisation):
+    """Id of the organisation's mapped Casualty and Other Losses account, or None."""
+    from apps.accounting.models import AccountMapping
+    return AccountMapping.objects.filter(organisation=organisation).values_list(
+        "casualty_loss_account_id", flat=True).first()
 
 
 def _output_vat_collected(organisation, date_from, date_to):
@@ -399,7 +411,8 @@ class ReportService:
 
         total_income = total_revenue + misc_income
         gross_profit = total_income - total_cogs
-        net_profit = gross_profit - total_expenses
+        casualty = led["casualty"]
+        net_profit = gross_profit - total_expenses - casualty
 
         # Sales the ledger does not have (an account was not mapped): not in this report.
         from apps.accounting.services import AccountingService
@@ -451,6 +464,8 @@ class ReportService:
                 else Decimal("0")
             ),
             "operating_expenses": total_expenses,
+            # Fire, theft, flood and similar losses: after operating expenses, before net profit.
+            "casualty_and_other_losses": casualty,
             "miscellaneous_income": misc_income,
             "net_profit": net_profit,
             "net_margin_pct": (

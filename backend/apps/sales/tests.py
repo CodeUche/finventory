@@ -573,7 +573,7 @@ class InvoiceShippingJournalBalanceTests(TestCase):
         self.customer = _make_customer(self.org)
         self.warehouse = _make_warehouse(self.org)
         self.custom_revenue = Account.objects.create(
-            organisation=self.org, code="4090", name="Consulting Revenue",
+            organisation=self.org, code="4097", name="Consulting Revenue",
             account_type="income", normal_balance="credit",
         )
 
@@ -628,7 +628,7 @@ class InvoiceShippingJournalBalanceTests(TestCase):
         # The item's own revenue went to its override; the shipping did not —
         # it lands on the org default, exactly where the non-override path puts it.
         by_account = {line.account.code: Decimal(str(line.credit)) for line in entry.lines.all() if line.credit}
-        self.assertEqual(by_account.get("4090"), Decimal("10000.0000"))
+        self.assertEqual(by_account.get("4097"), Decimal("10000.0000"))
         self.assertNotIn(Decimal("12500.0000"), by_account.values())
 
     def test_no_shipping_with_override_is_unchanged(self):
@@ -643,7 +643,7 @@ class InvoiceShippingJournalBalanceTests(TestCase):
         invoice = Invoice.objects.get(id=res.data["id"])
         entry, _ = self._assert_journal_balances(invoice)
         credit_codes = [line.account.code for line in entry.lines.all() if line.credit]
-        self.assertEqual(credit_codes.count("4090"), 1)
+        self.assertEqual(credit_codes.count("4097"), 1)
 
 
 class ShippingIncomeAccountMappingTests(TestCase):

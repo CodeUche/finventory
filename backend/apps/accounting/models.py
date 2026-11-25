@@ -699,6 +699,17 @@ class AccountMapping(TenantAwareModel):
     salary_expense_account  = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_salary')
     general_expense_account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_general_expense')
     bank_charges_account    = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_bank_charges')
+    # 0.4.3 foundation roles (see accounting/foundation_accounts.py). All optional
+    # and additive: left null, code that does not use them behaves as before.
+    wht_receivable_account          = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_wht_receivable')
+    customer_refunds_payable_account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_customer_refunds_payable')
+    grni_account                    = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_grni')
+    undeposited_funds_account       = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_undeposited_funds')
+    gateway_clearing_account        = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_gateway_clearing')
+    gateway_fees_account            = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_gateway_fees')
+    casualty_loss_account           = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_casualty_loss')
+    income_tax_payable_account      = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_income_tax_payable')
+    opening_balance_equity_account  = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name='mapping_opening_balance_equity')
 
     class Meta:
         verbose_name = 'Account Mapping'
@@ -719,6 +730,9 @@ class AccountMapping(TenantAwareModel):
             'vat_output_account', 'vat_input_account', 'paye_account', 'pension_account',
             'nhf_account', 'wht_account', 'salary_expense_account', 'general_expense_account',
             'bank_charges_account',
+            'wht_receivable_account', 'customer_refunds_payable_account', 'grni_account',
+            'undeposited_funds_account', 'gateway_clearing_account', 'gateway_fees_account',
+            'casualty_loss_account', 'income_tax_payable_account', 'opening_balance_equity_account',
         ]
         for field_name in fk_fields:
             account = getattr(self, field_name, None)

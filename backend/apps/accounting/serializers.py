@@ -265,6 +265,9 @@ MAPPING_ROLES = [
     'vat_output_account', 'vat_input_account', 'paye_account', 'pension_account',
     'nhf_account', 'wht_account', 'salary_expense_account', 'general_expense_account',
     'bank_charges_account',
+    'wht_receivable_account', 'customer_refunds_payable_account', 'grni_account',
+    'undeposited_funds_account', 'gateway_clearing_account', 'gateway_fees_account',
+    'casualty_loss_account', 'income_tax_payable_account', 'opening_balance_equity_account',
 ]
 
 # GL Mapping grouped BY MODULE (per client spec: GL / Customer / Supplier / Inventory,
@@ -272,15 +275,19 @@ MAPPING_ROLES = [
 # exactly once; the frontend renders these as tabs/sections. Order defines display order.
 MAPPING_ROLE_MODULES = [
     {'key': 'gl', 'label': 'General Ledger', 'roles': [
-        'cash_account', 'bank_account', 'bank_charges_account', 'general_expense_account']},
+        'cash_account', 'bank_account', 'bank_charges_account', 'general_expense_account',
+        'undeposited_funds_account', 'gateway_clearing_account', 'gateway_fees_account',
+        'casualty_loss_account', 'opening_balance_equity_account']},
     {'key': 'customer', 'label': 'Customers & Sales', 'roles': [
-        'accounts_receivable', 'revenue_account', 'shipping_income_account', 'vat_output_account']},
+        'accounts_receivable', 'revenue_account', 'shipping_income_account', 'vat_output_account',
+        'customer_refunds_payable_account', 'wht_receivable_account']},
     {'key': 'supplier', 'label': 'Suppliers & Purchases', 'roles': [
-        'accounts_payable', 'vat_input_account', 'goods_in_transit_account']},
+        'accounts_payable', 'vat_input_account', 'goods_in_transit_account', 'grni_account']},
     {'key': 'inventory', 'label': 'Inventory & COGS', 'roles': [
         'inventory_account', 'cogs_account']},
     {'key': 'payroll', 'label': 'Payroll', 'roles': [
-        'salary_expense_account', 'paye_account', 'pension_account', 'nhf_account', 'wht_account']},
+        'salary_expense_account', 'paye_account', 'pension_account', 'nhf_account', 'wht_account',
+        'income_tax_payable_account']},
 ]
 
 # Human-readable labels for each role (used by the module-grouped UI).
@@ -295,6 +302,15 @@ MAPPING_ROLE_LABELS = {
     'nhf_account': 'NHF Payable', 'wht_account': 'WHT Payable',
     'salary_expense_account': 'Salaries & Wages', 'general_expense_account': 'General Expenses',
     'bank_charges_account': 'Bank Charges',
+    'wht_receivable_account': 'WHT Receivable (tax withheld by customers)',
+    'customer_refunds_payable_account': 'Customer Refunds Payable',
+    'grni_account': 'Goods Received Not Invoiced (GRNI)',
+    'undeposited_funds_account': 'Undeposited Funds (cheques not yet banked)',
+    'gateway_clearing_account': 'Gateway Clearing (card / online payments)',
+    'gateway_fees_account': 'Gateway Fees Expense',
+    'casualty_loss_account': 'Casualty and Other Losses',
+    'income_tax_payable_account': 'Income Tax Payable',
+    'opening_balance_equity_account': 'Opening Balance Equity',
 }
 
 
