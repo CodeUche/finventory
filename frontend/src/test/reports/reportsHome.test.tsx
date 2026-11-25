@@ -81,6 +81,22 @@ describe('Reports home', () => {
     expect(screen.getByTestId('group-tile-how').textContent).not.toMatch(/₦/)
   })
 
+  it('a staff member with the Tax tick but below accountant role does not request the VAT figure (the server would refuse it)', async () => {
+    setUser('staff', { reports: 'view', tax: 'view' })
+    m.catalog.mockResolvedValue({ data: { reports: [entry('vat-return'), entry('cash-flow')] } })
+    renderAt('/reports/all')
+    await screen.findByTestId('group-tile-how')
+    await waitFor(() => expect(m.cashFlow).toHaveBeenCalled())
+    expect(m.vatSummary).not.toHaveBeenCalled()
+  })
+
+  it('an accountant with the Tax tick still gets the VAT figure', async () => {
+    setUser('accountant', { reports: 'view', tax: 'view' })
+    m.catalog.mockResolvedValue({ data: { reports: [entry('vat-return'), entry('cash-flow')] } })
+    renderAt('/reports/all')
+    await waitFor(() => expect(m.vatSummary).toHaveBeenCalled())
+  })
+
   it('drops a figure whose request fails instead of showing a blank', async () => {
     setUser('owner', {})
     m.catalog.mockResolvedValue({ data: { reports: [entry('cash-flow')] } })

@@ -11,6 +11,7 @@ import { ChevronRight, Loader2 } from 'lucide-react'
 import { reportApi } from '@/services/api'
 import { formatCurrency } from '@/lib/utils'
 import { useReportNeeds } from '@/hooks/useReportNeeds'
+import { useReportAccess } from '@/hooks/useReportAccess'
 import type { PeriodValue } from '@/components/PeriodSelector'
 import {
   QUICK_LINKS, type TileFigure, type VisibleEntry, type VisibleGroup,
@@ -39,12 +40,14 @@ function periodParams(p: PeriodValue): Record<string, string> {
 /** Fetches only the figures this person may read. A failed request just drops its figure. */
 function useHomeFigures(period: PeriodValue, catalogKeys: ReadonlySet<string>, ready: boolean) {
   const can = useReportNeeds()
+  const access = useReportAccess()
   const [figures, setFigures] = useState<Figures>({})
   const [loading, setLoading] = useState(true)
   const wantPnl = can('reports') && can('profitLoss')
   const wantAr = can('reports') && can('arAging')
   const wantAp = can('reports') && can('apAging')
-  const wantVat = can('reports') && can('tax') && catalogKeys.has('vat-return')
+  // The VAT figure needs what the server needs (Tax tick AND accountant role or above), not just the menu rule.
+  const wantVat = can('reports') && can('tax') && access.vatSummary && catalogKeys.has('vat-return')
   const wantCash = catalogKeys.has('cash-flow')
   const periodKey = `${period.period}|${period.date_from ?? ''}|${period.date_to ?? ''}`
 
