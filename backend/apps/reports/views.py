@@ -268,6 +268,8 @@ class ProfitAndLossView(BaseDateRangeView):
                     ("depreciation", "Depreciation"),
                     ("other_postings", "Other journal entries"),
                 ) if d.get("operating_expenses_breakdown")],
+                *([["Casualty and other losses", d["casualty_and_other_losses"]]]
+                  if d.get("casualty_and_other_losses") else []),
                 ["Miscellaneous Income", d.get("miscellaneous_income", 0)],
                 ["Net Profit", d.get("net_profit", 0)],
                 ["Net Margin %", d.get("net_margin_pct", 0)],

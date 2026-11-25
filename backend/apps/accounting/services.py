@@ -171,17 +171,31 @@ class AccountMappingService:
         mapping, created = AccountMapping.objects.get_or_create(organisation=organisation)
         if created:
             cls.auto_fill(mapping, organisation)
+            # 0.4.3 roles: map to accounts the chart already has (never creates).
+            from .foundation_accounts import fill_foundation_roles
+            fill_foundation_roles(mapping, organisation)
+            mapping.save()
         return mapping
 
     @classmethod
     def auto_fill(cls, mapping: 'AccountMapping', organisation) -> None:
         """Best-effort auto-fill using hints. Never raises — just leaves null if nothing found."""
         accounts = list(Account.objects.filter(organisation=organisation, is_deleted=False))
+        from .foundation_accounts import claimed_by_foundation, ROLES as FOUNDATION_ROLES
+        taken = claimed_by_foundation(accounts)
+
+        def taken_for(role):
+            # a role's own foundation account stays a candidate for it (unless the
+            # role is deliberately not auto-mapped, see FoundationAccount.map_by_default)
+            return claimed_by_foundation(accounts, except_role=role) if role in FOUNDATION_ROLES else taken
         for role, (types, prefixes, keywords) in cls.ROLE_HINTS.items():
             if getattr(mapping, f'{role}_id') is not None:
                 continue  # already set, don't overwrite
             require_kw = role in cls.ROLES_REQUIRING_KEYWORD_MATCH
-            best = cls._find_best_match(accounts, types, prefixes, keywords, require_keyword=require_kw)
+            pool = accounts
+            if taken:
+                pool = [a for a in accounts if a.id not in taken_for(role)]
+            best = cls._find_best_match(pool, types, prefixes, keywords, require_keyword=require_kw)
             if best:
                 setattr(mapping, role, best)
         mapping.save()
@@ -234,6 +248,9 @@ class AccountMappingService:
     def suggest(cls, organisation, role: str) -> 'Account | None':
         """Return the best-guess account without raising. Used for UI suggestions."""
         accounts = list(Account.objects.filter(organisation=organisation, is_deleted=False))
+        from .foundation_accounts import claimed_by_foundation, ROLES as FOUNDATION_ROLES
+        taken = claimed_by_foundation(accounts, except_role=role if role in FOUNDATION_ROLES else None)
+        accounts = [a for a in accounts if a.id not in taken]
         hints = cls.ROLE_HINTS.get(role, ([], [], []))
         require_kw = role in cls.ROLES_REQUIRING_KEYWORD_MATCH
         return cls._find_best_match(accounts, *hints, require_keyword=require_kw)
@@ -278,6 +295,11 @@ class AccountingService:
                     'is_system': True,
                 },
             )
+        # 0.4.3 foundation accounts (refunds payable, WHT receivable, GRNI, ...).
+        # Accounts only here; the mapping row is filled when it is created, or
+        # right now if the organisation already has one.
+        from .foundation_accounts import ensure_foundation_accounts
+        ensure_foundation_accounts(organisation, create_mapping=False)
 
     @staticmethod
     def _coerce_date(value):
