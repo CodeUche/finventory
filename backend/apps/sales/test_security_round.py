@@ -24,7 +24,6 @@ from apps.sales.models import Invoice, SalePayment
 from apps.sales.services import SaleService
 from apps.sales.test_new_sale_and_invoice import D, URL, _client, _user
 from apps.sales.test_sales_ledger import LedgerBase
-from apps.tax.models import WHTTransaction
 from apps.tenancy.models import EmailConfig, Membership
 from apps.tenancy.services import OrganisationService
 
@@ -457,38 +456,46 @@ class DepositsAccountTests(LedgerBase):
 
 # ── WHT on void / delete ────────────────────────────────────────────────────
 class WhtOnVoidTests(LedgerBase):
-    def setUp(self):
-        super().setUp()
-        from apps.tax.models import WHTRate
-        self.rate = WHTRate.objects.filter(organisation=self.org).first()
+    """Void / delete withdraw the withholding records (changed in 0.4.3: the records are
+    SaleWithholding rows; the ledger side is mirrored by the invoice reversal)."""
 
-    def wht(self):
-        return WHTTransaction.objects.filter(organisation=self.org).count()
+    def wht_rows(self, status=None):
+        from apps.sales.cash_models import SaleWithholding
+        qs = SaleWithholding.objects.filter(organisation=self.org)
+        return qs.filter(status=status).count() if status else qs.count()
+
+    def pay_wht(self, inv, amount):
+        res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": str(amount), "method": "bank_transfer", "wht_rate_percent": "10"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
 
     def test_void_withdraws_the_wht_records(self):
-        inv = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
-        self.pay(inv, 1000)
-        self.assertEqual(self.wht(), 1)
+        inv = self.sale(payment_method="credit", amount_paid="0")
+        self.pay_wht(inv, 1000)
+        self.assertEqual(self.wht_rows("outstanding"), 1)
         self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
-        self.assertEqual(self.wht(), 0)
+        self.assertEqual(self.wht_rows("outstanding"), 0)
+        self.assertEqual(self.wht_rows("reversed"), 1)
 
     def test_delete_withdraws_the_wht_records(self):
-        inv = self.sale(amount_paid="1000.00", wht_rate_id=str(self.rate.id))
-        self.assertEqual(self.wht(), 1)
+        inv = self.sale(amount_paid="1000.00", wht_rate_percent="10")
+        self.assertEqual(self.wht_rows("outstanding"), 1)
         self.assertEqual(self.api.post(f"{URL}{inv.id}/delete_invoice/").status_code, 204)
-        self.assertEqual(self.wht(), 0)
+        self.assertEqual(self.wht_rows("outstanding"), 0)
 
-    def test_an_already_remitted_record_is_left_alone(self):
-        inv = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
-        self.pay(inv, 1000)
-        WHTTransaction.objects.filter(organisation=self.org).update(status="remitted")
-        self.api.post(f"{URL}{inv.id}/void/")
-        self.assertEqual(self.wht(), 1)
+    def test_a_record_whose_certificate_was_used_blocks_the_void(self):
+        from apps.sales import withholding
+        from apps.sales.cash_models import SaleWithholding
+        inv = self.sale(payment_method="credit", amount_paid="0")
+        self.pay_wht(inv, 1000)
+        withholding.mark_supported(SaleWithholding.objects.get(invoice=inv), self.user, "CN-1")
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 422)
+        self.assertEqual(self.wht_rows("supported"), 1)
 
     def test_another_invoices_wht_is_not_touched(self):
-        a = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
-        b = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
-        self.pay(a, 500)
-        self.pay(b, 700)
+        a = self.sale(payment_method="credit", amount_paid="0")
+        b = self.sale(payment_method="credit", amount_paid="0")
+        self.pay_wht(a, 500)
+        self.pay_wht(b, 700)
         self.api.post(f"{URL}{a.id}/void/")
-        self.assertEqual([t.gross_amount for t in WHTTransaction.objects.filter(organisation=self.org)], [D("700")])
+        from apps.sales.cash_models import SaleWithholding
+        self.assertEqual([w.status for w in SaleWithholding.objects.filter(invoice=b)], ["outstanding"])
