@@ -154,12 +154,13 @@ class TestExportExcel(SimpleTestCase):
         cell_value = ws.cell(row=2, column=1).value
         self.assertIn(cell_value, (None, ""))
 
-    def test_empty_rows_produces_header_only(self):
+    def test_empty_rows_produces_header_and_no_data_line(self):
         import openpyxl
         resp = export_excel(["H1", "H2"], [])
         wb = openpyxl.load_workbook(io.BytesIO(resp.content))
         ws = wb.active
-        self.assertEqual(ws.max_row, 1)
+        self.assertEqual(ws.max_row, 2)
+        self.assertEqual(ws.cell(row=2, column=1).value, "No data for this period")
 
     def test_sheet_name_truncated_to_31_chars(self):
         import openpyxl

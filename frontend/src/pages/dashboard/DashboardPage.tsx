@@ -321,7 +321,7 @@ function DashboardContent({ canReports, canSales, canInventory }: { canReports: 
         pnlRes, salesRes, priorSalesRes,
         arRes, apRes, custRes, stockRes, overdueRes, recentRes,
       ] = await Promise.allSettled([
-        gate(canReports, () => reportApi.pnl({ date_from: dateFrom, date_to: dateTo })),
+        gate(canReports && reportAccess.profitLoss, () => reportApi.pnl({ date_from: dateFrom, date_to: dateTo })),
         gate(canReports, () => reportApi.sales({ date_from: dateFrom, date_to: dateTo, group_by: 'day' })),
         gate(canReports, () => reportApi.sales({ date_from: priorFrom, date_to: priorTo, group_by: 'day' })),
         gate(canReports && reportAccess.arAging, () => reportApi.arAging()),
@@ -394,7 +394,7 @@ function DashboardContent({ canReports, canSales, canInventory }: { canReports: 
     }, 60_000)
 
     return () => clearInterval(interval)
-  }, [dateFrom, dateTo, _refreshTick, canReports, canSales, canInventory, reportAccess.arAging, reportAccess.apAging])
+  }, [dateFrom, dateTo, _refreshTick, canReports, canSales, canInventory, reportAccess.arAging, reportAccess.apAging, reportAccess.profitLoss])
 
   // Fetch FIRS compliance stats once on mount (non-blocking)
   // Only members who can see sales ask for it; others would get a refused request.

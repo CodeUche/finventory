@@ -889,6 +889,10 @@ class ReportDispatchView(BaseDateRangeView):
         fmt = request.query_params.get("format", "json").lower()
         if fmt in ("excel", "pdf"):
             flattened = flatten_for_export(data)
+            if flattened is None and not data:
+                # A report with nothing in it at all (empty list/dict) still
+                # downloads: a valid file saying there is no data.
+                flattened = ([], [], None)
             if flattened is not None:
                 headers, rows, totals = flattened
                 response = dispatch_export(
@@ -981,6 +985,8 @@ class ReportBulkExportView(BaseDateRangeView):
                 skipped.append({"key": key, "reason": str(e)})
                 continue
             flattened = flatten_for_export(data)
+            if flattened is None and not data:
+                flattened = ([], [], None)
             if flattened is None:
                 skipped.append({"key": key, "reason": "This report has no tabular export"})
                 continue

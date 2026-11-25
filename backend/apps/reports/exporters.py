@@ -170,7 +170,13 @@ def flatten_for_export(data: Any):
     # 6) Notes to the financial statements — a short numbered list.
     if isinstance(data.get("notes"), list):
         headers = ["Number", "Title", "Body"]
-        rows = [[n.get("number"), n.get("title"), n.get("body")] for n in data["notes"]]
+        rows = []
+        for i, n in enumerate(data["notes"], 1):
+            if isinstance(n, dict):
+                rows.append([n.get("number"), n.get("title"), n.get("body")])
+            else:
+                # Some reports (e.g. the VAT return) carry plain-text notes.
+                rows.append([i, "", str(n)])
         return headers, rows, None
 
     # 7) Balance sheet: assets / liabilities / equity sections, each a list of
@@ -302,6 +308,9 @@ _NOT_MONEY_HINT = re.compile(
 )
 
 
+NO_DATA_MESSAGE = "No data for this period"
+
+
 def _is_money_header(header: str) -> bool:
     return bool(_MONEY_HINT.search(header)) and not _NOT_MONEY_HINT.search(header)
 
@@ -400,6 +409,14 @@ def _write_report_sheet(
                 cell.alignment = left
             if is_alt:
                 cell.fill = alt_fill
+
+    # ── Empty report: say so plainly instead of leaving a bare header ──────────
+    if not cleaned_rows:
+        ws.cell(
+            row=data_start if headers else header_row,
+            column=1,
+            value=NO_DATA_MESSAGE,
+        ).font = Font(italic=True, color="666666")
 
     # ── Totals row ──────────────────────────────────────────────────────────────
     # `totals` maps a column label (matched case-insensitively against the
@@ -693,6 +710,19 @@ def export_pdf(
     usable_width = page_w - 2 * margin
     col_width    = usable_width / max(len(headers), 1)
 
+    if not headers or not rows:
+        # An empty report (no columns and/or no rows): a plain line, because
+        # reportlab refuses a table with zero columns.
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import Paragraph
+        empty_style = ParagraphStyle(
+            "EmptyReport", fontName="Helvetica-Oblique", fontSize=10,
+            textColor=colors.HexColor("#666666"), spaceBefore=6,
+        )
+        elements: list = [Paragraph(NO_DATA_MESSAGE, empty_style)]
+        doc.build(elements, canvasmaker=_HFCanvas)
+        return _finish_pdf(buf, org, filename)
+
     tbl = Table(table_data, colWidths=[col_width] * len(headers), repeatRows=1)
 
     style_cmds: list = [
@@ -721,6 +751,10 @@ def export_pdf(
     elements: list = [tbl]
 
     doc.build(elements, canvasmaker=_HFCanvas)
+    return _finish_pdf(buf, org, filename)
+
+
+def _finish_pdf(buf, org, filename: str) -> HttpResponse:
     buf.seek(0)
     pdf_bytes = buf.getvalue()
 
