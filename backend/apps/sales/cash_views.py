@@ -1,7 +1,8 @@
 """
 Endpoints for work package D: tax customers withheld, cheques, bank deposits.
 
-  GET  /sales/withholding/proposal/?invoice=&amount=&wht_rate_id=|rate_percent=
+  GET  /sales/withholding/proposal/?invoice=&amount=&payment_type=[&payee_type=&payment_date=]|wht_rate_id=|rate_percent=
+  GET  /sales/withholding/payment-types/        kinds of payment in the rate schedule, with today's rates
   GET  /sales/withholding/                      list (?status=outstanding|supported|written_off, ?due_for_write_off=1)
   POST /sales/withholding/{id}/support/         the customer's credit note arrived
   POST /sales/withholding/{id}/write-off/       manager: give up on it (after the write-off period)
@@ -122,6 +123,12 @@ class WithholdingViewSet(TenantFilterMixin, viewsets.ViewSet):
             "write_off_months": rules.wht_write_off_months(),
         })
 
+    @action(detail=False, methods=["get"], url_path="payment-types")
+    def payment_types(self, request):
+        """The kinds of payment in the organisation's rate schedule with today's two rates. Open to
+        anyone who can record a sales receipt (the schedule screen itself stays accountant-only)."""
+        return Response({"results": withholding.schedule_choices(self._get_organisation())})
+
     @action(detail=False, methods=["get"], url_path="proposal")
     def proposal(self, request):
         org = self._get_organisation()
@@ -132,10 +139,16 @@ class WithholdingViewSet(TenantFilterMixin, viewsets.ViewSet):
         amount = _dec(request.query_params.get("amount"), "amount", required=True)
         if amount <= 0:
             raise ValidationError({"amount": "Enter an amount above zero."})
+        payment_type = (request.query_params.get("payment_type") or "").strip()[:30] or None
+        payee_type = request.query_params.get("payee_type") or "company"
+        if payee_type not in withholding.PAYEE_TYPES:
+            raise ValidationError({"payee_type": "Use company or individual."})
+        payment_date = _date(request.query_params.get("payment_date"), "payment_date")
         try:
             calc = withholding.propose(
                 invoice, amount, request.query_params.get("wht_rate_id") or None,
-                request.query_params.get("rate_percent") or None)
+                request.query_params.get("rate_percent") or None,
+                payment_type=payment_type, payee_type=payee_type, payment_date=payment_date)
         except (ValueError, DjangoValidationError) as exc:
             return Response({"error": str(exc)}, status=422)
         entered = _dec(request.query_params.get("entered_amount"), "entered_amount")
@@ -147,6 +160,7 @@ class WithholdingViewSet(TenantFilterMixin, viewsets.ViewSet):
         return Response({
             "base_amount": str(calc["base_amount"]), "rate_percent": str(calc["rate_percent"]),
             "proposed_amount": str(calc["proposed_amount"]), "cash_to_receive": str(calc["cash_to_receive"]),
+            "rate_source": calc["rate_source"], "payment_type": payment_type, "payee_type": payee_type,
             "warning": warning,
         })
 

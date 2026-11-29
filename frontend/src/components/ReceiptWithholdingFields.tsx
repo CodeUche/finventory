@@ -6,6 +6,10 @@
  * The invoice is still settled in full; the bank receives the smaller figure; the tax
  * waits as "WHT receivable" until the customer's credit note arrives.
  *
+ * The rate list comes first from the business's dated rate schedule (the same one used for
+ * suppliers). The older rate list and a typed rate stay available, and are all there is when
+ * the schedule is empty or cannot be loaded.
+ *
  * The page proposes the amount at the chosen rate (the server does the sum; amounts are
  * decimal strings, never added up here) and warns when the amount typed is different.
  * Needs an internet connection, so offline it says so instead of saving something half-done.
@@ -18,6 +22,8 @@ import AmountInput from '@/components/AmountInput'
 import type { WHTRate } from '@/types'
 
 export interface WhtSpec {
+  wht_payment_type?: string
+  wht_payee_type?: 'company' | 'individual'
   wht_rate_id?: string
   wht_rate_percent?: string
   wht_amount: string
@@ -34,6 +40,9 @@ interface Proposal {
 }
 
 const OTHER = '__other__'
+const TYPE_PREFIX = 'type:'
+
+interface ScheduleType { code: string; label: string; company_rate: string; individual_rate: string }
 
 function useIsOnline() {
   const [online, setOnline] = useState(() => navigator.onLine)
@@ -58,6 +67,8 @@ export default function ReceiptWithholdingFields({
   const online = useIsOnline()
   const [open, setOpen] = useState(false)
   const [rates, setRates] = useState<WHTRate[]>([])
+  const [types, setTypes] = useState<ScheduleType[]>([])
+  const [payee, setPayee] = useState<'company' | 'individual'>('company')
   const [rateChoice, setRateChoice] = useState('')
   const [otherPercent, setOtherPercent] = useState('')
   const [entered, setEntered] = useState('')
@@ -76,21 +87,36 @@ export default function ReceiptWithholdingFields({
     }).catch(() => { /* the typed-percentage choice still works */ })
   }, [open, rates.length])
 
+  useEffect(() => {
+    if (!open || !online) return
+    let cancelled = false
+    Promise.resolve().then(() => cashApi.whtPaymentTypes())
+      .then((res) => { if (!cancelled) setTypes(res?.data?.results ?? []) })
+      .catch(() => { if (!cancelled) setTypes([]) /* the older list and a typed rate still work */ })
+    return () => { cancelled = true }
+  }, [open, online])
+
   const percent = rateChoice === OTHER ? otherPercent : ''
-  const rateId = rateChoice && rateChoice !== OTHER ? rateChoice : ''
+  const paymentType = rateChoice.startsWith(TYPE_PREFIX) ? rateChoice.slice(TYPE_PREFIX.length) : ''
+  const rateId = rateChoice && rateChoice !== OTHER && !paymentType ? rateChoice : ''
+  const chosenType = types.find((t) => t.code === paymentType)
+  // "Company or individual" only matters when the schedule has two different rates for this kind.
+  const payeeMatters = !!chosenType && Number(chosenType.company_rate) !== Number(chosenType.individual_rate)
+  const payeeUsed: 'company' | 'individual' = payeeMatters ? payee : 'company'
   const amountClean = stripCommas(amount)
 
   // Ask the server what the tax should be whenever the amount or the rate changes.
   useEffect(() => {
     if (!open || !online) return
-    const haveRate = (rateId || percent) && Number(amountClean) > 0
+    const haveRate = (rateId || percent || paymentType) && Number(amountClean) > 0
     if (!haveRate) { setProposal(null); return }
     const mine = ++seq.current
     const t = setTimeout(async () => {
       try {
         const res = await cashApi.whtProposal({
           invoice: invoiceId, amount: amountClean,
-          ...(rateId ? { wht_rate_id: rateId } : { rate_percent: percent }),
+          ...(paymentType ? { payment_type: paymentType, payee_type: payeeUsed }
+            : rateId ? { wht_rate_id: rateId } : { rate_percent: percent }),
           ...(enteredTouched && entered ? { entered_amount: stripCommas(entered) } : {}),
         })
         if (mine !== seq.current) return
@@ -104,19 +130,20 @@ export default function ReceiptWithholdingFields({
       }
     }, 350)
     return () => clearTimeout(t)
-  }, [open, online, invoiceId, amountClean, rateId, percent, enteredTouched, entered])
+  }, [open, online, invoiceId, amountClean, rateId, percent, paymentType, payeeUsed, enteredTouched, entered])
 
   // Tell the page what to send. Nothing is sent unless the box is ticked and the tax is filled in.
   useEffect(() => {
-    if (!open || !entered || !(rateId || percent)) { onChange(null); return }
+    if (!open || !entered || !(rateId || percent || paymentType)) { onChange(null); return }
     onChange({
-      ...(rateId ? { wht_rate_id: rateId } : { wht_rate_percent: percent }),
+      ...(paymentType ? { wht_payment_type: paymentType, wht_payee_type: payeeUsed }
+        : rateId ? { wht_rate_id: rateId } : { wht_rate_percent: percent }),
       wht_amount: stripCommas(entered),
       ...(tin ? { wht_payer_tin: tin } : {}),
       ...(cert ? { wht_certificate_reference: cert } : {}),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, entered, rateId, percent, tin, cert])
+  }, [open, entered, rateId, percent, paymentType, payeeUsed, tin, cert])
 
   if (!online) {
     return (
@@ -143,9 +170,24 @@ export default function ReceiptWithholdingFields({
             <select className="input flex-1 text-sm" value={rateChoice} aria-label="Tax rate"
               onChange={(e) => { setRateChoice(e.target.value); setEnteredTouched(false); setEntered('') }}>
               <option value="">Choose the tax rate</option>
-              {rates.map((r) => (
-                <option key={r.id} value={r.id}>{r.transaction_type} ({Number(r.company_rate)}%)</option>
-              ))}
+              {types.length > 0 && (
+                <optgroup label="Your rate schedule (kind of payment)">
+                  {types.map((t) => (
+                    <option key={t.code} value={TYPE_PREFIX + t.code}>
+                      {t.label} ({Number(t.company_rate) === Number(t.individual_rate)
+                        ? `${Number(t.company_rate)}%`
+                        : `company ${Number(t.company_rate)}%, individual ${Number(t.individual_rate)}%`})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {rates.length > 0 && (
+                <optgroup label={types.length > 0 ? 'Older rate list' : 'Rate list'}>
+                  {rates.map((r) => (
+                    <option key={r.id} value={r.id}>{r.transaction_type} ({Number(r.company_rate)}%)</option>
+                  ))}
+                </optgroup>
+              )}
               <option value={OTHER}>Another rate (type it)</option>
             </select>
             {rateChoice === OTHER && (
@@ -154,6 +196,17 @@ export default function ReceiptWithholdingFields({
                 onChange={(e) => { setOtherPercent(e.target.value.replace(/[^0-9.]/g, '')); setEnteredTouched(false); setEntered('') }} />
             )}
           </div>
+
+          {payeeMatters && (
+            <div>
+              <label className="text-xs" style={{ color: 'var(--ds-muted)' }}>Your business is paid as</label>
+              <select className="input w-full text-sm" value={payee} aria-label="Paid to us as"
+                onChange={(e) => { setPayee(e.target.value as 'company' | 'individual'); setEnteredTouched(false); setEntered('') }}>
+                <option value="company">A company</option>
+                <option value="individual">An individual (sole trader)</option>
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="text-xs" style={{ color: 'var(--ds-muted)' }}>Tax the customer withheld (NGN)</label>

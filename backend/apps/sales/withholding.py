@@ -17,8 +17,12 @@ The rules (accountant and tax rulings, 2026-11-25):
 * The system PROPOSES the tax at the chosen rate and warns when the amount
   entered differs; it never blocks (the customer decides what they withhold).
 
-Rates are never hard-coded here: the caller names a WHTRate row (the editable
-rate list) or types a percentage.
+Rates are never hard-coded here. The caller names a kind of payment from the editable,
+dated rate schedule (apps.tax.wht, the same one purchases use), or a row of the older
+WHTRate list, or types a percentage. A typed percentage always wins. When the schedule
+has no row for the kind of payment on the payment date, the named older row is used.
+(The no-TIN doubling and the small-supplier exemption are rules for when WE withhold;
+here the customer decides what they keep back, so only the schedule rate is proposed.)
 
 Functions other work packages call:
   withholding_summary(invoice)        gross / tax / cash of the live payments
@@ -53,40 +57,84 @@ def ex_vat_base(invoice, amount):
     return round_money(amount * (total - tax) / total)
 
 
-def resolve_rate(organisation, wht_rate_id=None, rate_percent=None):
-    """(percent, rate_id). A typed percentage wins; otherwise the named row of the
-    organisation's own rate list (never another organisation's)."""
+PAYEE_TYPES = ("company", "individual")
+
+
+def resolve_rate_with_source(organisation, wht_rate_id=None, rate_percent=None, payment_type=None,
+                             payee_type="company", payment_date=None):
+    """(percent, rate_id, source) with source 'typed' | 'schedule' | 'rate_list'.
+
+    Order: a typed percentage; then the schedule row for `payment_type` in force on
+    `payment_date` (today by default), company or individual column according to how WE
+    are paid; then the named row of the older rate list. Only this organisation's own
+    rows are ever read."""
     if rate_percent not in (None, ""):
         pct = Decimal(str(rate_percent))
         if pct < Z or pct > Decimal("100"):
             raise ValueError("The withholding rate must be between 0 and 100 percent.")
-        return pct, (wht_rate_id or None)
+        return pct, (wht_rate_id or None), "typed"
+    if payment_type:
+        from apps.tax.wht import schedule_rate_for
+        row = schedule_rate_for(organisation, payment_type, payment_date or timezone.localdate())
+        if row is not None:
+            pct = row.individual_rate if payee_type == "individual" else row.company_rate
+            return Decimal(str(pct)), None, "schedule"
+        if not wht_rate_id:
+            raise ValueError("There is no rate in your withholding tax schedule for this kind of payment on "
+                             "that date. Choose another rate or type the percentage.")
     if wht_rate_id:
         from apps.tax.models import WHTRate
         rate = WHTRate.objects.filter(id=wht_rate_id, organisation=organisation).first()
         if rate is None:
             raise ValueError("That withholding rate was not found.")
-        return Decimal(str(rate.company_rate)), rate.id
+        return Decimal(str(rate.company_rate)), rate.id, "rate_list"
     raise ValueError("Choose a withholding rate or type the percentage.")
 
 
-def propose(invoice, amount, wht_rate_id=None, rate_percent=None):
+def resolve_rate(organisation, wht_rate_id=None, rate_percent=None, payment_type=None,
+                 payee_type="company", payment_date=None):
+    """(percent, rate_id). See resolve_rate_with_source."""
+    pct, rate_id, _source = resolve_rate_with_source(
+        organisation, wht_rate_id, rate_percent, payment_type, payee_type, payment_date)
+    return pct, rate_id
+
+
+def schedule_choices(organisation, on_date=None):
+    """The kinds of payment in the schedule that have a rate in force on `on_date`, with both rates:
+    what the receipt screen offers."""
+    from apps.tax.wht import payment_types, schedule_rate_for
+    on_date = on_date or timezone.localdate()
+    out = []
+    for code, _label in payment_types(organisation):
+        row = schedule_rate_for(organisation, code, on_date)
+        if row is not None:
+            out.append({"code": code, "label": row.label,
+                        "company_rate": str(row.company_rate), "individual_rate": str(row.individual_rate)})
+    return out
+
+
+def propose(invoice, amount, wht_rate_id=None, rate_percent=None, payment_type=None,
+            payee_type="company", payment_date=None):
     """What the customer should withhold from a payment of `amount` (gross)."""
-    pct, rate_id = resolve_rate(invoice.organisation, wht_rate_id, rate_percent)
+    pct, rate_id, source = resolve_rate_with_source(
+        invoice.organisation, wht_rate_id, rate_percent, payment_type, payee_type, payment_date)
     base = ex_vat_base(invoice, amount)
     tax = round_money(base * pct / Decimal("100"))
     return {
         "rate_percent": pct, "wht_rate_id": rate_id, "base_amount": base,
         "proposed_amount": tax, "cash_to_receive": round_money(Decimal(str(amount)) - tax),
+        "rate_source": source,
     }
 
 
 def make_spec(wht_rate_id=None, rate_percent=None, amount=None, certificate_reference="",
-              certificate_date=None, payer_tin="", notes=""):
+              certificate_date=None, payer_tin="", notes="", payment_type=None, payee_type=None):
     """Tidy the optional WHT fields of a request into one dict (or None)."""
-    if wht_rate_id in (None, "") and rate_percent in (None, "") and amount in (None, ""):
+    if wht_rate_id in (None, "") and rate_percent in (None, "") and amount in (None, "") \
+            and not payment_type:
         return None
     return {
+        "payment_type": payment_type or None, "payee_type": payee_type or "company",
         "wht_rate_id": wht_rate_id or None, "rate_percent": rate_percent, "amount": amount,
         "certificate_reference": certificate_reference or "", "certificate_date": certificate_date,
         "payer_tin": payer_tin or "", "notes": notes or "",
@@ -101,9 +149,11 @@ def create_for_payment(payment, invoice, spec):
         return None, ""
     gross = Decimal(str(payment.amount))
     entered = spec.get("amount")
-    rate_given = spec.get("rate_percent") not in (None, "") or spec.get("wht_rate_id")
+    rate_given = (spec.get("rate_percent") not in (None, "") or spec.get("wht_rate_id")
+                  or spec.get("payment_type"))
     if rate_given:
-        calc = propose(invoice, gross, spec.get("wht_rate_id"), spec.get("rate_percent"))
+        calc = propose(invoice, gross, spec.get("wht_rate_id"), spec.get("rate_percent"),
+                       spec.get("payment_type"), spec.get("payee_type") or "company")
         pct, rate_id, base, proposed = (
             calc["rate_percent"], calc["wht_rate_id"], calc["base_amount"], calc["proposed_amount"])
     else:

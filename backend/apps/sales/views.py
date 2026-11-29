@@ -55,7 +55,8 @@ def _create_wht_spec(d):
     return make_spec(
         wht_rate_id=d.get("wht_rate_id"), rate_percent=d.get("wht_rate_percent"),
         amount=d.get("wht_amount"), certificate_reference=d.get("wht_certificate_reference", ""),
-        payer_tin=d.get("wht_payer_tin", ""))
+        payer_tin=d.get("wht_payer_tin", ""),
+        payment_type=d.get("wht_payment_type") or None, payee_type=d.get("wht_payee_type"))
 
 
 def _user_facing(exc) -> bool:

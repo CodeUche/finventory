@@ -176,6 +176,9 @@ class CreateSaleSerializer(serializers.Serializer):
         max_digits=15, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"))
     wht_certificate_reference = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
     wht_payer_tin = serializers.CharField(required=False, default="", allow_blank=True, max_length=50)
+    # Kind of payment from the withholding tax rate schedule, and how WE are paid (the column used).
+    wht_payment_type = serializers.CharField(required=False, default="", allow_blank=True, max_length=30)
+    wht_payee_type = serializers.ChoiceField(choices=["company", "individual"], required=False, default="company")
     # A manager or above may deliberately record a walk-in sale as unpaid
     # (an integration that invoices first); everyone else must be paid in full.
     allow_unpaid_walk_in = serializers.BooleanField(required=False, default=False, write_only=True)
@@ -196,6 +199,9 @@ class RecordPaymentSerializer(serializers.Serializer):
     wht_certificate_reference = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
     wht_certificate_date = serializers.DateField(required=False, allow_null=True)
     wht_payer_tin = serializers.CharField(required=False, default="", allow_blank=True, max_length=50)
+    # Kind of payment from the withholding tax rate schedule, and how WE are paid (the column used).
+    wht_payment_type = serializers.CharField(required=False, default="", allow_blank=True, max_length=30)
+    wht_payee_type = serializers.ChoiceField(choices=["company", "individual"], required=False, default="company")
 
     def wht_spec(self):
         from .withholding import make_spec
@@ -203,7 +209,10 @@ class RecordPaymentSerializer(serializers.Serializer):
         return make_spec(
             wht_rate_id=d.get("wht_rate_id"), rate_percent=d.get("wht_rate_percent"),
             amount=d.get("wht_amount"), certificate_reference=d.get("wht_certificate_reference", ""),
-            certificate_date=d.get("wht_certificate_date"), payer_tin=d.get("wht_payer_tin", ""))
+            certificate_date=d.get("wht_certificate_date"), payer_tin=d.get("wht_payer_tin", ""),
+            payment_type=d.get("wht_payment_type") or None,
+            # the payee column only matters with a payment type; alone it is not a withholding
+            payee_type=d.get("wht_payee_type"))
 
 
 class SaleReturnItemSerializer(serializers.ModelSerializer):
