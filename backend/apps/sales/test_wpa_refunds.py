@@ -644,3 +644,51 @@ class PartialDepositRefund(WpaBase):
     def test_a_viewer_cannot_refund(self):
         inv = self.deferred_1075("500.00", "cash")
         self.assertEqual(self.v_api.post(f"{URL}{inv.id}/refund_deposit/", self.body("10"), format="json").status_code, 403)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+class RefundFollowsWhereTheMoneySits(WpaBase):
+    """Hand-offs from the cash-handling work: a refund is paid out of the account that really holds
+    the money (Gateway clearing before settlement, Bank after), and a settled gateway receipt can be refunded."""
+
+    def gateway_invoice(self):
+        from apps.sales.services import SaleService
+        inv = self.deferred_1075("0", "cash", amount_paid="0")
+        SaleService.record_payment_from_gateway(inv, D("500"), "PSK-1", channel="card", provider="paystack")
+        inv.refresh_from_db()
+        return inv
+
+    def clearing(self):
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        return gateway_clearing_account(self.org)
+
+    def test_unsettled_card_money_is_refunded_out_of_gateway_clearing(self):
+        inv = self.gateway_invoice()
+        self.assertEqual(self.net(self.clearing()), D("500"))
+        self.assertEqual(self.void(inv, self.api).status_code, 200)
+        payout = inv.refund_payouts.get()
+        self.assertEqual((payout.status, payout.amount), ("pending", D("500")))
+        self.assertEqual(self.p2060(), D("500"))
+        self.assertEqual(self.net(self.clearing()), D("500"))             # still held until the provider pays back
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-R1"}, format="json")
+        self.assertEqual(self.p2060(), D("0"))
+        self.assertEqual(self.net(self.clearing()), D("0"))
+        self.assertEqual(self.gl("bank"), D("0"))
+
+    def test_a_settled_card_receipt_can_still_be_refunded_out_of_the_bank(self):
+        from apps.payments.gateway_settlement import settle
+        inv = self.gateway_invoice()
+        pay = inv.payments.get()
+        settle(self.org, [pay.id], D("500"), self.user, provider="paystack", reference="SETTLE-1")
+        self.assertEqual(self.gl("bank"), D("500"))
+        res = self.void(inv, self.api)
+        self.assertEqual(res.status_code, 200, res.data)                  # no longer refused
+        self.assertEqual(self.p2060(), D("500"))
+        payout = inv.refund_payouts.get()
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-R2"}, format="json")
+        self.assertEqual(self.gl("bank"), D("0"))
+        self.assertEqual(self.net(self.clearing()), D("0"))
+        self.assertEqual(self.p2060(), D("0"))
+        self.assert_all_balanced()

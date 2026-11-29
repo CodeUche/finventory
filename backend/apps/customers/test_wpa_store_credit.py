@@ -429,23 +429,24 @@ class ControlCheckAndOpeningTests(ScBase):
         self.assertEqual([(d["customer_id"], d["cached"], d["movements"]) for d in drift],
                          [(str(self.customer.id), D("6000"), D("5000"))])
 
+    def checks(self):
+        health = AccountingService.get_gl_health(self.org)
+        return health, {c["key"]: c for c in health["control_checks"]["checks"]}
+
     def test_a_gap_against_the_ledger_is_flagged_and_shows_in_gl_health(self):
         self.topup("5000")
         StoreCreditMovement.objects.filter(customer=self.customer).update(amount=D("4900"))
-        health = AccountingService.get_gl_health(self.org)
-        names = {r["name"]: r for r in health["reconciliations"]["subledgers"]}
-        deposits = next(r for n, r in names.items() if n.startswith("Customer Deposits"))
-        self.assertFalse(deposits["reconciled"])
-        self.assertEqual(deposits["variance"], D("100"))
-        self.assertFalse(health["reconciliations"]["all_reconciled"])
-        self.assertIn("Customer Refunds Payable", names)
+        health, by_key = self.checks()
+        self.assertFalse(by_key["customer_deposits"]["ok"])
+        self.assertEqual(by_key["customer_deposits"]["variance"], "100.00")
+        self.assertFalse(health["control_checks"]["all_ok"])
+        self.assertIn("refunds_payable", by_key)
 
     def test_gl_health_is_clean_when_everything_agrees(self):
         self.topup("5000")
-        health = AccountingService.get_gl_health(self.org)
-        names = {r["name"]: r for r in health["reconciliations"]["subledgers"]}
-        self.assertTrue(next(r for n, r in names.items() if n.startswith("Customer Deposits"))["reconciled"])
-        self.assertTrue(names["Customer Refunds Payable"]["reconciled"])
+        _health, by_key = self.checks()
+        self.assertTrue(by_key["customer_deposits"]["ok"])
+        self.assertTrue(by_key["refunds_payable"]["ok"])
 
     def test_the_daily_task_alerts_the_managers_on_a_gap_and_is_quiet_otherwise(self):
         from apps.customers.tasks import check_store_credit_balances
