@@ -16,16 +16,16 @@ TABLES = [
     "sales_refundauditentry",
 ]
 
-LABEL = "core.0022 (WP-A customer money)"
+LABEL = "core.0023 (WP-A customer money)"
 
 
 class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("core", "0021_wpa_customer_money"),
+        ("core", "0022_wpa_customer_money"),
         ("customers", "0010_wpa_customer_money"),
-        ("sales", "0025_wpa_customer_money"),
+        ("sales", "0026_wpa_customer_money"),
     ]
 
     operations = [

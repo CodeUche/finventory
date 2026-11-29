@@ -2238,13 +2238,20 @@ class AccountingService:
         row = class_defaults.get(movement.product.product_type)
         inv_acct = movement.product.inventory_account or (getattr(row, 'inventory_account', None) if row else None) \
             or AccountMappingService.resolve(organisation, 'inventory_account')
-        adj_acct = AccountingService._get_or_create_account(
-            organisation, AccountingService.SHRINKAGE_CODE, 'Inventory Shrinkage and Adjustments',
-            AccountType.COST_OF_GOODS)
+        from apps.inventory.stock_reasons import is_casualty
+        casualty = mtype == 'adjustment_out' and is_casualty(getattr(movement, 'reason_code', ''))
+        if casualty:
+            # fire / theft / flood: its own account and its own line on the Profit & Loss
+            from .foundation_accounts import casualty_loss_account
+            adj_acct = casualty_loss_account(organisation)
+        else:
+            adj_acct = AccountingService._get_or_create_account(
+                organisation, AccountingService.SHRINKAGE_CODE, 'Inventory Shrinkage and Adjustments',
+                AccountType.COST_OF_GOODS)
         zero = Decimal('0')
         if mtype == 'adjustment_out':
             lines = [(adj_acct, value, zero), (inv_acct, zero, value)]
-            what = 'Stock loss'
+            what = 'Casualty loss' if casualty else 'Stock loss'
         else:
             lines = [(inv_acct, value, zero), (adj_acct, zero, value)]
             what = 'Stock gain'
@@ -3065,7 +3072,14 @@ class AccountingService:
             'failures': failures,
             'cogs_missing_invoices': AccountingService.cogs_missing_count(organisation),
             'reconciliations': AccountingService.gl_health_reconciliations(organisation),
+            # 0.4.3: ledger control accounts vs the open items behind them (see control_checks.py)
+            'control_checks': AccountingService._control_checks_summary(organisation),
         }
+
+    @staticmethod
+    def _control_checks_summary(organisation):
+        from . import control_checks
+        return control_checks.summary(organisation)
 
     @staticmethod
     def gl_health_reconciliations(organisation) -> dict:
@@ -3128,15 +3142,6 @@ class AccountingService:
             # the expense account, hence the sign flip.
             _recon('Till Cash Over & Short', over_short_acct, -Decimal(str(till_variance))),
         ]
-        # Customer money: store-credit balances (+ money held for undelivered sales) against 2050,
-        # and refunds still owed against 2060. A failure to compute either must not hide the rest.
-        try:
-            from apps.customers.store_credit import deposits_reconciliation
-            from apps.sales.refunds import refunds_payable_reconciliation
-            subledgers.append(deposits_reconciliation(organisation))
-            subledgers.append(refunds_payable_reconciliation(organisation))
-        except Exception:
-            logger.exception("customer-money reconciliation could not be computed")
         # The balance sheet shows any gap between assets and liabilities + equity
         # on an "Unreconciled difference" line. A non-zero one is a ledger fault.
         unreconciled = AccountingService.balance_sheet(organisation)['unreconciled_amount']

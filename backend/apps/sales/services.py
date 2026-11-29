@@ -49,6 +49,7 @@ class SaleService:
         credit_applied: Decimal = None,
         location=None,
         wht_rate_id=None,
+        wht=None,
         defer_fulfillment: bool = False,
         shipping_amount: Decimal = None,
         adjustment_amount: Decimal = None,
@@ -260,6 +261,13 @@ class SaleService:
                     # This cash is folded into the sale's own journal entry.
                     in_sale_journal=True,
                 )
+                # Tax the customer withheld from this payment (the base excludes VAT).
+                # Recorded BEFORE the sale entry posts: the entry reads it.
+                from . import withholding
+                wht_spec = wht or withholding.make_spec(wht_rate_id=wht_rate_id)
+                if wht_spec:
+                    _row, wht_warning = withholding.create_for_payment(payment, invoice, wht_spec)
+                    invoice.wht_warning = wht_warning
                 invoice.amount_paid = paid
                 invoice.amount_due = effective_due - paid
                 if paid >= effective_due:
@@ -294,10 +302,6 @@ class SaleService:
                 invoice, created_by,
                 mode="deferred" if defer_fulfillment else "full", entry_date=issue_date,
             )
-
-        # WHT is deducted when each PAYMENT is made, not on the invoice total.
-        if wht_rate_id and not is_proforma and paid > Decimal("0"):
-            SaleService._record_wht(invoice, paid, issue_date)
 
         return invoice
 
@@ -341,42 +345,13 @@ class SaleService:
         return entry
 
     @staticmethod
-    def _record_wht(invoice, amount, transaction_date):
-        """One WHT record for one payment received. No-op unless the customer
-        deducts WHT on this invoice (invoice.wht_rate_id). Rate and base are
-        TaxService's own rules, unchanged."""
-        if not invoice.wht_rate_id or not amount or amount <= 0:
-            return
-        customer = invoice.customer
-        from apps.tax.services import TaxService
-        TaxService.auto_create_wht_transaction(
-            organisation=invoice.organisation,
-            wht_rate_id=invoice.wht_rate_id,
-            transaction_type='sale',
-            gross_amount=Decimal(str(amount)),
-            counterparty_name=customer.name if customer else "Walk-in",
-            transaction_date=transaction_date,
-            tin=(getattr(customer, 'tax_id', '') or '') if customer else '',
-            source_ref=invoice.invoice_number,
-        )
-
-    @staticmethod
     def _reverse_wht(invoice):
-        """Withdraw the WHT records _record_wht made for this invoice (void /
-        delete): tax records must not keep a withholding credit for a sale that no
-        longer stands. Records already remitted are left and logged for a person."""
-        from django.db.models import Q
-        from apps.tax.models import WHTTransaction
-        base = f"Auto-created from sale {invoice.invoice_number}"
-        qs = WHTTransaction.objects.filter(
-            organisation=invoice.organisation, transaction_type=WHTTransaction.SALE,
-        ).filter(Q(notes=base) | Q(notes__startswith=base + ". "))
-        for rec in qs:
-            if rec.status == WHTTransaction.WITHHELD:
-                rec.delete()          # soft delete: drops out of every WHT report
-            else:
-                logger.warning("WHT record %s for %s is already remitted; not withdrawn",
-                               rec.id, invoice.invoice_number)
+        """A void / delete: the invoice's receipt entries (their WHT Receivable lines
+        included) are mirrored by the invoice reversal; the withholding records are
+        marked reversed so they leave the "credit note outstanding" list. The old
+        per-payment tax records (VAT-inclusive base) are gone: see apps/sales/withholding.py."""
+        from . import withholding
+        withholding.reverse_for_invoice(invoice)
 
     @staticmethod
     def _close_payment_requests(invoice):
@@ -867,7 +842,8 @@ class SaleService:
 
     @staticmethod
     @transaction.atomic
-    def record_payment(invoice: Invoice, amount: Decimal, method: str, received_by, reference="") -> SalePayment:
+    def record_payment(invoice: Invoice, amount: Decimal, method: str, received_by, reference="",
+                       wht=None, via_gateway=False, gateway_provider="", cheque_number="") -> SalePayment:
         """
         Record a payment against an invoice.
 
@@ -878,7 +854,8 @@ class SaleService:
 
         Every payment gets its own journal entry (DR Cash/Bank, CR Accounts
         Receivable -- or CR Customer Deposits + VAT for a proforma deposit), its
-        own WHT record when the customer deducts WHT, and moves the customer's
+        withholding record when the customer deducts WHT (DR Bank net, DR WHT
+        Receivable, CR AR gross; the base excludes VAT), and moves the customer's
         balance when the invoice's debt sits on their account. A failed journal
         rolls the whole payment back.
         """
@@ -912,7 +889,13 @@ class SaleService:
                 # exact. None for gateway/storefront payments, which is right —
                 # that money never reaches the drawer.
                 till_session=SaleService._open_till_for(invoice.organisation, received_by),
+                via_gateway=bool(via_gateway), gateway_provider=(gateway_provider or "")[:40],
+                cheque_number=(cheque_number or "")[:40],
             )
+            # `amount` is the GROSS settled against the invoice. If the customer
+            # withheld tax, the cash that arrived is smaller (amount - wht_amount).
+            from . import withholding
+            _row, payment.wht_warning = withholding.create_for_payment(payment, invoice, wht)
 
             credit_used = Decimal(str(invoice.credit_applied or 0))
             invoice.amount_paid += amount
@@ -963,9 +946,6 @@ class SaleService:
                     post_gl=False,
                 )
 
-            # WHT is deducted when each payment is made.
-            SaleService._record_wht(invoice, amount, timezone.localdate())
-
         return payment
 
     @staticmethod
@@ -977,7 +957,8 @@ class SaleService:
 
     @staticmethod
     def record_payment_from_gateway(invoice: Invoice, amount: Decimal, reference: str,
-                                    channel: str = "bank_transfer", provider: str = "") -> "SalePayment":
+                                    channel: str = "bank_transfer", provider: str = "",
+                                    via_gateway: bool = True) -> "SalePayment":
         """Record a payment confirmed by a payment provider.
 
         There is no signed-in user behind a webhook, so ``received_by`` is None.
@@ -995,6 +976,11 @@ class SaleService:
             method=method,
             received_by=None,
             reference=reference or "",
+            # The provider holds this money until it settles: it sits in Gateway
+            # Clearing, not Bank. (A transfer the merchant confirms into their OWN
+            # bank account passes via_gateway=False.)
+            via_gateway=via_gateway,
+            gateway_provider=provider if via_gateway else "",
         )
 
         # record_payment already posted this payment's journal entry.
@@ -1314,7 +1300,8 @@ class SaleService:
             portion = min(Decimal(str(p.amount)), remaining)
             remaining -= portion
             if portion > 0:
-                payout_rows.append({"method": p.method, "amount": portion, "liability": portion, "payment": refund_row})
+                payout_rows.append({"method": p.method, "amount": portion, "liability": portion, "payment": refund_row,
+                                     "source_payment": p})
         if remaining > Decimal("0.005") and payout_rows:
             payout_rows[-1]["amount"] += remaining       # money in the books with no payment row: still owed back
             payout_rows[-1]["liability"] += remaining

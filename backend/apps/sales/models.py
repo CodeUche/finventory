@@ -9,6 +9,8 @@ Architecture:
       (tax rates can change; stored amounts reflect the rate at time of sale).
 """
 
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 
@@ -341,8 +343,44 @@ class SalePayment(TenantAwareModel):
     # which has its own journal. A void/refund needs to know which.
     in_sale_journal = models.BooleanField(default=False)
 
+    # ── 0.4.3 cash handling (WP-D). All additive, with database defaults so old
+    # code keeps inserting rows during a rolling deploy.
+    class ChequeStatus(models.TextChoices):
+        NONE = "", "Not a cheque"
+        UNDEPOSITED = "undeposited", "Cheque not yet banked"
+        DEPOSITED = "deposited", "Cheque banked"
+        BOUNCED = "bounced", "Cheque bounced"
+
+    # Money came through the payment gateway (card / hosted checkout): it sits in
+    # Gateway Clearing until the provider's settlement reaches the bank.
+    via_gateway = models.BooleanField(default=False, db_default=False)
+    gateway_provider = models.CharField(max_length=40, blank=True, default="", db_default="")
+    # Tax the customer withheld from this payment. `amount` is the gross applied to
+    # the invoice; the cash that really arrived is amount - wht_amount.
+    wht_amount = MoneyField(default=0, db_default=0)
+    cheque_number = models.CharField(max_length=40, blank=True, default="", db_default="")
+    cheque_status = models.CharField(
+        max_length=12, blank=True, choices=ChequeStatus.choices, default="", db_default="")
+    bank_deposit = models.ForeignKey(
+        "sales.BankDeposit", null=True, blank=True, on_delete=models.SET_NULL, related_name="payments")
+    bounced_at = models.DateTimeField(null=True, blank=True)
+    bounce_charge = MoneyField(default=0, db_default=0)
+
     class Meta(TenantAwareModel.Meta):
         pass
+
+    def save(self, *args, **kwargs):
+        # A cheque is not in the bank until somebody banks it, whichever path
+        # recorded it (sale form, pay endpoint, split payment, online store).
+        if self.method == "cheque" and not self.cheque_status and Decimal(str(self.amount or 0)) > 0:
+            self.cheque_status = self.ChequeStatus.UNDEPOSITED
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = list(kwargs["update_fields"]) + ["cheque_status"]
+        super().save(*args, **kwargs)
+
+    @property
+    def cash_received(self):
+        return Decimal(str(self.amount or 0)) - Decimal(str(self.wht_amount or 0))
 
 
 class RecurringInvoice(TenantAwareModel):
@@ -614,6 +652,10 @@ class RefundPayout(TenantAwareModel):
     payment = models.ForeignKey(
         "sales.SalePayment", null=True, blank=True, on_delete=models.SET_NULL, related_name="refund_payouts",
     )
+    # the ORIGINAL payment whose money is going back: the refund is paid out of wherever that money sits now
+    source_payment = models.ForeignKey(
+        "sales.SalePayment", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
     document_number = models.CharField(max_length=60, blank=True)
     amount = MoneyField()
     method = models.CharField(max_length=20)
@@ -639,3 +681,5 @@ class RefundPayout(TenantAwareModel):
     @property
     def is_open(self):
         return self.status in (self.Status.PENDING, self.Status.FAILED)
+# 0.4.3 cash-handling records (kept in their own file; imported here so Django finds them)
+from .cash_models import BankDeposit, SaleWithholding  # noqa: E402,F401

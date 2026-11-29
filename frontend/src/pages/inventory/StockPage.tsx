@@ -7,11 +7,11 @@ import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
 import { AlertTriangle, Boxes, Plus, RefreshCw, ArrowLeftRight, Pencil, Trash2, Loader2, CheckSquare, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { inventoryApi, bypassNextGets } from '@/services/api'
+import { inventoryApi, cashApi, bypassNextGets } from '@/services/api'
 import { stripCommas } from '@/lib/utils'
 import AmountInput from '@/components/AmountInput'
 import SortSelect from '@/components/SortSelect'
-import type { Product, StockItem, Warehouse } from '@/types'
+import type { Product, StockItem, StockReasonOption, Warehouse } from '@/types'
 
 interface TransferForm {
   product_id: string
@@ -56,6 +56,11 @@ export default function StockPage() {
     product_id: '', warehouse_id: '', quantity: '', reason: ''
   })
   const [saving, setSaving] = useState(false)
+  // 0.4.3: why the stock changed. Fire / theft / flood are casualty losses: own line on the
+  // Profit & Loss, and they need a note plus the police / fire / insurance report.
+  const [reasonOptions, setReasonOptions] = useState<StockReasonOption[]>([])
+  const [reasonCode, setReasonCode] = useState('')
+  const [reportFile, setReportFile] = useState<File | null>(null)
   const [newProduct, setNewProduct] = useState<NewProductMini>({ name: '', sku: '', cost_price: '', selling_price: '' })
   const [creatingProduct, setCreatingProduct] = useState(false)
 
@@ -126,8 +131,14 @@ export default function StockPage() {
   // strobe between skeleton and empty and stacks error toasts non-stop.
   useDataRefresh(() => load(true))
 
+  const loadReasons = () => {
+    if (reasonOptions.length) return
+    cashApi.stockReasons().then((r) => setReasonOptions(r.data.results ?? [])).catch(() => { /* the plain reason box still works */ })
+  }
+
   const openAdjust = async () => {
     setAdjustRowLocked(false)
+    setReasonCode(''); setReportFile(null); loadReasons()
     try {
       const pRes = await inventoryApi.products({ page_size: 200, is_active: true })
       const pList: Product[] = pRes.data.results ?? pRes.data
@@ -146,6 +157,7 @@ export default function StockPage() {
 
   const openEditRow = async (s: StockItem) => {
     setAdjustRowLocked(true)
+    setReasonCode(''); setReportFile(null); loadReasons()
     const defaultWarehouse = warehouses.find((w) => w.is_default)?.id ?? warehouses[0]?.id ?? ''
     const warehouseId = s.warehouse || defaultWarehouse
     setAdjustRowLabel(`${s.product_name} @ ${s.warehouse_name === '—' ? (warehouses.find((w) => w.id === warehouseId)?.name ?? 'Default') : s.warehouse_name}`)
@@ -210,15 +222,34 @@ export default function StockPage() {
       toast.error('Select a product'); return
     }
 
+    const casualty = reasonOptions.find((o) => o.code === reasonCode)?.casualty ?? false
+    if (casualty) {
+      if (parseFloat(adjustForm.quantity) >= 0) { toast.error('A loss takes stock away: enter a negative quantity'); return }
+      if (adjustForm.reason.trim().length < 10) { toast.error('Write a short note saying what happened (at least 10 characters)'); return }
+      if (!reportFile) { toast.error('Attach the police, fire or insurance report (a clear photo is fine)'); return }
+      if (!navigator.onLine) { toast.error('A fire, theft or flood write-off needs an internet connection (the report is uploaded).'); return }
+    }
+
     setSaving(true)
     try {
-      await inventoryApi.adjustStock({
-        product_id: productId,
-        warehouse_id: adjustForm.warehouse_id,
-        quantity: parseFloat(adjustForm.quantity),
-        reason: adjustForm.reason,
-      })
-      toast.success('Stock updated')
+      const res = casualty && reportFile
+        ? await cashApi.adjustStockWithReport({
+            product_id: productId,
+            warehouse_id: adjustForm.warehouse_id,
+            quantity: adjustForm.quantity,
+            reason: adjustForm.reason,
+            reason_code: reasonCode,
+          }, reportFile)
+        : await inventoryApi.adjustStock({
+            product_id: productId,
+            warehouse_id: adjustForm.warehouse_id,
+            quantity: parseFloat(adjustForm.quantity),
+            reason: adjustForm.reason,
+            ...(reasonCode ? { reason_code: reasonCode } : {}),
+          })
+      toast.success(casualty ? 'Loss recorded. It shows on its own line in your Profit & Loss.' : 'Stock updated')
+      const warning = res?.data?.shrinkage_warning?.message
+      if (warning) toast(warning, { icon: '⚠️', duration: 10000 })
       setShowAdjust(false)
       load()
     } catch (err: any) {
@@ -676,8 +707,26 @@ export default function StockPage() {
                 />
               </div>
 
+              {reasonOptions.length > 0 && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">Why is the stock changing?</label>
+                  <select className="input" value={reasonCode} aria-label="Why is the stock changing"
+                    onChange={(e) => setReasonCode(e.target.value)}>
+                    <option value="">Not listed (opening stock, other)</option>
+                    <optgroup label="Disaster or theft (shown on its own line in your profit)">
+                      {reasonOptions.filter((o) => o.casualty).map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+                    </optgroup>
+                    <optgroup label="Everyday stock differences">
+                      {reasonOptions.filter((o) => !o.casualty).map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+                    </optgroup>
+                  </select>
+                </div>
+              )}
+
               <div>
-                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">Reason *</label>
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+                  {reasonOptions.find((o) => o.code === reasonCode)?.casualty ? 'What happened? *' : 'Reason *'}
+                </label>
                 <input
                   className="input"
                   placeholder="e.g. Opening stock, Damaged goods, Recount"
@@ -685,6 +734,18 @@ export default function StockPage() {
                   onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
                 />
               </div>
+
+              {reasonOptions.find((o) => o.code === reasonCode)?.casualty && (
+                <div className="space-y-2">
+                  <p className="text-xs text-slate-400">
+                    A manager must approve this. It takes the stock off your books as a loss and needs the police,
+                    fire or insurance report (a PDF or a clear photo).
+                  </p>
+                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,application/pdf,image/*"
+                    aria-label="Report file" className="input text-sm"
+                    onChange={(e) => setReportFile(e.target.files?.[0] ?? null)} />
+                </div>
+              )}
             </div>
 
             <div className="flex gap-3 mt-6">

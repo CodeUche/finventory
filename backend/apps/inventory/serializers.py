@@ -414,8 +414,14 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "id", "product", "product_sku", "warehouse", "warehouse_name",
             "batch", "movement_type", "quantity", "unit_cost",
             "reference", "notes", "balance_after", "created_at",
+            "reason_code", "has_attachment",
         ]
-        read_only_fields = ["id", "balance_after", "created_at"]
+        read_only_fields = ["id", "balance_after", "created_at", "reason_code", "has_attachment"]
+
+    has_attachment = serializers.SerializerMethodField()
+
+    def get_has_attachment(self, obj) -> bool:
+        return bool(getattr(obj, "attachment", None))
 
 
 class StockAdjustmentSerializer(serializers.Serializer):
@@ -424,6 +430,20 @@ class StockAdjustmentSerializer(serializers.Serializer):
     warehouse_id = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=12, decimal_places=2)
     reason = serializers.CharField(max_length=500)
+    # 0.4.3: why (fire, theft, flood, counting difference ...). Casualty reasons also
+    # need `attachment` (the police / fire / insurance report).
+    reason_code = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    attachment = serializers.FileField(required=False, allow_null=True)
+
+    def validate_attachment(self, f):
+        from .stock_reasons import ATTACHMENT_EXTENSIONS, ATTACHMENT_MAX_BYTES
+        if f is None:
+            return f
+        if f.size > ATTACHMENT_MAX_BYTES:
+            raise serializers.ValidationError("The file is too large (10 MB at most).")
+        if not f.name.lower().endswith(ATTACHMENT_EXTENSIONS):
+            raise serializers.ValidationError("Attach a PDF or a photo (PNG, JPG).")
+        return f
 
 
 class StockTransferSerializer(serializers.Serializer):

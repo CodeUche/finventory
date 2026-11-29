@@ -49,6 +49,15 @@ import uuid as _uuid
 from apps.accounting.exceptions import GLAccountNotConfigured, PeriodLockedError
 
 
+def _create_wht_spec(d):
+    """The WHT fields of a new-sale request as one spec (None when the customer withheld nothing)."""
+    from .withholding import make_spec
+    return make_spec(
+        wht_rate_id=d.get("wht_rate_id"), rate_percent=d.get("wht_rate_percent"),
+        amount=d.get("wht_amount"), certificate_reference=d.get("wht_certificate_reference", ""),
+        payer_tin=d.get("wht_payer_tin", ""))
+
+
 def _user_facing(exc) -> bool:
     """Exceptions whose text is written for the person using the screen."""
     return isinstance(exc, (ValueError, DjangoValidationError, PermissionDenied,
@@ -331,6 +340,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 credit_applied=d.get("credit_applied"),
                 location=location,
                 wht_rate_id=d.get("wht_rate_id"),
+                wht=_create_wht_spec(d),
                 defer_fulfillment=d.get("defer_fulfillment", False),
                 shipping_amount=d.get("shipping_amount"),
                 adjustment_amount=d.get("adjustment_amount"),
@@ -584,8 +594,13 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 method=d["method"],
                 reference=d.get("reference", ""),
                 received_by=request.user,
+                wht=serializer.wht_spec(),
+                cheque_number=d.get("cheque_number", ""),
             )
-            return Response(SalePaymentSerializer(payment).data, status=201)
+            data = dict(SalePaymentSerializer(payment).data)
+            if getattr(payment, "wht_warning", ""):
+                data["wht_warning"] = payment.wht_warning
+            return Response(data, status=201)
         except Exception as e:
             return _error_response(e, "record this payment")
 

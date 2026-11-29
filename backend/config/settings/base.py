@@ -578,6 +578,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "accounting.run_monthly_depreciation",
         "schedule": crontab(hour=1, minute=0, day_of_month=1),
     },
+    # Daily control checks: ledger control accounts vs the open items behind them (03:30)
+    "run-daily-control-checks": {
+        "task": "accounting.run_daily_control_checks",
+        "schedule": crontab(hour=3, minute=30),
+    },
     # Accrue leave for the month just ended, on the 1st at 01:15
     "accrue-monthly-leave": {
         "task": "payroll.accrue_monthly_leave",

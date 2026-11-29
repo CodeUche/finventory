@@ -469,10 +469,14 @@ def _execute(req: RefundRequest, actor, request):
 
 # ── payouts ─────────────────────────────────────────────────────────────────
 
-def settlement_account(organisation, method):
-    """The asset account a refund is paid out of: the till for cash, otherwise whichever
-    account that tender was received into (so the money goes back out the way it came in)."""
+def settlement_account(organisation, method, source_payment=None):
+    """The asset account a refund is paid out of: where the original money sits TODAY
+    (till, Bank, or Gateway clearing before the provider has settled it), so the refund goes
+    back out of the account that really holds it."""
     from apps.accounting.services import AccountingService
+    if source_payment is not None:
+        from .cash_handling import cash_account_now
+        return cash_account_now(source_payment)
     return AccountingService.tender_asset_account(organisation, method)
 
 
@@ -487,7 +491,8 @@ def _post_payout(payout: RefundPayout, actor, entry_date=None):
         return None
     return AccountingService.post_journal_entry(
         org, f"Refund paid {payout.document_number}", entry_date or timezone.localdate(),
-        [(customer_refunds_payable_account(org), amount, ZERO), (settlement_account(org, payout.method), ZERO, amount)],
+        [(customer_refunds_payable_account(org), amount, ZERO),
+         (settlement_account(org, payout.method, payout.source_payment), ZERO, amount)],
         actor, payout.document_number or "REFUND", "refund_payout", str(payout.id),
     )
 
@@ -502,7 +507,7 @@ def create_payouts(organisation, *, actor, rows, invoice=None, customer=None, re
         cash = r["method"] == "cash"
         payout = RefundPayout.objects.create(
             organisation=organisation, invoice=invoice, customer=customer or (invoice.customer if invoice else None),
-            request=req, payment=r.get("payment"), document_number=document_number or (invoice.invoice_number if invoice else ""),
+            request=req, payment=r.get("payment"), source_payment=r.get("source_payment"), document_number=document_number or (invoice.invoice_number if invoice else ""),
             amount=r["amount"], method=r["method"], liability_amount=r["liability"],
             status=RefundPayout.Status.PAID if cash else RefundPayout.Status.PENDING,
             reason_code=reason_code, created_by=actor,
@@ -649,7 +654,8 @@ def execute_deposit_refund(invoice, actor, amount, method, refund_request=None):
     payouts = create_payouts(
         organisation, actor=actor, invoice=invoice, req=refund_request,
         reason_code=refund_request.reason_code if refund_request else "",
-        rows=[{"method": method, "amount": amount, "liability": amount, "payment": refund_row}],
+        rows=[{"method": method, "amount": amount, "liability": amount, "payment": refund_row,
+               "source_payment": invoice.payments.filter(method=method, amount__gt=0).order_by("received_at").first()}],
     )
     audit(organisation, RefundAuditEntry.Event.EXECUTED, req=refund_request, invoice=invoice, actor=actor,
           old_status="", new_status="deposit_refunded", amount=amount, method=method,

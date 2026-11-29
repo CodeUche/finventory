@@ -67,10 +67,15 @@ class SaleItemSerializer(serializers.ModelSerializer):
 
 
 class SalePaymentSerializer(serializers.ModelSerializer):
+    # 0.4.3: `amount` is what was settled against the invoice (the gross). If the
+    # customer withheld tax, `wht_amount` is that tax and `cash_received` what arrived.
+    cash_received = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
+
     class Meta:
         model = SalePayment
-        fields = ["id", "amount", "method", "reference", "received_at", "notes"]
-        read_only_fields = ["id", "received_at"]
+        fields = ["id", "amount", "method", "reference", "received_at", "notes",
+                  "wht_amount", "cash_received", "cheque_number", "cheque_status", "via_gateway"]
+        read_only_fields = ["id", "received_at", "wht_amount", "cheque_status", "via_gateway"]
 
 
 def _person(user):
@@ -270,6 +275,14 @@ class CreateSaleSerializer(serializers.Serializer):
     amount_tendered = serializers.DecimalField(max_digits=15, decimal_places=4, required=False, allow_null=True)
     credit_applied = serializers.DecimalField(max_digits=15, decimal_places=4, required=False, default=Decimal("0"), min_value=Decimal("0"))
     wht_rate_id = serializers.UUIDField(required=False, allow_null=True)
+    # Tax the customer withheld from the money paid at the till (base excludes VAT). Optional:
+    # without wht_amount, the system's own figure at the chosen rate is used.
+    wht_rate_percent = serializers.DecimalField(
+        max_digits=5, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"), max_value=Decimal("100"))
+    wht_amount = serializers.DecimalField(
+        max_digits=15, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"))
+    wht_certificate_reference = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
+    wht_payer_tin = serializers.CharField(required=False, default="", allow_blank=True, max_length=50)
     # A manager or above may deliberately record a walk-in sale as unpaid
     # (an integration that invoices first); everyone else must be paid in full.
     allow_unpaid_walk_in = serializers.BooleanField(required=False, default=False, write_only=True)
@@ -280,6 +293,24 @@ class RecordPaymentSerializer(serializers.Serializer):
     method = serializers.ChoiceField(choices=SalePayment.Method.choices)
     reference = serializers.CharField(required=False, default="", max_length=200)
     notes = serializers.CharField(required=False, default="", max_length=1000)
+    cheque_number = serializers.CharField(required=False, default="", allow_blank=True, max_length=40)
+    # Tax the customer withheld from this payment (all optional; the base excludes VAT).
+    wht_rate_id = serializers.UUIDField(required=False, allow_null=True)
+    wht_rate_percent = serializers.DecimalField(
+        max_digits=5, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"), max_value=Decimal("100"))
+    wht_amount = serializers.DecimalField(
+        max_digits=15, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"))
+    wht_certificate_reference = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
+    wht_certificate_date = serializers.DateField(required=False, allow_null=True)
+    wht_payer_tin = serializers.CharField(required=False, default="", allow_blank=True, max_length=50)
+
+    def wht_spec(self):
+        from .withholding import make_spec
+        d = self.validated_data
+        return make_spec(
+            wht_rate_id=d.get("wht_rate_id"), rate_percent=d.get("wht_rate_percent"),
+            amount=d.get("wht_amount"), certificate_reference=d.get("wht_certificate_reference", ""),
+            certificate_date=d.get("wht_certificate_date"), payer_tin=d.get("wht_payer_tin", ""))
 
 
 class SaleReturnItemSerializer(serializers.ModelSerializer):

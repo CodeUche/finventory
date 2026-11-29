@@ -1,0 +1,193 @@
+/**
+ * "The customer withheld tax from this payment" - the extra fields on a receipt.
+ *
+ * Plain version of the rule: some customers (companies, government bodies) keep back a
+ * percentage as tax and pay us the rest. The tax is worked out on the amount BEFORE VAT.
+ * The invoice is still settled in full; the bank receives the smaller figure; the tax
+ * waits as "WHT receivable" until the customer's credit note arrives.
+ *
+ * The page proposes the amount at the chosen rate (the server does the sum; amounts are
+ * decimal strings, never added up here) and warns when the amount typed is different.
+ * Needs an internet connection, so offline it says so instead of saving something half-done.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { cashApi, whtApi } from '@/services/api'
+import { formatCurrency } from '@/lib/utils'
+import { stripCommas } from '@/lib/utils'
+import AmountInput from '@/components/AmountInput'
+import type { WHTRate } from '@/types'
+
+export interface WhtSpec {
+  wht_rate_id?: string
+  wht_rate_percent?: string
+  wht_amount: string
+  wht_payer_tin?: string
+  wht_certificate_reference?: string
+}
+
+interface Proposal {
+  base_amount: string
+  rate_percent: string
+  proposed_amount: string
+  cash_to_receive: string
+  warning: string
+}
+
+const OTHER = '__other__'
+
+function useIsOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const on = () => setOnline(true)
+    const off = () => setOnline(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
+  return online
+}
+
+export default function ReceiptWithholdingFields({
+  invoiceId, amount, onChange,
+}: {
+  invoiceId: string
+  /** The payment amount (the full amount settled against the invoice), digits and a decimal point. */
+  amount: string
+  onChange: (spec: WhtSpec | null) => void
+}) {
+  const online = useIsOnline()
+  const [open, setOpen] = useState(false)
+  const [rates, setRates] = useState<WHTRate[]>([])
+  const [rateChoice, setRateChoice] = useState('')
+  const [otherPercent, setOtherPercent] = useState('')
+  const [entered, setEntered] = useState('')
+  const [enteredTouched, setEnteredTouched] = useState(false)
+  const [tin, setTin] = useState('')
+  const [cert, setCert] = useState('')
+  const [proposal, setProposal] = useState<Proposal | null>(null)
+  const [error, setError] = useState('')
+  const seq = useRef(0)
+
+  useEffect(() => {
+    if (!open || rates.length) return
+    whtApi.rates().then((res) => {
+      const list: WHTRate[] = res.data.results ?? res.data
+      setRates(list.filter((r) => r.is_active !== false))
+    }).catch(() => { /* the typed-percentage choice still works */ })
+  }, [open, rates.length])
+
+  const percent = rateChoice === OTHER ? otherPercent : ''
+  const rateId = rateChoice && rateChoice !== OTHER ? rateChoice : ''
+  const amountClean = stripCommas(amount)
+
+  // Ask the server what the tax should be whenever the amount or the rate changes.
+  useEffect(() => {
+    if (!open || !online) return
+    const haveRate = (rateId || percent) && Number(amountClean) > 0
+    if (!haveRate) { setProposal(null); return }
+    const mine = ++seq.current
+    const t = setTimeout(async () => {
+      try {
+        const res = await cashApi.whtProposal({
+          invoice: invoiceId, amount: amountClean,
+          ...(rateId ? { wht_rate_id: rateId } : { rate_percent: percent }),
+          ...(enteredTouched && entered ? { entered_amount: stripCommas(entered) } : {}),
+        })
+        if (mine !== seq.current) return
+        setProposal(res.data)
+        setError('')
+        if (!enteredTouched) setEntered(res.data.proposed_amount)
+      } catch (e: any) {
+        if (mine !== seq.current) return
+        setProposal(null)
+        setError(e?.response?.data?.error ?? 'Could not work out the tax. Check the rate.')
+      }
+    }, 350)
+    return () => clearTimeout(t)
+  }, [open, online, invoiceId, amountClean, rateId, percent, enteredTouched, entered])
+
+  // Tell the page what to send. Nothing is sent unless the box is ticked and the tax is filled in.
+  useEffect(() => {
+    if (!open || !entered || !(rateId || percent)) { onChange(null); return }
+    onChange({
+      ...(rateId ? { wht_rate_id: rateId } : { wht_rate_percent: percent }),
+      wht_amount: stripCommas(entered),
+      ...(tin ? { wht_payer_tin: tin } : {}),
+      ...(cert ? { wht_certificate_reference: cert } : {}),
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, entered, rateId, percent, tin, cert])
+
+  if (!online) {
+    return (
+      <p className="text-xs mt-2" style={{ color: 'var(--ds-muted)' }} role="note">
+        Recording tax withheld by the customer needs an internet connection. Connect first, or record the
+        payment in full and ask your accountant to adjust it.
+      </p>
+    )
+  }
+
+  return (
+    <div className="mt-2 rounded-lg p-3 space-y-2" style={{ background: 'var(--ds-card)', border: '1px solid var(--ds-card-bd)' }}>
+      <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: 'var(--ds-title)' }}>
+        <input
+          type="checkbox" checked={open}
+          onChange={(e) => { setOpen(e.target.checked); if (!e.target.checked) { onChange(null); setProposal(null) } }}
+        />
+        The customer withheld tax from this payment
+      </label>
+
+      {open && (
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <select className="input flex-1 text-sm" value={rateChoice} aria-label="Tax rate"
+              onChange={(e) => { setRateChoice(e.target.value); setEnteredTouched(false); setEntered('') }}>
+              <option value="">Choose the tax rate</option>
+              {rates.map((r) => (
+                <option key={r.id} value={r.id}>{r.transaction_type} ({Number(r.company_rate)}%)</option>
+              ))}
+              <option value={OTHER}>Another rate (type it)</option>
+            </select>
+            {rateChoice === OTHER && (
+              <input className="input w-24 text-sm" inputMode="decimal" placeholder="%" aria-label="Rate in percent"
+                value={otherPercent}
+                onChange={(e) => { setOtherPercent(e.target.value.replace(/[^0-9.]/g, '')); setEnteredTouched(false); setEntered('') }} />
+            )}
+          </div>
+
+          <div>
+            <label className="text-xs" style={{ color: 'var(--ds-muted)' }}>Tax the customer withheld (NGN)</label>
+            <AmountInput className="input w-full text-sm" value={entered} placeholder="0.00"
+              onChange={(v) => { setEntered(v); setEnteredTouched(true) }} />
+          </div>
+
+          {proposal && (
+            <p className="text-xs" style={{ color: 'var(--ds-muted)' }}>
+              Tax is worked out on {formatCurrency(proposal.base_amount)} (the amount before VAT).
+              At {Number(proposal.rate_percent)}% that is {formatCurrency(proposal.proposed_amount)}.
+              The invoice is settled at {formatCurrency(amountClean)}; you receive{' '}
+              {formatCurrency(String(Math.max(0, Number(amountClean) - Number(stripCommas(entered) || 0)).toFixed(2)))} in the bank.
+            </p>
+          )}
+          {proposal?.warning && (
+            <p className="text-xs rounded px-2 py-1.5" role="alert"
+              style={{ color: 'var(--ds-warn)', background: 'color-mix(in srgb, var(--ds-warn) 12%, transparent)' }}>
+              {proposal.warning}
+            </p>
+          )}
+          {error && <p className="text-xs" style={{ color: 'var(--ds-bad)' }} role="alert">{error}</p>}
+
+          <div className="grid grid-cols-2 gap-2">
+            <input className="input text-sm" placeholder="Customer's TIN (optional)" value={tin}
+              onChange={(e) => setTin(e.target.value)} aria-label="Customer's TIN" />
+            <input className="input text-sm" placeholder="Credit note number (if you have it)" value={cert}
+              onChange={(e) => setCert(e.target.value)} aria-label="Credit note number" />
+          </div>
+          <p className="text-xs" style={{ color: 'var(--ds-muted)' }}>
+            Until the customer sends their tax credit note, this stays on your "Tax withheld by customers" list.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}

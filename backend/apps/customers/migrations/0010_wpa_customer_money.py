@@ -10,10 +10,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounting', '0026_backfill_foundation_accounts'),
+        ('accounting', '0027_wpd_control_checks'),
         ('customers', '0009_customer_opening_balance_date'),
         ('pos', '0004_posorderitem_modifiers'),
-        ('sales', '0024_invoice_vat_timing_stamp'),
+        ('sales', '0025_wpd_cash_handling'),
         ('tenancy', '0040_organisation_input_vat_share_percent'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

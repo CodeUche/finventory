@@ -257,8 +257,28 @@ class InventoryService:
 
     @staticmethod
     @transaction.atomic
-    def adjust_stock(organisation, product, warehouse, quantity, reason, created_by):
-        """Manual stock adjustment (positive or negative)."""
+    def adjust_stock(organisation, product, warehouse, quantity, reason, created_by,
+                     reason_code="", approved_by=None, attachment=None):
+        """Manual stock adjustment (positive or negative).
+
+        `reason_code` (see stock_reasons.py) decides the ledger account: casualty
+        reasons (fire, theft, flood...) post to Casualty and Other Losses; counting
+        differences and wastage stay in Inventory Shrinkage. A casualty write-off needs
+        a loss (negative quantity), a written note, a supporting document and an
+        approver (a manager or above; the screen's endpoint is manager-only)."""
+        from . import stock_reasons
+        reason_code = (reason_code or "").strip()
+        if reason_code and reason_code not in stock_reasons.ALL_REASONS:
+            raise ValueError("Pick one of the listed reasons.")
+        if stock_reasons.is_casualty(reason_code):
+            if quantity >= 0:
+                raise ValueError("A fire, theft or flood loss takes stock away: enter a negative quantity.")
+            if len((reason or "").strip()) < stock_reasons.CASUALTY_NOTE_MIN_CHARS:
+                raise ValueError("Write a short note saying what happened (at least 10 characters).")
+            if attachment is None:
+                raise ValueError("Attach the police, fire or insurance report (a clear photo is fine).")
+            if approved_by is None:
+                raise ValueError("A casualty write-off needs a manager's approval.")
         movement_type = (
             StockMovement.MovementType.ADJUSTMENT_IN
             if quantity > 0
@@ -273,12 +293,41 @@ class InventoryService:
             notes=reason,
             created_by=created_by,
         )
-        # Reach the ledger (DR/CR Inventory against Shrinkage and Adjustments). Never
-        # blocks the count: a failure is listed in GL Health (see
+        if reason_code or attachment is not None:
+            movement.reason_code = reason_code
+            movement.approved_by = approved_by if stock_reasons.is_casualty(reason_code) else None
+            if attachment is not None:
+                movement.attachment = attachment
+            movement.save(update_fields=["reason_code", "approved_by", "attachment", "updated_at"])
+        # Reach the ledger (DR/CR Inventory against Shrinkage and Adjustments, or the
+        # casualty account). Never blocks the count: a failure is listed in GL Health (see
         # AccountingService.unposted_stock_adjustments) and can be retried there.
         from apps.accounting.services import AccountingService, safe_post_gl
         safe_post_gl(AccountingService.post_stock_adjustment_journal, organisation, movement, created_by)
         return movement
+
+    @staticmethod
+    def shrinkage_warning(organisation, as_of=None):
+        """A plain warning when this month's ordinary shrinkage (counting differences,
+        wastage; NOT casualty losses) is unusually high against the month's sales.
+        Returns None when it is normal. Never blocks anything."""
+        from django.utils import timezone as _tz
+        from apps.reports.services import _ledger_pnl
+        from . import stock_reasons
+        today = as_of or _tz.localdate()
+        led = _ledger_pnl(organisation, today.replace(day=1), today)
+        shrink, sales = Decimal(str(led["shrinkage"])), Decimal(str(led["sales"]))
+        if shrink < stock_reasons.SHRINKAGE_WARN_MIN_AMOUNT or sales <= 0:
+            return None
+        pct = (shrink * 100 / sales).quantize(Decimal("0.1"))
+        if pct <= stock_reasons.SHRINKAGE_WARN_PERCENT_OF_SALES:
+            return None
+        return {
+            "shrinkage": str(shrink), "sales": str(sales), "percent_of_sales": str(pct),
+            "message": (f"Stock losses this month are NGN {shrink:,.2f}, which is {pct}% of your sales "
+                        f"(usually under {stock_reasons.SHRINKAGE_WARN_PERCENT_OF_SALES}%). "
+                        f"Check for counting mistakes, theft or damage."),
+        }
 
     @staticmethod
     @transaction.atomic

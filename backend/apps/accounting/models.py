@@ -805,3 +805,7 @@ class ItemClassGLDefault(TenantAwareModel):
 
     def __str__(self):
         return f"{self.organisation_id}: {self.product_type} defaults"
+
+
+# 0.4.3 daily control checks (own file; imported so Django finds them)
+from .control_check_models import ControlCheckRun  # noqa: E402,F401

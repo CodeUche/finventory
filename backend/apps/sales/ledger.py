@@ -32,7 +32,7 @@ from decimal import Decimal
 
 from apps.core.utils import round_money
 
-from . import rules
+from . import cash_handling, rules
 
 logger = logging.getLogger(__name__)
 Z = Decimal("0")
@@ -338,13 +338,22 @@ def post_sale_entry(organisation, invoice, user=None, mode="full", entry_date=No
     # debit side: what was paid at the till, what is owed, store credit used
     paid_by_account = {}
     paid_total = Z
+    wht_total = Z
     for p in _payments_in_sale_entry(invoice):
-        acct = AccountingService.tender_asset_account(organisation, p.method)
+        acct = cash_handling.receipt_account(organisation, p)
+        # tax the customer withheld from this payment: the cash that arrived is the
+        # net; the withheld tax is a receivable (WHT Receivable) until the certificate comes
+        wht = Decimal(str(p.wht_amount or 0))
         slot = paid_by_account.setdefault(acct.id, [acct, Z])
-        slot[1] += Decimal(str(p.amount))
+        slot[1] += Decimal(str(p.amount)) - wht
+        wht_total += wht
         paid_total += Decimal(str(p.amount))
     for acct, amt in paid_by_account.values():
-        lines.append((acct, amt, Z))
+        if amt != Z:
+            lines.append((acct, amt, Z))
+    if wht_total > Z:
+        from apps.accounting.foundation_accounts import wht_receivable_account
+        lines.append((wht_receivable_account(organisation), wht_total, Z))
     if credit_used > Z:
         lines.append((deposits, credit_used, Z))
     ar_amount = total - credit_used - paid_total - prior_gross
@@ -372,24 +381,37 @@ def post_sale_entry(organisation, invoice, user=None, mode="full", entry_date=No
 
 
 def post_receipt_entry(organisation, invoice, payment, user=None, entry_date=None):
-    """A payment received after the sale was raised (or a deposit on a proforma)."""
-    from apps.accounting.services import AccountingService, AccountMappingService
+    """A payment received after the sale was raised (or a deposit on a proforma).
+
+    The cash goes where the money really is: Cash / Bank, Undeposited funds for a
+    cheque, Gateway clearing for a card payment. Tax the customer withheld is
+    debited to WHT Receivable, so the invoice is cleared at the GROSS while the
+    bank receives the net."""
+    from apps.accounting.services import AccountMappingService
     from .models import Invoice
 
     amount = Decimal(str(payment.amount))
-    tender = AccountingService.tender_asset_account(organisation, payment.method)
+    wht = Decimal(str(getattr(payment, "wht_amount", 0) or 0))
+    cash = amount - wht
+    tender = cash_handling.receipt_account(organisation, payment)
     date = entry_date or invoice.issue_date
+    debit_lines = []
+    if cash != Z:
+        debit_lines.append((tender, cash, Z))
+    if wht > Z:
+        from apps.accounting.foundation_accounts import wht_receivable_account
+        debit_lines.append((wht_receivable_account(organisation), wht, Z))
     if invoice.status == Invoice.Status.PROFORMA:
         total = Decimal(str(invoice.total_amount))
         tax = Decimal(str(invoice.tax_amount or 0))
         # VAT is due when the money arrives (s.146(1)), whatever the old stamp on the invoice says
         vat_part = round_money(amount * tax / total) if total > Z else Z
-        lines = [(tender, amount, Z), (deposits_account(organisation), Z, amount - vat_part)]
+        lines = debit_lines + [(deposits_account(organisation), Z, amount - vat_part)]
         if vat_part > Z:
             lines.append((AccountMappingService.resolve(organisation, "vat_output_account"), Z, vat_part))
         return _post(organisation, f"Deposit {invoice.invoice_number}", date, lines, user,
                      invoice.invoice_number, "sale_deposit", str(payment.id))
-    lines = [(tender, amount, Z), (_ar(organisation, invoice), Z, amount)]
+    lines = debit_lines + [(_ar(organisation, invoice), Z, amount)]
     # Credit-method invoices keep the entry type the credit ledger has always
     # used for a credit customer paying; every other invoice uses sale_receipt.
     source_type = "credit_payment" if invoice.payment_method == "credit" else "sale_receipt"
@@ -402,6 +424,7 @@ def reverse_invoice_entries(invoice, actor):
     from apps.accounting.models import JournalEntry
     from apps.accounting.services import AccountingService
 
+    cash_handling.assert_reversal_allowed(invoice)
     count = 0
     for entry in invoice_entries(invoice):
         if JournalEntry.objects.filter(
@@ -448,6 +471,7 @@ def void_invoice_entry(invoice, actor):
     from django.utils import timezone
 
     tender_ids = _tender_account_ids(invoice.organisation)
+    cash_handling.assert_reversal_allowed(invoice)
     lines = []
     owed_back = Z
     for entry in invoice_entries(invoice, live_only=True):

@@ -44,3 +44,21 @@ def run_monthly_depreciation(self):
         result["processed"], year, month,
     )
     return {"entries": result["processed"], "year": year, "month": month}
+
+
+@shared_task(name="accounting.run_daily_control_checks", bind=True, max_retries=3)
+def run_daily_control_checks(self):
+    """
+    Once a day, for every organisation: compare each control account (AR, AP, WHT
+    receivable, Undeposited funds, Gateway clearing, ...) with the open items behind
+    it, keep the result, and alert the owner/accountant when one goes off.
+    """
+    from . import control_checks
+
+    def _check(org):
+        results = control_checks.run_daily(org)
+        return sum(1 for r in results if not r["ok"])
+
+    result = for_each_organisation(_check, task_name="accounting.run_daily_control_checks")
+    logger.info("run_daily_control_checks: %s", result)
+    return {"organisations": result["organisations"], "failing_checks": result["processed"]}

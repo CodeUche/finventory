@@ -20,7 +20,7 @@ from apps.inventory.models import Product, StockMovement
 from apps.sales import ledger
 from apps.sales.models import Invoice, SalePayment
 from apps.sales.test_new_sale_and_invoice import Base, D, URL
-from apps.tax.models import TaxClass, WHTTransaction
+from apps.tax.models import TaxClass
 
 
 class LedgerBase(Base):
@@ -611,24 +611,31 @@ class NeverSwallowTests(LedgerBase):
 
 
 class WhtPerPaymentTests(LedgerBase):
-    def setUp(self):
-        super().setUp()
-        from apps.tax.models import WHTRate
-        self.rate = WHTRate.objects.filter(organisation=self.org).first()
+    """Each payment carries its own withholding record. Changed in 0.4.3: the base is
+    the payment's ex-VAT share (not the VAT-inclusive payment) and the tax is a ledger
+    entry (WHT Receivable), not a free-standing tax record. See test_wpd_cash_handling."""
 
     def wht(self):
-        return list(WHTTransaction.objects.filter(organisation=self.org).order_by("created_at"))
+        from apps.sales.cash_models import SaleWithholding
+        return list(SaleWithholding.objects.filter(organisation=self.org).order_by("created_at"))
 
     def test_credit_sale_records_no_wht_until_money_arrives(self):
-        inv = self.sale(payment_method="credit", amount_paid="0", wht_rate_id=str(self.rate.id))
+        inv = self.sale(payment_method="credit", amount_paid="0")
         self.assertEqual(self.wht(), [])
-        self.pay(inv, 1000)
-        self.pay(inv, 1150)
-        self.assertEqual([t.gross_amount for t in self.wht()], [D("1000"), D("1150")])
+        self.pay_wht(inv, 1000)
+        self.pay_wht(inv, 1150)
+        # 1,000 and 1,150 of a 2,150 invoice (2,000 + 150 VAT): ex-VAT shares, 10% of each
+        self.assertEqual([t.base_amount for t in self.wht()], [D("930.23"), D("1069.77")])
+        self.assertEqual([t.amount for t in self.wht()], [D("93.02"), D("106.98")])
+        self.assertEqual(sum(t.amount for t in self.wht()), D("200"))     # = 10% of the 2,000 before VAT
+
+    def pay_wht(self, inv, amount):
+        res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": str(amount), "method": "bank_transfer", "wht_rate_percent": "10"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
 
     def test_paid_at_the_till_records_wht_on_what_was_paid(self):
-        self.sale(amount_paid="1000.00", wht_rate_id=str(self.rate.id))
-        self.assertEqual([t.gross_amount for t in self.wht()], [D("1000")])
+        self.sale(amount_paid="1000.00", wht_rate_percent="10")
+        self.assertEqual([t.base_amount for t in self.wht()], [D("930.23")])
 
     def test_no_wht_rate_no_wht(self):
         inv = self.sale(amount_paid="1000.00")
@@ -677,16 +684,25 @@ class EditAndGatewayTests(LedgerBase):
         inv = self.sale(payment_method="credit", amount_paid="0")
         from apps.sales.services import SaleService
         SaleService.record_payment_from_gateway(inv, D("1000"), "REF-1", channel="bank_transfer", provider="paystack")
-        self.assertEqual(self.gl("bank"), D("1000"))
+        # 0.4.3: gateway money waits in Gateway Clearing (was: Bank) until the payout is recorded
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        from apps.accounting.services import AccountingService
+        self.assertEqual(self.gl("bank"), D("0"))
+        self.assertEqual(AccountingService._ledger_balance(gateway_clearing_account(self.org)), D("1000"))
         self.assertEqual(self.gl("cash"), D("0"))
         self.assertEqual(self.gl("ar"), D("1150"))
-        self.assert_subledgers()
+        self.assert_all_balanced()
+        self.customer.refresh_from_db()
+        self.assertEqual(self.gl("ar"), self.customer.outstanding_balance)
 
     def test_a_gateway_payment_on_a_paid_in_part_cash_sale_posts_once(self):
         inv = self.sale(amount_paid="1000.00")
         from apps.sales.services import SaleService
         SaleService.record_payment_from_gateway(inv, D("1150"), "REF-2", channel="card")
-        self.assertEqual(self.gl("bank"), D("1150"))
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        from apps.accounting.services import AccountingService
+        self.assertEqual(self.gl("bank"), D("0"))      # 0.4.3: was Bank; now Gateway Clearing
+        self.assertEqual(AccountingService._ledger_balance(gateway_clearing_account(self.org)), D("1150"))
         self.assertEqual(self.gl("ar"), D("0"))
 
 

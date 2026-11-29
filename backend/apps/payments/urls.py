@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .gateway_settlement_views import GatewaySettlementViewSet
 from .settlement_views import SettlementBatchViewSet, SettlementLineViewSet
 from .views import (
     BankTransferClaimViewSet, MerchantBankAccountViewSet, PaymentGatewayConfigViewSet,
@@ -16,6 +17,7 @@ router.register('virtual-accounts', VirtualAccountViewSet, basename='virtual-acc
 router.register('transfer-claims', BankTransferClaimViewSet, basename='transfer-claim')
 router.register('settlement-batches', SettlementBatchViewSet, basename='settlement-batch')
 router.register('settlements', SettlementLineViewSet, basename='settlement-line')
+router.register('gateway-settlements', GatewaySettlementViewSet, basename='gateway-settlement')
 
 urlpatterns = [
     path('options/', payment_options, name='payment-options'),
