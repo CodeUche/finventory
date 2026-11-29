@@ -4,6 +4,7 @@ import { useDataRefresh } from '@/hooks/useDataRefresh'
 import { RefreshCw, CheckCircle, XCircle, AlertTriangle, Clock, RotateCcw } from 'lucide-react'
 import { accountingApi } from '@/services/api'
 import { formatCurrency } from '@/lib/utils'
+import type { ControlCheck } from '@/types'
 import toast from 'react-hot-toast'
 
 interface GLSummary {
@@ -35,10 +36,17 @@ interface GLReconciliations {
   subledgers: SubledgerRecon[]
   all_reconciled: boolean
 }
+interface GLControlChecks {
+  checks: ControlCheck[]
+  all_ok: boolean
+  failing: string[]
+  last_daily_run: string | null
+}
 interface GLHealth {
   summary: GLSummary
   failures: GLFailure[]
   reconciliations?: GLReconciliations
+  control_checks?: GLControlChecks
 }
 
 const STATUS_META: Record<string, { label: string; icon: React.ElementType; tone: string }> = {
@@ -220,6 +228,61 @@ export default function GLHealthPage() {
         </div>
       )}
 
+      {/* Daily checks: each control account against the open items behind it (AR, AP, tax withheld,
+          cheques not banked, card money not settled). One red row is a real problem to look at. */}
+      {data?.control_checks && (
+        <div className="rounded-xl overflow-hidden mb-4" style={{ background: 'var(--ds-card)', border: '1.5px solid var(--ds-card-bd)' }}>
+          <div className="px-4 py-3 flex items-center justify-between gap-3" style={{ borderBottom: '1px solid var(--ds-card-bd)' }}>
+            <div>
+              <h2 className="text-sm font-medium" style={{ color: 'var(--ds-title)' }}>Daily checks</h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--ds-muted)' }}>
+                Each ledger account is compared with the list of open items behind it.
+                {data.control_checks.last_daily_run ? ` Last saved run: ${data.control_checks.last_daily_run}.` : ' The first saved run happens tonight.'}
+              </p>
+            </div>
+            <span
+              role="status"
+              className="text-xs px-2 py-1 rounded"
+              style={data.control_checks.all_ok
+                ? { color: 'var(--ds-good)', background: 'color-mix(in srgb, var(--ds-good) 14%, transparent)' }
+                : { color: 'var(--ds-bad)', background: 'color-mix(in srgb, var(--ds-bad) 14%, transparent)' }}
+            >
+              {data.control_checks.all_ok ? 'All checks pass' : `${data.control_checks.failing.length} check${data.control_checks.failing.length === 1 ? '' : 's'} off`}
+            </span>
+          </div>
+          <div className="px-4 py-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-left" style={{ color: 'var(--ds-muted)' }}>
+                  <th className="py-1.5 pr-2">Check</th>
+                  <th className="py-1.5 px-2 text-right">Ledger says</th>
+                  <th className="py-1.5 px-2 text-right">Open items add up to</th>
+                  <th className="py-1.5 px-2 text-right">Difference</th>
+                  <th className="py-1.5 pl-2 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.control_checks.checks.map((c) => (
+                  <tr key={c.key} className="border-t" style={{ borderColor: 'var(--ds-card-bd)', color: 'var(--ds-title)' }}>
+                    <td className="py-1.5 pr-2">
+                      {c.label}
+                      {!c.ok && c.detail && <div className="text-xs" style={{ color: 'var(--ds-bad)' }}>{c.detail}</div>}
+                    </td>
+                    <td className="py-1.5 px-2 text-right">{formatCurrency(c.control)}</td>
+                    <td className="py-1.5 px-2 text-right">{formatCurrency(c.subledger)}</td>
+                    <td className="py-1.5 px-2 text-right" style={c.ok ? { color: 'var(--ds-muted)' } : { color: 'var(--ds-bad)', fontWeight: 600 }}>{formatCurrency(c.variance)}</td>
+                    <td className="py-1.5 pl-2 text-right">
+                      {c.ok ? <CheckCircle size={15} className="inline" style={{ color: 'var(--ds-good)' }} aria-label="Matches" />
+                            : <XCircle size={15} className="inline" style={{ color: 'var(--ds-bad)' }} aria-label="Does not match" />}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Failures table */}
       {(data?.failures?.length ?? 0) > 0 ? (
         <div className="rounded-xl bg-surface-800 border border-surface-700 overflow-hidden">
@@ -268,7 +331,7 @@ export default function GLHealthPage() {
           </div>
         </div>
       ) : !loading && (() => {
-        const note = glHealthNote(summary, data?.reconciliations)
+        const note = glHealthNote(summary, data?.reconciliations, data?.control_checks)
         const Icon = note.tone === 'good' ? CheckCircle : note.tone === 'warn' ? Clock : AlertTriangle
         const colour = note.tone === 'good' ? 'var(--ds-good)' : note.tone === 'warn' ? 'var(--ds-warn)' : 'var(--ds-bad)'
         return (
