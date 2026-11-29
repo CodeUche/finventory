@@ -11,6 +11,7 @@ import ExportButton from '@/components/ExportButton'
 import toast from 'react-hot-toast'
 import { billApi, supplierApi, taxApi, whtScheduleApi, bypassNextGets } from '@/services/api'
 import { useModuleAccess } from '@/hooks/useModuleAccess'
+import { NOT_CLAIMABLE_REASONS, NO_VAT_REASONS, supplierVatWarning } from '@/lib/purchaseTax'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
 import { EXPENSE_CATEGORIES } from '@/lib/categories'
 import AmountInput from '@/components/AmountInput'
@@ -38,28 +39,6 @@ const STATUS_BADGE: Record<string, string> = {
 interface BillLineForm { description: string; quantity: string; unit_cost: string; category_label: string; capitalise: boolean; vat_claimable: '' | 'yes' | 'no'; vat_reason: string }
 const BLANK_LINE: BillLineForm = { description: '', quantity: '1', unit_cost: '', category_label: '', capitalise: false, vat_claimable: '', vat_reason: '' }
 
-// Reasons a person can give when VAT cannot be claimed back (same codes as the server).
-export const NOT_CLAIMABLE_REASONS: { value: string; label: string }[] = [
-  { value: 'private_use', label: 'Private or non-business use' },
-  { value: 'entertainment', label: 'Entertainment and hospitality' },
-  { value: 'motor_vehicle', label: 'Passenger motor vehicles' },
-  { value: 'exempt', label: 'Exempt purchase (no VAT on this line)' },
-  { value: 'no_valid_invoice', label: 'No valid VAT invoice from the supplier' },
-  { value: 'no_vat', label: 'The supplier charged no VAT on this line' },
-  { value: 'other', label: 'Other' },
-]
-const NO_VAT_REASONS = ['exempt', 'no_vat']
-
-// What to tell the person about the supplier's VAT status before the bill is saved.
-export function supplierVatWarning(s: Supplier | undefined, reference: string, hasVat: boolean): string {
-  if (!s || !hasVat) return ''
-  if (s.vat_registered === 'no') return 'This supplier is marked as not VAT registered. VAT they show is not valid input VAT, so the whole amount is booked as cost.'
-  if (s.vat_registered === 'unknown') {
-    if (!(s.tax_id ?? '').trim() || !reference.trim()) return 'We do not know if this supplier is VAT registered, and the bill needs both the supplier tax ID and the supplier invoice number. Until then the VAT is booked as cost.'
-    return "This supplier's VAT status is not confirmed. The VAT is counted because the bill shows their tax ID and invoice number. Check their TIN on the tax authority's website."
-  }
-  return ''
-}
 
 interface BillForm {
   supplier: string

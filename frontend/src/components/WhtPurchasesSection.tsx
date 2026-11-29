@@ -200,7 +200,7 @@ export default function WhtPurchasesSection() {
             <p className="text-sm text-white">Pay over to the tax authority: <span className="font-mono">{formatCurrency(pickedTotal)}</span> ({ids.length} ticked)</p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div><label className="text-xs text-slate-400 mb-1 block">Date paid</label><DateInput value={remit.remitted_on} onChange={(v) => setRemit({ ...remit, remitted_on: v })} /></div>
-              <div><label className="text-xs text-slate-400 mb-1 block">Payment reference *</label><input className="input" value={remit.reference} onChange={(e) => setRemit({ ...remit, reference: e.target.value })} /></div>
+              <div><label className="text-xs text-slate-400 mb-1 block">Payment reference *</label><input className="input" aria-label="Payment reference" value={remit.reference} onChange={(e) => setRemit({ ...remit, reference: e.target.value })} /></div>
               <div><label className="text-xs text-slate-400 mb-1 block">Paid from</label>
                 <select className="input" value={remit.method} onChange={(e) => setRemit({ ...remit, method: e.target.value })}><option value="bank_transfer">Bank</option><option value="cash">Cash</option></select></div>
             </div>

@@ -7,6 +7,7 @@ import { Plus, Search, Truck, X, Pencil, Loader2, Trash2, FileText, Download, Sc
 import toast from 'react-hot-toast'
 import { supplierApi, whtScheduleApi, bypassNextGets } from '@/services/api'
 import { openExternal } from '@/lib/openExternal'
+import { tinHint } from '@/lib/purchaseTax'
 import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
@@ -71,16 +72,6 @@ const toPayload = (f: typeof BLANK, alreadyVerifiedOn?: string | null) => {
   }
 }
 
-// The same plain check the server makes (digits only, dashes and spaces are fine, 8 to 14 digits). A hint only.
-export function tinHint(value: string): string {
-  const raw = value.trim()
-  if (!raw) return ''
-  const digits = raw.replace(/[\s\-/]/g, '')
-  if (!/^\d+$/.test(digits)) return 'A TIN has digits only (dashes and spaces are fine). Please check it.'
-  if (digits.length < 8) return 'This TIN is too short. A TIN has at least 8 digits.'
-  if (digits.length > 14) return 'This TIN is too long. A TIN has at most 14 digits.'
-  return ''
-}
 
 export default function SuppliersPage() {
   const mounted = useIsMounted()
