@@ -699,7 +699,8 @@ class ControlCheckTests(CashBase):
         from apps.accounting import control_checks
         results = control_checks.run_checks(self.org)
         self.assertEqual({r["key"] for r in results},
-                         {"accounts_receivable", "accounts_payable", "wht_receivable", "undeposited_funds", "gateway_clearing"})
+                         {"accounts_receivable", "accounts_payable", "wht_receivable", "undeposited_funds", "gateway_clearing",
+                          "grni", "wht_payable"})   # the last two are registered by the purchases work
         for r in results:
             self.assertTrue(r["ok"], r)
 
@@ -726,7 +727,7 @@ class ControlCheckTests(CashBase):
         self.assertEqual(res.status_code, 200)
         cc = res.data["control_checks"]
         self.assertTrue(cc["all_ok"])
-        self.assertEqual(len(cc["checks"]), 5)
+        self.assertEqual(len(cc["checks"]), 7)
         AccountingService.post_journal_entry(
             self.org, "stray", date.today(), [(self.acct("wht"), D("5"), Z), (self.acct("bank"), Z, D("5"))],
             self.user, source_type="manual_journal", source_ref="z")
@@ -743,7 +744,7 @@ class ControlCheckTests(CashBase):
             self.user, source_type="manual_journal", source_ref="z")
         control_checks.run_daily(self.org)
         control_checks.run_daily(self.org)                       # twice the same day: still one row each
-        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 5)
+        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 7)
         bad = ControlCheckRun.objects.get(organisation=self.org, check_key="wht_receivable")
         self.assertFalse(bad.ok)
         self.assertEqual(bad.variance, D("5"))

@@ -2998,7 +2998,7 @@ class BillCapitalisationTests(TestCase):
     def _make_bill(self, tax=Decimal("0"), status="approved"):
         from apps.bills.services import BillService
         from apps.suppliers.models import Supplier
-        supplier = Supplier.objects.create(organisation=self.org, name="BillCap Vendor")
+        supplier = Supplier.objects.create(organisation=self.org, name="BillCap Vendor", vat_registered="yes")
         validated = {
             "supplier": supplier, "issue_date": timezone.now().date(),
             "due_date": timezone.now().date(), "status": status, "tax_amount": tax,
@@ -4675,7 +4675,7 @@ class PartyGLAccountOverrideTests(TestCase):
         ).aggregate(total=Sum("credit"))["total"]
         self.assertEqual(ar_credited, Decimal("130000"))
 
-    def test_po_receipt_auto_bill_uses_supplier_override(self):
+    def test_po_supplier_invoice_uses_supplier_override(self):
         from apps.purchases.models import PurchaseOrder, PurchaseOrderItem
         from apps.purchases.services import PurchaseService
         po = PurchaseOrder.objects.create(
@@ -4692,7 +4692,13 @@ class PartyGLAccountOverrideTests(TestCase):
         po = PurchaseService.receive_purchase_order(
             po, [{"item_id": str(po_item.id), "quantity_received": "2"}], self.user,
         )
-        accts = self._je_accounts(source_type="po_receipt", source_ref=str(po.id))
+        # The receipt owes nothing to the supplier yet (Goods Received Not Invoiced). The supplier's own
+        # payable account is used when their invoice is recorded.
+        from apps.purchases.services import PurchaseInvoiceService
+        bill = PurchaseInvoiceService.record(
+            po, [{"po_item_id": po_item.id, "quantity": Decimal("2")}],
+            timezone.now().date(), timezone.now().date(), "SUP-1", self.user)
+        accts = self._je_accounts(source_type="bill_approved", source_ref=str(bill.id))
         self.assertIn(self.dedicated_ap.id, accts)
         self.assertNotIn(self.default_ap.id, accts)
 
@@ -4723,10 +4729,11 @@ class PartyGLAccountOverrideTests(TestCase):
 
         entries = JournalEntry.objects.filter(organisation=self.org, source_type="po_receipt")
         self.assertEqual(entries.count(), 3)
-        ap_credited = JournalLine.objects.filter(
-            journal_entry__in=entries, account=self.dedicated_ap,
+        from apps.accounting.foundation_accounts import grni_account
+        grni_credited = JournalLine.objects.filter(
+            journal_entry__in=entries, account=grni_account(self.org),
         ).aggregate(total=Sum("credit"))["total"]
-        self.assertEqual(ap_credited, Decimal("250000"))
+        self.assertEqual(grni_credited, Decimal("250000"))
 
     def test_bill_payment_journal_uses_supplier_override(self):
         from apps.bills.models import Bill, BillPayment

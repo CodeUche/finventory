@@ -16,6 +16,7 @@ import ExportButton from '@/components/ExportButton'
 import { FieldTooltip } from '@/components/FieldTooltip'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
+import ReceivedNotInvoicedPanel from '@/components/ReceivedNotInvoicedPanel'
 
 interface Supplier { id: string; name: string }
 interface Warehouse { id: string; name: string }
@@ -126,6 +127,9 @@ export default function PurchasesPage() {
   const [receiveBatch, setReceiveBatch] = useState<Record<string, string>>({})
   const [receiveExpiry, setReceiveExpiry] = useState<Record<string, string>>({})
   const [receiveSaving, setReceiveSaving] = useState(false)
+  // The day the goods arrived (the receipt entry is dated then). Default today.
+  const [receiveDate, setReceiveDate] = useState(new Date().toISOString().split('T')[0])
+  const [invoicedTick, setInvoicedTick] = useState(0)
 
   // Edit PO
   const [editOrder, setEditOrder] = useState<PurchaseOrder | null>(null)
@@ -391,9 +395,10 @@ export default function PurchasesPage() {
     if (items.length === 0) { toast.error('Enter a quantity to receive for at least one item'); return }
     setReceiveSaving(true)
     try {
-      await purchaseApi.receive(receiveOrder.id, items)
-      toast.success('Goods received')
+      await purchaseApi.receive(receiveOrder.id, items, receiveDate)
+      toast.success('Goods received. Record the supplier invoice when it arrives.')
       setReceiveOrder(null)
+      setInvoicedTick((n) => n + 1)
       bypassNextGets()
       load()
     } catch (err: any) {
@@ -476,6 +481,8 @@ export default function PurchasesPage() {
           </button>
         </div>
       </div>
+
+      <ReceivedNotInvoicedPanel refreshKey={invoicedTick} onChanged={() => { bypassNextGets(); load() }} />
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
@@ -562,7 +569,7 @@ export default function PurchasesPage() {
                         <Link
                           to="/bills"
                           className="block mt-1 text-[11px] font-mono text-brand-400 hover:underline"
-                          title={o.billed_before_receipt ? 'Billed before goods were received' : 'Bill auto-created on receipt'}
+                          title={o.billed_before_receipt ? 'Billed before goods were received' : 'Supplier invoice recorded against the goods received'}
                         >
                           {o.bill_number}
                         </Link>
@@ -1018,6 +1025,11 @@ export default function PurchasesPage() {
               <div>
                 <h2 className="font-semibold text-white text-lg">Receive Goods</h2>
                 <p className="text-slate-400 text-sm">{receiveOrder.po_number} · {receiveOrder.supplier_name}</p>
+                <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
+                  <span>Goods arrived on</span>
+                  <div className="w-40"><DateInput value={receiveDate} onChange={setReceiveDate} /></div>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">No VAT is booked until the supplier's invoice is recorded.</p>
               </div>
               <button onClick={() => setReceiveOrder(null)} className="btn-ghost p-1.5"><X size={18} /></button>
             </div>

@@ -9,6 +9,7 @@ import {
 import toast from 'react-hot-toast'
 import { openExternal } from '@/lib/openExternal'
 import { taxApi, exciseApi, whtApi, api } from '@/services/api'
+import WhtPurchasesSection from '@/components/WhtPurchasesSection'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type {
   TaxClass, TaxConfig, ExciseDuty, WHTRate, WHTTransaction,
@@ -1145,6 +1146,7 @@ export default function TaxPage() {
       {/* ── WHT Tab ──────────────────────────────────────────────────────────── */}
       {tab === 'wht' && (
         <div className="space-y-6">
+          <WhtPurchasesSection />
           {/* WHT Rates */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -1292,10 +1294,35 @@ export default function TaxPage() {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
                 <div className="rounded-lg bg-surface-800/60 p-3"><p className="text-slate-500">Input VAT not counted by Audity</p><p className="font-mono text-white">{formatCurrency(vatWorksheet.input_vat_irrecoverable)}</p></div>
                 <div className="rounded-lg bg-surface-800/60 p-3"><p className="text-slate-500">{vatWorksheet.input_vat_awaiting_supplier_invoice_label}</p><p className="font-mono text-white">{formatCurrency(vatWorksheet.input_vat_awaiting_supplier_invoice)}</p></div>
+                <div className="rounded-lg bg-surface-800/60 p-3" data-testid="vat-added-to-cost"><p className="text-slate-500">{vatWorksheet.input_vat_added_to_cost_label ?? 'Input VAT added to cost (not claimable)'}</p><p className="font-mono text-white">{formatCurrency(vatWorksheet.input_vat_added_to_cost ?? '0')}</p></div>
                 {Object.entries(vatWorksheet.turnover ?? {}).map(([k, v]) => (
                   <div key={k} className="rounded-lg bg-surface-800/60 p-3"><p className="text-slate-500">{vatWorksheet.turnover_labels?.[k] ?? k}</p><p className="font-mono text-white">{formatCurrency(String(v))}</p></div>
                 ))}
               </div>
+              {(vatWorksheet.not_claimable_breakdown ?? []).length > 0 && (
+                <div className="rounded-xl border border-surface-700 p-3 text-xs" data-testid="vat-not-claimable-breakdown">
+                  <p className="text-slate-300 font-semibold mb-1">VAT not claimed and added to cost, by reason</p>
+                  <ul className="space-y-0.5">
+                    {vatWorksheet.not_claimable_breakdown.map((r: any) => (
+                      <li key={r.code} className="flex justify-between text-slate-400"><span>{r.label}</span><span className="font-mono text-white">{formatCurrency(r.amount)} added to cost</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(vatWorksheet.goods_received_not_invoiced ?? []).length > 0 && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs" role="region" aria-label="Goods received without an invoice">
+                  <p className="text-sm font-semibold text-amber-200">Goods received without a supplier invoice ({vatWorksheet.goods_received_not_invoiced.length})</p>
+                  <p className="text-slate-400 mb-1">No VAT is booked for these until you record the supplier's invoice (Purchases).</p>
+                  <ul className="space-y-0.5">
+                    {vatWorksheet.goods_received_not_invoiced.map((g: any) => (
+                      <li key={g.purchase_order_id} className="text-slate-300">{g.po_number} · {g.supplier_name} · {formatCurrency(g.value_not_invoiced)} (VAT about {formatCurrency(g.vat_estimate)})</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {vatWorksheet.flags?.supplier_status_unknown > 0 && (
+                <p className="text-xs text-amber-300">{vatWorksheet.flags.supplier_status_unknown} supplier{vatWorksheet.flags.supplier_status_unknown === 1 ? '' : 's'} with VAT status not known. See "Needs attention" below.</p>
+              )}
               {vatWorksheet.needs_attention_count > 0 && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3" role="region" aria-label="Needs attention">
                   <p className="text-sm font-semibold text-amber-200">Needs attention ({vatWorksheet.needs_attention_count})</p>

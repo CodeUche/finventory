@@ -422,6 +422,11 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             "confirmation": line.get("confirmation", ""),
             "supplier_id": line.get("supplier_id", ""),
             "notes": line["notes"] or line["reason"],
+            "claimable_amount": str(line.get("claimable_amount", line["vat_amount"] if line.get("is_claimable") else 0)),
+            "added_to_cost_amount": str(line.get("added_to_cost_amount", 0)),
+            "not_claimable_reasons": [
+                {"code": r["code"], "label": r["label"], "amount": str(r["amount"])}
+                for r in line.get("not_claimable_reasons", [])],
             "created_at": None,
         }
 
@@ -478,9 +483,30 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             sup.vat_registered = vr
         tin = request.data.get("tax_id")
         if tin is not None:
+            from apps.suppliers import tin as tin_helpers
             tin = str(tin).strip()[:100]
+            if tin:
+                ok, msg = tin_helpers.check_tin(tin)
+                if not ok:
+                    return Response({"error": msg}, status=400)
             changes["tax_id"] = {"old": sup.tax_id, "new": tin}
+            if tin != sup.tax_id:
+                sup.tin_verified_on = None
+                sup.tin_verified_by = None
             sup.tax_id = tin
+        # Why the status was set by hand (the override of the conservative rule), and the date a person
+        # checked the TIN on the tax authority's website.
+        reason = request.data.get("vat_status_reason")
+        if reason is not None:
+            reason = str(reason).strip()[:300]
+            changes["vat_status_reason"] = {"old": sup.vat_status_reason, "new": reason}
+            sup.vat_status_reason = reason
+        if request.data.get("tin_verified") is True:
+            if not (sup.tax_id or "").strip():
+                return Response({"error": "Enter the TIN before saying it was verified."}, status=400)
+            changes["tin_verified_on"] = {"old": str(sup.tin_verified_on or ""), "new": str(_localdate())}
+            sup.tin_verified_on = _localdate()
+            sup.tin_verified_by = request.user
         if not changes:
             return Response({"error": "Nothing to change."}, status=400)
         sup.save()
@@ -490,7 +516,9 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                          object_id=str(sup.id), object_repr=str(sup), changes=changes, request=request)
         except Exception:
             pass
-        return Response({"id": str(sup.id), "vat_registered": sup.vat_registered, "tax_id": sup.tax_id})
+        return Response({"id": str(sup.id), "vat_registered": sup.vat_registered, "tax_id": sup.tax_id,
+                         "vat_status_reason": sup.vat_status_reason,
+                         "tin_verified_on": str(sup.tin_verified_on) if sup.tin_verified_on else None})
 
     @action(detail=False, methods=["post"])
     def sync_from_period(self, request):

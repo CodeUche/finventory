@@ -15,8 +15,8 @@ _ModAccess_purchases = requires_module("purchases")
 _PlanPurchases = plan_requires('purchases')
 
 from .models import PurchaseOrder
-from .serializers import PurchaseOrderSerializer, ReceiveItemSerializer
-from .services import PurchaseService
+from .serializers import PurchaseOrderSerializer, ReceiveItemSerializer, SupplierInvoiceSerializer
+from .services import PurchaseInvoiceService, PurchaseService
 
 
 class PurchaseOrderViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
@@ -119,13 +119,65 @@ class PurchaseOrderViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet
         serializer = ReceiveItemSerializer(data=request.data.get("items", []), many=True)
         serializer.is_valid(raise_exception=True)
 
+        # The day the goods arrived (optional, default today). The receipt entry is dated then.
+        receipt_date = None
+        raw_date = request.data.get("receipt_date")
+        if raw_date:
+            from datetime import date as _date
+            try:
+                receipt_date = _date.fromisoformat(str(raw_date))
+            except ValueError:
+                return Response({"error": "receipt_date must be YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            po = PurchaseService.receive_purchase_order(po, serializer.validated_data, request.user)
+            po = PurchaseService.receive_purchase_order(po, serializer.validated_data, request.user, receipt_date=receipt_date)
         except ValueError as exc:
             # Over-receipt or a closed order — the service is the single place
             # both receive paths are checked (NEW-12).
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(PurchaseOrderSerializer(po).data)
+
+    @action(detail=False, methods=["get"], url_path="received-not-invoiced")
+    def received_not_invoiced(self, request):
+        """GET /api/v1/purchases/orders/received-not-invoiced/
+        Goods that arrived but the supplier has not invoiced yet (Goods Received Not Invoiced).
+        The VAT on them is not booked until the invoice arrives."""
+        org = self._get_organisation()
+        rows = PurchaseInvoiceService.received_not_invoiced(org)
+        from decimal import Decimal
+        return Response({
+            "count": len(rows),
+            "total_value": str(sum((Decimal(r["value_not_invoiced"]) for r in rows), Decimal("0"))),
+            "results": rows,
+            "note": "No VAT is booked on these goods until the supplier's invoice is recorded.",
+        })
+
+    @action(detail=True, methods=["get"], url_path="invoice-proposal")
+    def invoice_proposal(self, request, pk=None):
+        """GET /api/v1/purchases/orders/{id}/invoice-proposal/?reference=
+        The supplier invoice as it should look if it matches the order, for goods received and not invoiced."""
+        po = self.get_object()
+        lines = PurchaseInvoiceService.proposal(po, reference=request.query_params.get("reference", ""))
+        return Response({"purchase_order": po.po_number, "supplier_id": str(po.supplier_id) if po.supplier_id else None,
+                         "supplier_name": po.supplier.name if po.supplier_id else "", "lines": lines})
+
+    @action(detail=True, methods=["post"], url_path="record-invoice")
+    def record_invoice(self, request, pk=None):
+        """POST /api/v1/purchases/orders/{id}/record-invoice/
+        The supplier's invoice for goods already received: clears Goods Received Not Invoiced, books
+        the input VAT (or adds it to cost when not claimable) and the amount owed."""
+        from django.core.exceptions import PermissionDenied
+        from apps.bills.serializers import BillSerializer
+        po = self.get_object()
+        ser = SupplierInvoiceSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        try:
+            bill = PurchaseInvoiceService.record(
+                po, [dict(l, po_item_id=l["po_item_id"]) for l in d["lines"]],
+                d["issue_date"], d["due_date"], d.get("reference", ""), request.user, notes=d.get("notes", ""))
+        except (ValueError, PermissionDenied) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(BillSerializer(bill).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="convert-to-bill")
     def convert_to_bill(self, request, pk=None):

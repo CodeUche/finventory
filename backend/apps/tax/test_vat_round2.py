@@ -71,7 +71,7 @@ class NeedsAttentionTests(VatBase):
                         {"supplier_id": str(self.sup_ok.id), "vat_registered": "yes"}, format="json")
         self.assertEqual(r.status_code, 200)
         r = client.post("/api/v1/tax/vat-transactions/set_supplier_vat/",
-                        {"supplier_id": str(self.sup_no_tin.id), "vat_registered": "yes", "tax_id": "777"}, format="json")
+                        {"supplier_id": str(self.sup_no_tin.id), "vat_registered": "yes", "tax_id": "77712345"}, format="json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.vat()["needs_attention_count"], 0)
         self.assertEqual(self.vat()["input_vat_recoverable"], D("6000.00"))   # 1000 + 2000 + 3000
@@ -187,20 +187,21 @@ class BucketsAndTurnoverTests(VatBase):
 
 
 class MemoNotClaimableApportionTests(VatBase):
-    def test_received_po_bill_is_memo_and_reconciliation_explains_ledger(self):
+    def test_goods_received_not_invoiced_is_a_memo_and_the_ledger_agrees(self):
         from apps.purchases.models import PurchaseOrder
         po = PurchaseOrder.objects.create(organisation=self.org, supplier=self.sup_ok, warehouse=self.wh,
                                           po_number=f"PO-M-{next(_seq)}", order_date=date(2025, 10, 1),
+                                          subtotal=D("5000"), tax_amount=D("375"), total_amount=D("5375"),
+                                          grni_value_received=D("5000"), first_receipt_date=date(2025, 10, 3),
                                           created_by=self.user)
-        self.bill(date(2025, 10, 3), "500", status="received", source_purchase_order=po)
         self.bill(date(2025, 10, 4), "1000", status="approved")
         v = self.vat()
-        self.assertEqual(v["input_vat_awaiting_supplier_invoice"], D("500.00"))
+        self.assertEqual(v["input_vat_awaiting_supplier_invoice"], D("375.00"))
         self.assertIn("awaiting supplier invoice", v["input_vat_awaiting_supplier_invoice_label"])
         rec = v["reconciliation"]
-        self.assertEqual(rec["input_vat_booked_by_documents"], D("1500.00"))   # 1000 approved + 500 received
-        self.assertEqual(rec["input_split"]["goods_received_awaiting_supplier_invoice"], D("500.00"))
-        self.assertIn("goods received", rec["note"])
+        self.assertEqual(rec["input_vat_booked_by_documents"], D("1000.00"))   # the memo is NOT in the ledger
+        self.assertEqual(rec["input_split"]["goods_received_awaiting_supplier_invoice"], D("375.00"))
+        self.assertIn("goods received before the supplier's invoice carry no", rec["note"])
         memo = [l for l in v["lines"] if l["kind"] == "bill_awaiting_invoice"][0]
         self.assertFalse(memo["is_claimable"])
 
@@ -240,7 +241,8 @@ class NotesDuplicatesAndComparisonTests(VatBase):
         v = self.vat((date(2025, 12, 1), date(2025, 12, 31)))
         self.assertTrue(any("1 January 2026" in n for n in v["notes"]))           # period before 2026
         self.assertFalse(any("1 January 2026" in n for n in self.vat((date(2026, 1, 1), date(2026, 1, 31)))["notes"]))
-        self.assertTrue(any("whole bill" in n for n in v["notes"]))
+        self.assertTrue(any("Each bill line has its own answer" in n for n in v["notes"]))
+        self.assertTrue(any("NOT applied" in n and "Entertainment and motor-vehicle" in n for n in v["notes"]))
         self.assertIn("not tax advice", v["worksheet_note"])
         self.assertEqual(v["due_note"], "The legal due date is the 21st of the next month. Confirm with the Service.")
         self.assertEqual(v["labels"]["net_vat_payable"], "Estimated net VAT for this period")
