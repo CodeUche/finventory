@@ -9,7 +9,7 @@ import {
   MapPin, ClipboardCheck, GraduationCap, ShoppingCart,
   User, Layout, Mail, Lock, Bot, Globe, Upload, GitBranch,
   ChevronLeft, LayoutGrid, Zap, Wallet, Store,
-  CalendarDays, Bell, RotateCcw, Landmark,
+  CalendarDays, Bell, RotateCcw,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { authApi } from '@/services/api'

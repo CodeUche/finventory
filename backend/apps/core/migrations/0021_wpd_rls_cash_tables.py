@@ -28,8 +28,16 @@ class Migration(migrations.Migration):
         ("accounting", "0027_wpd_control_checks"),
         ("sales", "0025_wpd_cash_handling"),
         ("payments", "0004_wpd_gateway_settlement"),
+        ("inventory", "0019_wpd_casualty_reasons"),
     ]
 
     operations = [
+        # inventory 0019 adds columns to stockmovement. SQLite (the test database) rebuilds the whole table
+        # for that and forgets the index core 0017 made on it; on PostgreSQL this is a harmless no-op.
+        migrations.RunSQL(
+            sql="CREATE INDEX IF NOT EXISTS inventory_stockmovement_org_created_idx "
+                "ON inventory_stockmovement (organisation_id, created_at DESC);",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
         migrations.RunPython(apply_rls(TABLES, LABEL), revert_rls(TABLES, LABEL), atomic=False),
     ]

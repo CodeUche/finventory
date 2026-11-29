@@ -685,16 +685,25 @@ class EditAndGatewayTests(LedgerBase):
         inv = self.sale(payment_method="credit", amount_paid="0")
         from apps.sales.services import SaleService
         SaleService.record_payment_from_gateway(inv, D("1000"), "REF-1", channel="bank_transfer", provider="paystack")
-        self.assertEqual(self.gl("bank"), D("1000"))
+        # 0.4.3: gateway money waits in Gateway Clearing (was: Bank) until the payout is recorded
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        from apps.accounting.services import AccountingService
+        self.assertEqual(self.gl("bank"), D("0"))
+        self.assertEqual(AccountingService._ledger_balance(gateway_clearing_account(self.org)), D("1000"))
         self.assertEqual(self.gl("cash"), D("0"))
         self.assertEqual(self.gl("ar"), D("1150"))
-        self.assert_subledgers()
+        self.assert_all_balanced()
+        self.customer.refresh_from_db()
+        self.assertEqual(self.gl("ar"), self.customer.outstanding_balance)
 
     def test_a_gateway_payment_on_a_paid_in_part_cash_sale_posts_once(self):
         inv = self.sale(amount_paid="1000.00")
         from apps.sales.services import SaleService
         SaleService.record_payment_from_gateway(inv, D("1150"), "REF-2", channel="card")
-        self.assertEqual(self.gl("bank"), D("1150"))
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        from apps.accounting.services import AccountingService
+        self.assertEqual(self.gl("bank"), D("0"))      # 0.4.3: was Bank; now Gateway Clearing
+        self.assertEqual(AccountingService._ledger_balance(gateway_clearing_account(self.org)), D("1150"))
         self.assertEqual(self.gl("ar"), D("0"))
 
 

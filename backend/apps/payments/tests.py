@@ -125,8 +125,10 @@ class GatewayPaymentRecordingTests(PaymentTestBase):
         self.assertEqual(invoice.status, Invoice.Status.PAID)
         self.assertEqual(invoice.amount_due, Decimal("0"))
 
-    def test_transfer_lands_in_bank_not_cash(self):
-        """A transfer posted to cash would make the till count unreconcilable."""
+    def test_transfer_lands_in_gateway_clearing_not_cash_or_bank(self):
+        """0.4.3: money a payment provider holds is not in the bank yet: it waits in Gateway Clearing
+        until the provider's payout is recorded. (Was: straight to Bank, account 1002.) It must still
+        never land in cash, or the till count becomes unreconcilable."""
         invoice = self._invoice()
         cash_before = self._gl("1001")
         SaleService.record_payment_from_gateway(
@@ -134,14 +136,16 @@ class GatewayPaymentRecordingTests(PaymentTestBase):
             channel="bank_transfer",
         )
         self.assertEqual(self._gl("1001"), cash_before)
-        self.assertEqual(self._gl("1002"), Decimal("1000"))
+        self.assertEqual(self._gl("1002"), Decimal("0"))
+        self.assertEqual(self._gl("1020"), Decimal("1000"))
 
-    def test_card_payment_also_lands_in_bank(self):
+    def test_card_payment_also_lands_in_gateway_clearing(self):
         invoice = self._invoice()
         SaleService.record_payment_from_gateway(
             invoice=invoice, amount=Decimal("1000"), reference="REF-3", channel="card",
         )
-        self.assertEqual(self._gl("1002"), Decimal("1000"))
+        self.assertEqual(self._gl("1002"), Decimal("0"))
+        self.assertEqual(self._gl("1020"), Decimal("1000"))
 
     def test_partial_gateway_payment_leaves_balance_outstanding(self):
         invoice = self._invoice(total="1000")
