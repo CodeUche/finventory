@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.idempotency import IdempotencyMixin
+from apps.sales.refunds import money_str
 from apps.core.mixins import ExportMixin, TenantFilterMixin
 from apps.core.permissions import IsStaff
 from apps.core.permissions import requires_module
@@ -286,11 +287,11 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
             running += Decimal(str(m.amount))
             out.append({
                 "date": m.entry_date.isoformat(), "type": m.kind, "type_label": m.get_kind_display(),
-                "amount": str(m.amount), "balance": str(running), "reference": m.receipt_number or m.source_ref or m.reference,
+                "amount": money_str(m.amount), "balance": money_str(running), "reference": m.receipt_number or m.source_ref or m.reference,
                 "invoice_number": m.invoice.invoice_number if m.invoice_id else "",
             })
         return {
-            "opening": str(before), "closing": str(running), "current": str(customer.store_credit), "lines": out,
+            "opening": money_str(before), "closing": money_str(running), "current": money_str(customer.store_credit), "lines": out,
         }
 
     @action(detail=True, methods=["get"], url_path="store-credit")
@@ -300,7 +301,7 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
         customer = self.get_object()
         rows = customer.store_credit_movements.select_related("recorded_by", "invoice")[:500]
         return Response({
-            "balance": str(sc.balance_of(customer.pk, request.organisation)),
+            "balance": money_str(sc.balance_of(customer.pk, request.organisation)),
             "movements": [_movement_json(m) for m in rows],
         })
 
@@ -381,7 +382,7 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
         customer.refresh_from_db()
         return Response({
             "outcome": result["outcome"], "refund_request": RefundRequestSerializer(result["request"]).data,
-            "balance": str(customer.store_credit),
+            "balance": money_str(customer.store_credit),
         }, status=202 if result["outcome"] == "requested" else 200)
 
     @action(detail=True, methods=["post"], url_path="set-opening-balance")
@@ -443,8 +444,8 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
 
 def _movement_json(m):
     return {
-        "id": str(m.id), "kind": m.kind, "kind_label": m.get_kind_display(), "amount": str(m.amount),
-        "balance_after": str(m.balance_after), "date": m.entry_date.isoformat(), "created_at": m.created_at,
+        "id": str(m.id), "kind": m.kind, "kind_label": m.get_kind_display(), "amount": money_str(m.amount),
+        "balance_after": money_str(m.balance_after), "date": m.entry_date.isoformat(), "created_at": m.created_at,
         "receipt_number": m.receipt_number, "method": m.method, "reference": m.reference, "note": m.note,
         "invoice_id": str(m.invoice_id) if m.invoice_id else None,
         "invoice_number": m.invoice.invoice_number if m.invoice_id else "",

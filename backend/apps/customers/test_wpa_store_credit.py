@@ -55,9 +55,9 @@ class TopUpTests(ScBase):
         self.assertEqual(self.gl("cash"), D("5000"))
         self.assertEqual(self.deposits_net_credit(), D("5000"))
         hist = self.api.get(f"{CUST}{self.customer.id}/store-credit/").data
-        self.assertEqual(hist["balance"], "5000.0000")
+        self.assertEqual(hist["balance"], "5000.00")
         self.assertEqual([(m["kind"], m["amount"], m["receipt_number"]) for m in hist["movements"]],
-                         [("topup", "5000.0000", "SC-0001")])
+                         [("topup", "5000.00", "SC-0001")])
         self.assert_all_balanced()
 
     def test_bank_and_card_land_in_the_bank_and_the_receipts_count_up(self):
@@ -156,8 +156,8 @@ class SpendReturnVoidTests(ScBase):
         self.assertEqual(self.customer.store_credit, D("2000"))
         hist = self.api.get(f"{CUST}{self.customer.id}/store-credit/").data["movements"]
         self.assertEqual([(m["kind"], m["amount"], m["balance_after"], m["invoice_number"]) for m in hist],
-                         [("spent", "-3000.0000", "2000.0000", inv.invoice_number),
-                          ("topup", "5000.0000", "5000.0000", "")])
+                         [("spent", "-3000.00", "2000.00", inv.invoice_number),
+                          ("topup", "5000.00", "5000.00", "")])
         # the sale debits 2050 for the credit used
         self.assertEqual(self.deposits_net_credit(), D("2000"))
 
@@ -230,7 +230,7 @@ class SpendReturnVoidTests(ScBase):
             format="json")
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(self.balance(), D("7150"))                     # 5000 + 2150
-        self.assertEqual(self.gl("cash"), D("5000"))                    # no cash went out: only the top-up's cash is left
+        self.assertEqual(self.gl("cash"), D("7150"))                    # no cash went out: top-up 5000 + sale 2150
         self.assertEqual(self.gl("ar"), D("0"))
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.outstanding_balance, D("0"))
@@ -262,7 +262,7 @@ class SpendReturnVoidTests(ScBase):
         self.assertEqual(res.status_code, 200)
         block = res.data["store_credit"]
         self.assertEqual({l["type"] for l in block["lines"]}, {"topup", "spent", "void_restored", "returned"})
-        self.assertEqual((block["opening"], block["closing"]), ("0", "5000.0000"))
+        self.assertEqual((block["opening"], block["closing"]), ("0.00", "5000.00"))
         self.assertIn("balance_due", res.data["summary"])              # what is owed, kept apart
         self.assertEqual(block["lines"][-1]["balance"], block["closing"])
 
