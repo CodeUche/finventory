@@ -40,6 +40,7 @@ export const HUB_TILES: Record<string, { href: string; label: string }[]> = {
     { href: '/quotes', label: 'Quotes' },
     { href: '/sales', label: 'Invoices' },
     { href: '/sales/returns', label: 'Sales Return' },
+    { href: '/sales/cash-handling', label: 'Cash handling' },
     { href: '/recurring', label: 'Recurring Invoices' },
     { href: '/pos/register', label: 'Register (Till)' },
     { href: '/pos/restaurant', label: 'POS Orders' },

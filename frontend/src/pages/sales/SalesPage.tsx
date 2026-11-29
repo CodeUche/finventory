@@ -15,6 +15,8 @@ import toast from 'react-hot-toast'
 import { salesApi, urlToDataUrl, bypassNextGets } from '@/services/api'
 import { formatCurrency, formatDate, getStatusColor, normalizeAmountStr, stripCommas } from '@/lib/utils'
 import AmountInput from '@/components/AmountInput'
+import ReceiptWithholdingFields, { type WhtSpec } from '@/components/ReceiptWithholdingFields'
+import InvoicePaymentsList from '@/components/InvoicePaymentsList'
 import { useAuthStore } from '@/store/authStore'
 import { useModuleAccess } from '@/hooks/useModuleAccess'
 import DateInput from '@/components/DateInput'
@@ -226,6 +228,9 @@ export default function SalesPage() {
   }
   const [payMethod, setPayMethod] = useState('cash')
   const [tenderedAmount, setTenderedAmount] = useState('')
+  // 0.4.3: tax the customer withheld (online only) and the cheque number
+  const [whtSpec, setWhtSpec] = useState<WhtSpec | null>(null)
+  const [chequeNumber, setChequeNumber] = useState('')
   const [pdfPreview, setPdfPreview] = useState<PdfPreview | null>(null)
   const [exportingDelivery, setExportingDelivery] = useState(false)
   // Edit invoice state
@@ -289,6 +294,7 @@ export default function SalesPage() {
     setSelected(inv)
     setPayAmount(normalizeAmountStr(inv.amount_due))
     setTenderedAmount('')
+    setWhtSpec(null); setChequeNumber('')
     try {
       const { data } = await salesApi.invoice(inv.id)
       setDetail(data)
@@ -306,9 +312,19 @@ export default function SalesPage() {
       const notes = payMethod === 'cash' && tendered && parseFloat(tendered) > 0
         ? `Tendered: ${tendered}, Change: ${(parseFloat(tendered) - parseFloat(amount)).toFixed(2)}`
         : undefined
-      await salesApi.pay(selected.id, { amount, method: payMethod, ...(notes ? { notes } : {}) })
+      // Cheques and tax withheld by the customer need the live books: not saved offline.
+      if ((payMethod === 'cheque' || whtSpec) && !navigator.onLine) {
+        toast.error('Cheques and tax withheld by the customer need an internet connection. Connect and try again.')
+        return
+      }
+      const res = await salesApi.pay(selected.id, {
+        amount, method: payMethod, ...(notes ? { notes } : {}),
+        ...(payMethod === 'cheque' && chequeNumber.trim() ? { cheque_number: chequeNumber.trim() } : {}),
+        ...(whtSpec ?? {}),
+      })
       toast.success('Payment recorded')
-      setTenderedAmount(''); closeDetail(); load()
+      if (res?.data?.wht_warning) toast(res.data.wht_warning, { icon: '⚠️', duration: 9000 })
+      setTenderedAmount(''); setWhtSpec(null); setChequeNumber(''); closeDetail(); load()
     } catch { toast.error('Payment failed') }
     finally { setActing(false) }
   }
@@ -959,6 +975,8 @@ export default function SalesPage() {
                 </div>
               </div>
 
+              <InvoicePaymentsList payments={inv?.payments} />
+
               {/* Record payment */}
               {inv?.status !== 'paid' && inv?.status !== 'voided' && parseFloat(inv?.amount_due ?? '0') > 0 && (
                 <div>
@@ -985,6 +1003,13 @@ export default function SalesPage() {
                       {acting ? <Loader2 size={16} className="animate-spin" /> : <><CheckCircle size={15} /> Pay</>}
                     </button>
                   </div>
+                  {payMethod === 'cheque' && (
+                    <input
+                      className="input w-full text-sm mb-1.5" placeholder="Cheque number (optional)"
+                      value={chequeNumber} maxLength={40} aria-label="Cheque number"
+                      onChange={(e) => setChequeNumber(e.target.value)}
+                    />
+                  )}
                   {payMethod === 'cash' && (
                     <div className="space-y-1.5">
                       <AmountInput
@@ -1002,6 +1027,10 @@ export default function SalesPage() {
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {payMethod !== 'credit_applied' && selected && (
+                    <ReceiptWithholdingFields invoiceId={selected.id} amount={payAmount} onChange={setWhtSpec} />
                   )}
 
                   {/* Let the customer pay themselves — one-time account, card, or transfer. */}

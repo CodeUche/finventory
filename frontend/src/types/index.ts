@@ -215,6 +215,13 @@ export interface SalePayment {
   reference: string
   notes: string
   received_at: string
+  /** Tax the customer withheld from this payment (amount is the gross settled against the invoice). */
+  wht_amount?: string
+  /** What really arrived: amount less the tax withheld. */
+  cash_received?: string
+  cheque_number?: string
+  cheque_status?: '' | 'undeposited' | 'deposited' | 'bounced'
+  via_gateway?: boolean
 }
 
 // FIRS e-invoicing status values — mirrors Invoice.firs_status on the backend.
@@ -498,6 +505,8 @@ export interface PnL {
   gross_profit: string
   gross_margin_pct: string
   operating_expenses: string
+  /** Fire, theft, flood and similar losses: its own line, after operating expenses (0.4.3). */
+  casualty_and_other_losses?: string
   miscellaneous_income: string
   net_profit: string
   net_margin_pct: string
@@ -2001,3 +2010,64 @@ export interface GoLiveChecklist {
   production_ready: boolean
 }
 
+// ─── Cash handling (0.4.3): tax customers withheld, cheques, card settlements ────────────────
+export interface WithholdingRow {
+  id: string
+  invoice: string
+  invoice_number: string
+  customer_name: string
+  withheld_on: string
+  rate_percent: string
+  base_amount: string
+  proposed_amount: string
+  amount: string
+  payer_tin: string
+  certificate_reference: string
+  certificate_date: string | null
+  status: 'outstanding' | 'supported' | 'written_off' | 'reversed'
+  status_label: string
+  credit_note_outstanding: boolean
+  write_off_due_date: string
+  can_write_off: boolean
+  write_off_reason: string
+}
+
+export interface ChequeRow {
+  id: string
+  invoice: string
+  invoice_number: string
+  customer_name: string
+  /** What the cheque is for (after any tax withheld). */
+  amount: string
+  gross_amount: string
+  wht_amount: string
+  cheque_number: string
+  received_at: string
+  cheque_status: string
+}
+
+export interface UnsettledGatewayRow {
+  id: string
+  invoice_number: string
+  customer_name: string
+  amount: string
+  provider: string
+  reference: string
+  received_at: string
+}
+
+export interface ControlCheck {
+  key: string
+  label: string
+  control: string
+  subledger: string
+  variance: string
+  ok: boolean
+  detail: string
+}
+
+export interface StockReasonOption {
+  code: string
+  label: string
+  casualty: boolean
+}

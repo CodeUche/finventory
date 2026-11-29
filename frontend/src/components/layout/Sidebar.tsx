@@ -9,7 +9,7 @@ import {
   MapPin, ClipboardCheck, GraduationCap, ShoppingCart,
   User, Layout, Mail, Lock, Bot, Globe, Upload, GitBranch,
   ChevronLeft, LayoutGrid, Zap, Wallet, Store,
-  CalendarDays, Bell, RotateCcw,
+  CalendarDays, Bell, RotateCcw, Landmark,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { authApi } from '@/services/api'
@@ -78,6 +78,7 @@ export const navGroups: { label: string | null; alwaysGroup?: boolean; items: { 
       { name: 'Quotes', href: '/quotes', icon: ClipboardList, module: 'quotes' },
       { name: 'Invoices', href: '/sales', icon: FileText, module: 'sales' },
       { name: 'Sales Returns', href: '/sales/returns', icon: RotateCcw, module: 'sales' },
+      { name: 'Cash handling', href: '/sales/cash-handling', icon: Landmark, module: 'sales' },
       { name: 'Recurring Invoices', href: '/recurring', icon: RefreshCw, module: 'recurring' },
       { name: 'Register (Till)', href: '/pos/register', icon: ShoppingCart, module: 'sales' },
       { name: 'New sale & invoice', href: '/sales/new', icon: Receipt, module: 'sales' },

@@ -603,6 +603,9 @@ export default function ReportsPage() {
       ['   Depreciation',               formatCurrency(pnl.operating_expenses_breakdown.depreciation)],
       ['   Other journal entries',      formatCurrency(pnl.operating_expenses_breakdown.other_postings)],
     ] : []),
+    ...(Number(pnl.casualty_and_other_losses ?? 0) !== 0
+      ? [['Casualty and other losses (fire, theft, flood)', formatCurrency(pnl.casualty_and_other_losses ?? '0')]]
+      : []),
     ['Misc. Income',       formatCurrency(pnl.miscellaneous_income ?? '0')],
     ['Net Profit',         formatCurrency(pnl.net_profit)],
     ['Net Margin %',       `${parseFloat(pnl.net_margin_pct).toFixed(2)}%`],

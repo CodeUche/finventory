@@ -23,6 +23,7 @@ const PHRASES: Record<string, string> = {
   paye_payable: 'PAYE payable',
   wht_withheld: 'WHT withheld',
   net_vat_payable: 'net VAT payable',
+  casualty_and_other_losses: 'casualty and other losses',
 }
 
 /** Lower-case words with acronyms kept, e.g. "sales excluding VAT". Used after a dash. */
