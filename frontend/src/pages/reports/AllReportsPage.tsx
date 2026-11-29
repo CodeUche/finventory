@@ -643,7 +643,7 @@ function NestedSections({ payload }: { payload: ReportPayload }) {
     const pairs = [
       ...Object.entries(revenue).map(([k, v]) => ({ label: `Revenue — ${fieldLabelInline(k)}`, value: v })),
       ...(['cost_of_goods_sold', 'gross_profit', 'gross_margin_pct', 'operating_expenses',
-           'miscellaneous_income', 'net_profit', 'net_margin_pct'] as const)
+           'casualty_and_other_losses', 'miscellaneous_income', 'net_profit', 'net_margin_pct'] as const)
         .filter((k) => k in data)
         .map((k) => ({ label: prettify(k), value: data[k] })),
     ]

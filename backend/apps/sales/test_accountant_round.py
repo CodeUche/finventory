@@ -134,16 +134,23 @@ class ConfirmDateTests(Zero):
 
 # ── A4: cheque / mixed ──────────────────────────────────────────────────────
 class ChequeTests(Zero):
-    def test_a_cheque_payment_lands_in_the_bank_not_the_cash_drawer(self):
+    def test_a_cheque_payment_waits_in_undeposited_funds_not_bank_or_cash(self):
+        # 0.4.3: was "lands in the bank". A cheque is not in the bank until it is banked.
+        from apps.accounting.foundation_accounts import undeposited_funds_account
+        from apps.accounting.services import AccountingService
         inv = self.sale(payment_method="cheque")
-        self.assertEqual(self.gl("bank"), D("2150"))
+        self.assertEqual(self.gl("bank"), D("0"))
         self.assertEqual(self.gl("cash"), D("0"))
+        self.assertEqual(AccountingService._ledger_balance(undeposited_funds_account(self.org)), D("2150"))
 
-    def test_a_later_cheque_receipt_lands_in_the_bank(self):
+    def test_a_later_cheque_receipt_waits_in_undeposited_funds(self):
+        from apps.accounting.foundation_accounts import undeposited_funds_account
+        from apps.accounting.services import AccountingService
         inv = self.sale(payment_method="credit", amount_paid="0")
         self.pay(inv, 1000, "cheque")
-        self.assertEqual(self.gl("bank"), D("1000"))
+        self.assertEqual(self.gl("bank"), D("0"))
         self.assertEqual(self.gl("cash"), D("0"))
+        self.assertEqual(AccountingService._ledger_balance(undeposited_funds_account(self.org)), D("1000"))
 
     def test_mixed_is_refused_as_a_single_tender(self):
         res = self.post(payment_method="mixed")

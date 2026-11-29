@@ -30,6 +30,7 @@ const WarehousesPage = React.lazy(() => import('@/pages/inventory/WarehousesPage
 const BatchesPage = React.lazy(() => import('@/pages/inventory/BatchesPage'))
 const SalesPage = React.lazy(() => import('@/pages/sales/SalesPage'))
 const SalesReturnsPage = React.lazy(() => import('@/pages/sales/SalesReturnsPage'))
+const CashHandlingPage = React.lazy(() => import('@/pages/sales/CashHandlingPage'))
 const NewSalePage = React.lazy(() => import('@/pages/sales/NewSalePage'))
 const EditInvoicePage = React.lazy(() => import('@/pages/sales/EditInvoicePage'))
 const ImportPage = React.lazy(() => import('@/pages/ImportPage'))
@@ -337,6 +338,7 @@ export default function App() {
         {/* Sales */}
         <Route path="sales"     element={<ModuleRoute module="sales"><DsPage><SalesPage /></DsPage></ModuleRoute>} />
         <Route path="sales/returns" element={<ModuleRoute module="sales"><DsPage><SalesReturnsPage /></DsPage></ModuleRoute>} />
+        <Route path="sales/cash-handling" element={<ModuleRoute module="sales"><DsPage><CashHandlingPage /></DsPage></ModuleRoute>} />
         <Route path="sales/new" element={<WriteModuleRoute module="sales"><DsPage><NewSalePage /></DsPage></WriteModuleRoute>} />
         {/* The old New Invoice address now opens the merged New sale & invoice page. */}
         <Route path="sales/invoices/new" element={<Navigate to="/sales/new" replace />} />

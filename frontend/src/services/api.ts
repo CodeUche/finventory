@@ -484,6 +484,14 @@ async function _mergeLocalStore(orgId: string, url: string, cacheData: unknown):
 }
 
 /**
+ * 0.4.3 cash handling: tax-withheld certificates, cheque deposits and bounces, bank deposits and
+ * card (gateway) settlements move money between accounts and need the live balance, so they are
+ * never saved offline and replayed later: they fail visibly instead (the screens say why).
+ * Plain cash and card SALES keep today's offline behaviour.
+ */
+const CASH_ONLINE_ONLY = ['/sales/withholding/', '/sales/cheques/', '/sales/bank-deposits/', '/payments/gateway-settlements/']
+
+/**
  * Build an Axios adapter that applies the mutation optimistically and queues it.
  * Called from both the request interceptor and the error interceptor.
  */
@@ -751,7 +759,7 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // These aren't shop-floor data entry — replaying e.g. a queued "create
   // tenancy" hours later silently creates a duplicate organisation. If the
   // network is down they should FAIL VISIBLY instead.
-  const NEVER_QUEUE = ['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/']
+  const NEVER_QUEUE = ['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/', ...CASH_ONLINE_ONLY]
   const isAccountLevel = NEVER_QUEUE.some((p) => (config.url ?? '').includes(p))
   // An offline grace session (PBKDF2 unlock) has NO tokens — any request that
   // reaches the network 401s and the refresh handler would tear the session
@@ -1001,7 +1009,7 @@ api.interceptors.response.use(
           return emptyResp
         }
       } else if (!isRetry && !url.includes('/auth/') &&
-                 !['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/'].some((p) => url.includes(p))) {
+                 !['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/', ...CASH_ONLINE_ONLY].some((p) => url.includes(p))) {
         // Mutation failed on the wire — treat optimistically (same as request interceptor).
         // Auth endpoints are excluded: a timed-out login must throw so LoginPage shows
         // the correct "cannot connect" error rather than receiving undefined tokens.
@@ -2335,4 +2343,30 @@ export const posApi = {
   finalizeOrder: (id: string, tenders: object[]) => api.post(`/pos/orders/${id}/finalize/`, { tenders }),
   kots: (params?: object) => api.get('/pos/kots/', { params }),
   setKotStatus: (id: string, status: string) => api.post(`/pos/kots/${id}/set_status/`, { status }),
+}
+
+// ─── Cash handling: tax customers withheld, cheques, bank deposits, card settlements ─────────
+export const cashApi = {
+  /** What the customer should withhold from a payment (the base never includes VAT). Amounts are decimal strings. */
+  whtProposal: (params: { invoice: string; amount: string; wht_rate_id?: string; rate_percent?: string; entered_amount?: string }) =>
+    api.get('/sales/withholding/proposal/', { params }),
+  withholdings: (params?: object) => api.get('/sales/withholding/', { params }),
+  supportWithholding: (id: string, data: { certificate_reference: string; certificate_date?: string; payer_tin?: string }) =>
+    api.post(`/sales/withholding/${id}/support/`, data),
+  writeOffWithholding: (id: string, reason: string) => api.post(`/sales/withholding/${id}/write-off/`, { reason }),
+  undepositedCheques: () => api.get('/sales/cheques/undeposited/'),
+  depositCheques: (data: { payment_ids: string[]; slip_total?: string; slip_reference?: string; deposit_date?: string }) =>
+    api.post('/sales/cheques/deposit/', data),
+  bounceCheque: (paymentId: string, data: { reason?: string; bank_charge?: string; bounce_date?: string }) =>
+    api.post(`/sales/cheques/${paymentId}/bounce/`, data),
+  bankDeposits: () => api.get('/sales/bank-deposits/'),
+  unsettledGateway: () => api.get('/payments/gateway-settlements/unsettled/'),
+  gatewaySettlements: () => api.get('/payments/gateway-settlements/'),
+  settleGateway: (data: { payment_ids: string[]; net_amount: string; reference?: string; provider?: string; settlement_date?: string }) =>
+    api.post('/payments/gateway-settlements/', data),
+  /** Reason codes for a stock adjustment, and which are casualty losses (own P&L line). */
+  stockReasons: () => api.get('/inventory/movements/reasons/'),
+  /** A casualty write-off carries its report (police / fire / insurance). Multipart built by hand so it also works in the desktop app. */
+  adjustStockWithReport: (fields: Record<string, string>, file: File) =>
+    _multipartPost('/inventory/movements/adjust/', file, 'attachment', fields),
 }

@@ -229,3 +229,7 @@ class PaymentEventLog(TenantAwareModel):
 # Card terminal settlement lives in its own module for clarity; re-exported so
 # Django discovers the models and existing imports keep working.
 from .settlement_models import SettlementBatch, SettlementLine  # noqa: E402,F401
+
+
+# 0.4.3 gateway settlement records (own file; imported so Django finds them)
+from .gateway_settlement_models import GatewaySettlement, GatewaySettlementItem  # noqa: E402,F401

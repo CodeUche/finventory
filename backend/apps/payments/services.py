@@ -350,6 +350,7 @@ class PaymentService:
             reference=claim.narration or claim.invoice.invoice_number,
             channel="bank_transfer",
             provider="bank transfer",
+            via_gateway=False,       # the merchant's own account: straight to Bank
         )
         claim.status = BankTransferClaim.CONFIRMED
         claim.reviewed_by = user

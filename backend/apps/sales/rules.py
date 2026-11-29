@@ -56,3 +56,16 @@ def delivery_vat_follows_goods() -> bool:
 
 def surcharge_taxed_like_discount() -> bool:
     return bool(getattr(settings, "SALES_SURCHARGE_TAXED_LIKE_DISCOUNT", True))
+
+
+# ── 0.4.3 cash handling (work package D) ────────────────────────────────────
+
+def wht_write_off_months() -> int:
+    """How long a customer's WHT credit note may stay outstanding before the
+    withheld tax can be written off (DR Tax expense, CR WHT Receivable).
+    Default 12 months. The period is the OUTSIDE ACCOUNTANT's decision: change it
+    with the SALES_WHT_WRITE_OFF_MONTHS setting, never in code."""
+    try:
+        return max(1, int(getattr(settings, "SALES_WHT_WRITE_OFF_MONTHS", 12)))
+    except (TypeError, ValueError):
+        return 12

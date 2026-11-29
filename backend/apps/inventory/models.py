@@ -498,6 +498,15 @@ class StockMovement(TenantAwareModel):
     # Denormalised running balance for fast reporting
     balance_after = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
+    # 0.4.3 (WP-D): why a stock adjustment was made. The reason code decides which
+    # ledger account a loss lands in (casualty losses have their own P&L line).
+    # Casualty write-offs also carry who approved them and the supporting
+    # document (police / fire / insurance report). All additive.
+    reason_code = models.CharField(max_length=30, blank=True, default="", db_default="")
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    attachment = models.FileField(upload_to="stock_writeoff_docs/", null=True, blank=True)
+
     class Meta(TenantAwareModel.Meta):
         indexes = [
             models.Index(fields=["product", "warehouse", "created_at"]),
