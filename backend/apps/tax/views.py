@@ -422,6 +422,11 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             "confirmation": line.get("confirmation", ""),
             "supplier_id": line.get("supplier_id", ""),
             "notes": line["notes"] or line["reason"],
+            "claimable_amount": str(line.get("claimable_amount", line["vat_amount"] if line.get("is_claimable") else 0)),
+            "added_to_cost_amount": str(line.get("added_to_cost_amount", 0)),
+            "not_claimable_reasons": [
+                {"code": r["code"], "label": r["label"], "amount": str(r["amount"])}
+                for r in line.get("not_claimable_reasons", [])],
             "created_at": None,
         }
 

@@ -9,7 +9,8 @@ import YearFilter, { yearToDateParams } from '@/components/YearFilter'
 import MonthFilter, { monthToDateParams, type ArchiveMonth } from '@/components/MonthFilter'
 import ExportButton from '@/components/ExportButton'
 import toast from 'react-hot-toast'
-import { billApi, supplierApi, taxApi, bypassNextGets } from '@/services/api'
+import { billApi, supplierApi, taxApi, whtScheduleApi, bypassNextGets } from '@/services/api'
+import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
 import { EXPENSE_CATEGORIES } from '@/lib/categories'
 import AmountInput from '@/components/AmountInput'
@@ -19,7 +20,7 @@ import { FieldTooltip } from '@/components/FieldTooltip'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
 
-interface Supplier { id: string; name: string }
+interface Supplier { id: string; name: string; vat_registered?: 'yes' | 'no' | 'unknown'; tax_id?: string; tin_verified_on?: string | null; tin_format_ok?: boolean }
 interface TaxClassOption { id: string; name: string; rate: string }
 interface BillFolderOption { id: string; name: string }
 
@@ -33,8 +34,32 @@ const STATUS_BADGE: Record<string, string> = {
   voided: 'badge-slate',
 }
 
-interface BillLineForm { description: string; quantity: string; unit_cost: string; category_label: string; capitalise: boolean }
-const BLANK_LINE: BillLineForm = { description: '', quantity: '1', unit_cost: '', category_label: '', capitalise: false }
+// vat_claimable: '' = let Audity decide (from the supplier's VAT status), 'yes', or 'no' (not claimable: the VAT is added to this line's cost)
+interface BillLineForm { description: string; quantity: string; unit_cost: string; category_label: string; capitalise: boolean; vat_claimable: '' | 'yes' | 'no'; vat_reason: string }
+const BLANK_LINE: BillLineForm = { description: '', quantity: '1', unit_cost: '', category_label: '', capitalise: false, vat_claimable: '', vat_reason: '' }
+
+// Reasons a person can give when VAT cannot be claimed back (same codes as the server).
+export const NOT_CLAIMABLE_REASONS: { value: string; label: string }[] = [
+  { value: 'private_use', label: 'Private or non-business use' },
+  { value: 'entertainment', label: 'Entertainment and hospitality' },
+  { value: 'motor_vehicle', label: 'Passenger motor vehicles' },
+  { value: 'exempt', label: 'Exempt purchase (no VAT on this line)' },
+  { value: 'no_valid_invoice', label: 'No valid VAT invoice from the supplier' },
+  { value: 'no_vat', label: 'The supplier charged no VAT on this line' },
+  { value: 'other', label: 'Other' },
+]
+const NO_VAT_REASONS = ['exempt', 'no_vat']
+
+// What to tell the person about the supplier's VAT status before the bill is saved.
+export function supplierVatWarning(s: Supplier | undefined, reference: string, hasVat: boolean): string {
+  if (!s || !hasVat) return ''
+  if (s.vat_registered === 'no') return 'This supplier is marked as not VAT registered. VAT they show is not valid input VAT, so the whole amount is booked as cost.'
+  if (s.vat_registered === 'unknown') {
+    if (!(s.tax_id ?? '').trim() || !reference.trim()) return 'We do not know if this supplier is VAT registered, and the bill needs both the supplier tax ID and the supplier invoice number. Until then the VAT is booked as cost.'
+    return "This supplier's VAT status is not confirmed. The VAT is counted because the bill shows their tax ID and invoice number. Check their TIN on the tax authority's website."
+  }
+  return ''
+}
 
 interface BillForm {
   supplier: string
@@ -52,6 +77,7 @@ interface BillForm {
 }
 
 interface PayForm {
+  wht_payment_type: string
   amount: string
   payment_date: string
   method: string
@@ -63,7 +89,7 @@ const today = new Date().toISOString().split('T')[0]
 const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]
 
 const BLANK_BILL: BillForm = { supplier: '', customVendor: '', folder: '', reference: '', issue_date: today, due_date: inThirtyDays, tax_percent: '0', tax_class_id: '', notes: '', status: 'draft', vat_treatment: 'standard', vat_not_claimable_reason: '' }
-const BLANK_PAY: PayForm = { amount: '', payment_date: today, method: 'cash', reference: '', notes: '' }
+const BLANK_PAY: PayForm = { wht_payment_type: '', amount: '', payment_date: today, method: 'cash', reference: '', notes: '' }
 
 function agingBucket(dueDate: string): '0-30' | '31-60' | '61-90' | '90+' {
   const days = Math.floor((Date.now() - new Date(dueDate).getTime()) / 86400000)
@@ -112,6 +138,25 @@ export default function BillsPage() {
   const [payBillId, setPayBillId] = useState<string | null>(null)
   const [payForm, setPayForm] = useState<PayForm>(BLANK_PAY)
   const [paying, setPaying] = useState(false)
+  // Withholding tax on this payment (tax-module access needed to read the rate schedule).
+  const taxAccess = useModuleAccess('tax')
+  const [whtTypes, setWhtTypes] = useState<{ code: string; label: string }[]>([])
+  const [whtPreview, setWhtPreview] = useState<null | { rate_percent: string; base_amount: string; wht_amount: string; net_paid: string; note: string; due_date: string }>(null)
+  const [whtError, setWhtError] = useState('')
+  useEffect(() => {
+    if (!payBillId || !taxAccess.canView) return
+    whtScheduleApi.paymentTypes().then((r) => setWhtTypes(r.data?.results ?? [])).catch(() => setWhtTypes([]))
+  }, [payBillId, taxAccess.canView])
+  useEffect(() => {
+    setWhtPreview(null); setWhtError('')
+    const amt = parseFloat(stripCommas(payForm.amount))
+    if (!payBillId || !payForm.wht_payment_type || !(amt > 0)) return
+    let cancelled = false
+    billApi.whtPreview(payBillId, { amount: amt, payment_type: payForm.wht_payment_type, payment_date: payForm.payment_date })
+      .then((r) => { if (!cancelled) setWhtPreview(r.data) })
+      .catch((e) => { if (!cancelled) setWhtError(e?.response?.data?.error ?? 'Could not work out the withholding tax.') })
+    return () => { cancelled = true }
+  }, [payBillId, payForm.wht_payment_type, payForm.amount, payForm.payment_date])
 
   const load = async () => {
     setLoading(true)
@@ -160,6 +205,7 @@ export default function BillsPage() {
 
   // Tax percent from selected class or manual entry
   const resolvedTaxPercent = parseFloat(form.tax_percent) || 0
+  const vatWarning = supplierVatWarning(suppliers.find((x) => x.id === form.supplier), form.reference, resolvedTaxPercent > 0)
   const computedTaxAmount = lineSubtotal * resolvedTaxPercent / 100
 
   const handleTaxClassChange = (classId: string) => {
@@ -215,10 +261,25 @@ export default function BillsPage() {
       unit_cost: normalizeAmountStr(String(item.unit_cost ?? '')),
       category_label: item.expense_category_name ?? '',
       capitalise: Boolean(item.capitalise),
+      vat_claimable: item.vat_claimable === true ? 'yes' : item.vat_claimable === false ? 'no' : '',
+      vat_reason: item.vat_reason ?? '',
     }))
     setLines(existingItems.length > 0 ? existingItems : [{ ...BLANK_LINE }])
     setShowMoreOptions(true)
     setShowModal(true)
+  }
+
+  // The VAT of one line: the bill's tax % on the line, none for lines with no VAT; plus the answer to "VAT claimable?".
+  // Cents are kept as the server will round them; the server adds the lines up.
+  const lineVatPayload = (l: BillLineForm) => {
+    const out: Record<string, unknown> = {}
+    if (resolvedTaxPercent > 0) {
+      const net = (parseFloat(l.quantity) || 1) * (parseFloat(stripCommas(l.unit_cost)) || 0)
+      out.vat_amount = NO_VAT_REASONS.includes(l.vat_reason) ? 0 : Math.round(net * resolvedTaxPercent) / 100
+    }
+    if (l.vat_claimable === 'no') { out.vat_claimable = false; out.vat_reason = l.vat_reason || 'other' }
+    else if (l.vat_claimable === 'yes') { out.vat_claimable = true }
+    return out
   }
 
   const handleSave = async () => {
@@ -245,6 +306,7 @@ export default function BillsPage() {
           unit_cost: parseFloat(stripCommas(l.unit_cost)) || 0,
           ...(l.category_label ? { category_label: l.category_label } : {}),
           ...(l.capitalise ? { capitalise: true } : {}),
+          ...lineVatPayload(l),
         })),
       }
       if (editingBillId) {
@@ -282,12 +344,16 @@ export default function BillsPage() {
     if (!payBillId || !payForm.amount) { toast.error('Enter amount'); return }
     setPaying(true)
     try {
-      await billApi.pay(payBillId, { ...payForm, amount: parseFloat(stripCommas(payForm.amount)) })
+      const { wht_payment_type, ...rest } = payForm
+      await billApi.pay(payBillId, { ...rest, amount: parseFloat(stripCommas(payForm.amount)), ...(wht_payment_type ? { wht_payment_type } : {}) })
       toast.success('Payment recorded')
       setPayBillId(null)
       setPayForm(BLANK_PAY)
       load()
-    } catch { toast.error('Failed to record payment') }
+    } catch (err: unknown) {
+      const apiErr = (err as { response?: { data?: { error?: { message?: string } | string } } })?.response?.data?.error
+      toast.error(typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? 'Failed to record payment'))
+    }
     finally { setPaying(false) }
   }
 
@@ -599,7 +665,10 @@ export default function BillsPage() {
                   <option value="other">Other</option>
                 </select>
               </div>
-              <p className="col-span-2 text-[11px] text-slate-500 -mt-2">VAT treatment applies to the whole bill. If a bill mixes standard-rated and exempt items, record it as separate bills so the claim is right.</p>
+              <p className="col-span-2 text-[11px] text-slate-500 -mt-2">Each line below has its own "VAT claimable?" answer. VAT that cannot be claimed is added to the cost of that line.</p>
+              {vatWarning && (
+                <p className="col-span-2 text-xs text-amber-400 border border-amber-500/30 rounded-lg p-2" data-testid="supplier-vat-warning">{vatWarning}</p>
+              )}
             </div>
 
             {/* Secondary fields — Reference/Folder/Status are metadata, not what's
@@ -682,6 +751,27 @@ export default function BillsPage() {
                       disabled={!!editingSourcePoNumber}
                       onChange={(e) => updateLine(i, 'description', e.target.value)}
                     />
+                    {resolvedTaxPercent > 0 && (
+                      <div className="grid grid-cols-2 gap-2 mt-1.5" data-testid={`vat-line-${i}`}>
+                        <div>
+                          <label className="text-[11px] text-slate-500 block">VAT claimable?<FieldTooltip text="Leave on 'Let Audity decide' to follow the supplier's VAT status. Choose No if the VAT can never be claimed back: it is then added to the cost of this line." /></label>
+                          <select className="input py-1 text-sm" value={line.vat_claimable}
+                            onChange={(e) => setLines(lines.map((l, idx) => idx === i ? { ...l, vat_claimable: e.target.value as BillLineForm['vat_claimable'], vat_reason: e.target.value === 'no' ? (l.vat_reason || 'private_use') : '' } : l))}>
+                            <option value="">Let Audity decide</option>
+                            <option value="yes">Yes</option>
+                            <option value="no">No, add it to the cost</option>
+                          </select>
+                        </div>
+                        {line.vat_claimable === 'no' && (
+                          <div>
+                            <label className="text-[11px] text-slate-500 block">Why not?</label>
+                            <select className="input py-1 text-sm" value={line.vat_reason} onChange={(e) => updateLine(i, 'vat_reason', e.target.value)}>
+                              {NOT_CLAIMABLE_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <label className="mt-1.5 flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
                       <input type="checkbox" className="accent-brand-500" checked={line.capitalise} disabled={!!editingSourcePoNumber} onChange={() => toggleCapitalise(i)} />
                       Capitalise as fixed asset
@@ -761,6 +851,25 @@ export default function BillsPage() {
                 <label className="text-xs text-slate-400 mb-1 block">Notes</label>
                 <input className="input" value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} />
               </div>
+              {whtTypes.length > 0 && (
+                <div className="col-span-2 rounded-xl border border-surface-700 p-3 space-y-2" data-testid="wht-box">
+                  <label className="text-xs text-slate-400 block">Withhold tax from this supplier?<FieldTooltip text="You keep part of the payment and pay it to the tax authority by the 21st of next month. The rate comes from your rate schedule in Tax, and VAT is not part of what the rate is applied to." /></label>
+                  <select className="input" value={payForm.wht_payment_type} onChange={(e) => setPayForm({ ...payForm, wht_payment_type: e.target.value })}>
+                    <option value="">No withholding</option>
+                    {whtTypes.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
+                  </select>
+                  {whtError && <p className="text-xs text-red-400">{whtError}</p>}
+                  {whtPreview && (
+                    <div className="text-xs text-slate-300 space-y-0.5" data-testid="wht-preview">
+                      <div className="flex justify-between"><span>Amount the rate applies to (without VAT)</span><span className="font-mono">{formatCurrency(whtPreview.base_amount)}</span></div>
+                      <div className="flex justify-between"><span>Rate</span><span className="font-mono">{parseFloat(whtPreview.rate_percent)}%</span></div>
+                      <div className="flex justify-between"><span>Tax you keep and pay over by {formatDate(whtPreview.due_date)}</span><span className="font-mono">{formatCurrency(whtPreview.wht_amount)}</span></div>
+                      <div className="flex justify-between font-semibold text-white"><span>Cash that leaves the bank</span><span className="font-mono">{formatCurrency(whtPreview.net_paid)}</span></div>
+                      {whtPreview.note && <p className="text-amber-400">{whtPreview.note}</p>}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex gap-3 pt-1">
               <button className="flex-1 py-2.5 rounded-xl border border-surface-600 text-slate-400 hover:text-white hover:border-surface-500 transition-colors text-sm" onClick={() => setPayBillId(null)}>Cancel</button>

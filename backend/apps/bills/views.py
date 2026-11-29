@@ -256,6 +256,15 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 {'error': 'Only draft or received bills can be edited.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # A bill that clears goods received (Goods Received Not Invoiced) is already in the books against
+        # the purchase order lines. Re-keying its lines would break that link, so only the harmless
+        # header fields can change; to change amounts, void it and record the supplier's invoice again.
+        if bill.items.filter(po_item__isnull=False).exists():
+            for f in ('due_date', 'notes'):
+                if f in request.data:
+                    setattr(bill, f, request.data[f])
+            bill.save()
+            return Response(BillSerializer(bill).data)
         ser = CreateBillSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
