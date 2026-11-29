@@ -306,6 +306,17 @@ function DashboardContent({ canReports, canSales, canInventory }: { canReports: 
     return Math.max(1, diff + 1)
   }, [dateFrom, dateTo])
 
+  // Refunds still waiting at the provider (card / transfer money owed back to customers)
+  const [refundsPending, setRefundsPending] = useState(0)
+  useEffect(() => {
+    if (!canSales) return
+    let alive = true
+    Promise.resolve(salesApi.refundSummary?.())
+      .then((res) => { if (alive && res?.data) setRefundsPending((res.data.pending ?? 0) + (res.data.failed ?? 0)) })
+      .catch(() => { /* a missing count is not worth an error */ })
+    return () => { alive = false }
+  }, [canSales])
+
   // ── Main data fetch ──────────────────────────────────────────────────────────
   useEffect(() => {
     setLoading(true)
@@ -468,6 +479,16 @@ function DashboardContent({ canReports, canSales, canInventory }: { canReports: 
       </div>
 
       <AIChatModal open={showAI} onClose={() => setShowAI(false)} />
+
+      {refundsPending > 0 && (
+        <button
+          type="button" onClick={() => navigate('/sales')} data-testid="refunds-pending-alert"
+          className="ad-btn ad-btn-outline"
+          title="Open Sales and invoices"
+        >
+          {refundsPending} refund{refundsPending === 1 ? '' : 's'} pending at provider. Open Sales to confirm them.
+        </button>
+      )}
 
       {/* ── FIRS compliance banner ──────────────────────────────────────────── */}
       {firsStats?.is_enrolled && firsStats.failed > 0 && (
