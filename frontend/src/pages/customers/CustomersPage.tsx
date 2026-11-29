@@ -15,6 +15,8 @@ import DateInput from '@/components/DateInput'
 import { FieldTooltip } from '@/components/FieldTooltip'
 import GLAccountSelect from '@/components/GLAccountSelect'
 import AdjustOpeningBalanceModal from '@/components/AdjustOpeningBalanceModal'
+import StoreCreditPanel from '@/components/StoreCreditPanel'
+import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { useAuthStore } from '@/store/authStore'
 import { saveBlobFile } from '@/lib/saveBlobFile'
 import type { Customer } from '@/types'
@@ -89,7 +91,10 @@ const toPayload = (f: NewCustomerForm) => ({
 })
 
 export default function CustomersPage() {
-  const { organisation } = useAuthStore()
+  const { organisation, memberRole, user: authUser } = useAuthStore()
+  const { canWrite: canWriteCustomersTick } = useModuleAccess('customers')
+  const isManagerOrAbove = memberRole === 'owner' || memberRole === 'admin' || memberRole === 'manager' || authUser?.is_superuser === true
+  const canWriteCustomers = canWriteCustomersTick || memberRole === 'owner' || memberRole === 'admin' || authUser?.is_superuser === true
   const [customers, setCustomers] = useState<Customer[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -735,6 +740,15 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
                   </div>
                 </div>
               </div>
+
+              {/* Store credit: balance, top-up, history, pay-out */}
+              <StoreCreditPanel
+                customerId={selected.id}
+                customerName={selected.name}
+                canTopUp={canWriteCustomers}
+                canDecide={isManagerOrAbove}
+                onChanged={() => load(true)}
+              />
 
               {/* Info */}
               <div className="space-y-2 text-sm">

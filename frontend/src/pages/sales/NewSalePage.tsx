@@ -8,6 +8,7 @@
  * lib/saleMath, so a total is exactly what it was on either old screen.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { newIdempotencyKey } from '@/lib/idempotency'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Grid3x3, Loader2, Mail, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -403,6 +404,8 @@ export default function NewSalePage() {
   // Synchronous guard: the disabled state lands a render late, and a double click once
   // created two paid invoices.
   const submittingRef = useRef(false)
+  // One key per sale attempt: a retry of the same attempt gets the saved sale back, never a second sale
+  const saleKeyRef = useRef(newIdempotencyKey())
   const [created, setCreated] = useState<Invoice | null>(null)
   const [emailing, setEmailing] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -513,7 +516,8 @@ export default function NewSalePage() {
     submittingRef.current = true
     setSubmitting(mode)
     try {
-      const res = await salesApi.create(buildPayload(mode))
+      const res = await salesApi.create(buildPayload(mode), saleKeyRef.current)
+      saleKeyRef.current = newIdempotencyKey()
       const made = res.data
       refetchAlerts()
       // Offline: the sale is only stored on this device and sent later, so there is no

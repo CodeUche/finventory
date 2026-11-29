@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { newIdempotencyKey } from '@/lib/idempotency'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowLeft, Banknote, CreditCard, Landmark, Loader2, LogOut, Minus, Plus,
@@ -288,6 +289,7 @@ export default function PosRegisterPage() {
   // Synchronous guard: `busy` disables the tenders a render late, and a
   // double-tap at a busy counter must not ring the sale up twice.
   const payingRef = useRef(false)
+  const orderKeyRef = useRef(newIdempotencyKey())   // one key per order attempt
   const takePayment = async (method: string) => {
     if (lines.length === 0) { toast.error('Basket is empty'); return }
     if (!warehouseId) { toast.error('No warehouse to sell from — set a default warehouse first'); return }
@@ -310,7 +312,8 @@ export default function PosRegisterPage() {
           unit_price: l.product.selling_price,
           modifiers: l.optionIds,
         })),
-      })
+      }, orderKeyRef.current)
+      orderKeyRef.current = newIdempotencyKey()
       toast.success(method === 'cash' && change > 0 ? `Change ${formatCurrency(change)}` : 'Paid')
 
       const receipt: ReceiptData = {
