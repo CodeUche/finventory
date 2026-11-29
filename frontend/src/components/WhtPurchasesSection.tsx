@@ -3,7 +3,7 @@ import { Loader2, Plus, Trash2, Edit2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { whtScheduleApi, bypassNextGets } from '@/services/api'
 import { confirmDialog, promptDialog } from '@/lib/dialog'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, stripCommas } from '@/lib/utils'
 import DateInput from '@/components/DateInput'
 import AmountInput from '@/components/AmountInput'
 
@@ -153,7 +153,7 @@ export default function WhtPurchasesSection() {
           <div>
             <label className="text-xs text-slate-400 mb-1 block">No withholding on a payment under (supplier has a valid TIN)</label>
             <AmountInput className="input" value={settings.small_vendor_threshold} onChange={(v) => setSettings({ ...settings, small_vendor_threshold: v })} />
-            <button className="btn-ghost text-xs mt-1" onClick={() => saveSettings({ small_vendor_threshold: settings.small_vendor_threshold })}>Save</button>
+            <button className="btn-ghost text-xs mt-1" onClick={() => saveSettings({ small_vendor_threshold: stripCommas(settings.small_vendor_threshold) })}>Save</button>
           </div>
           <div>
             <label className="text-xs text-slate-400 mb-1 block">Rate multiplier when the supplier has no valid TIN</label>
