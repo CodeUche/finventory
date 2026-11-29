@@ -438,7 +438,7 @@ class ControlCheckAndOpeningTests(ScBase):
         StoreCreditMovement.objects.filter(customer=self.customer).update(amount=D("4900"))
         health, by_key = self.checks()
         self.assertFalse(by_key["customer_deposits"]["ok"])
-        self.assertEqual(by_key["customer_deposits"]["variance"], "100.00")
+        self.assertEqual(D(by_key["customer_deposits"]["variance"]), D("100"))
         self.assertFalse(health["control_checks"]["all_ok"])
         self.assertIn("refunds_payable", by_key)
 

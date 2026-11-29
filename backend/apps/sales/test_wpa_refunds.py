@@ -178,21 +178,21 @@ class AccountantWorkedExamples(WpaBase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(self.p2060(), D("0"))
 
-    def test_example_wht_on_void_gross_500_wht_50_cash_450(self):
-        """DR 2050 500, CR 1470 WHT receivable 50, CR 2060 450. The receipt entry below is the one
-        the WHT-on-sales work posts (DR Bank 450, DR WHT receivable 50, CR AR 500)."""
+    def wht_invoice(self):
+        """A 500 invoice (no VAT), nothing delivered; the customer pays it keeping 10% tax: cash 450."""
         inv = self.ok(items=[self.line(self.service, 1, "500")], payment_method="credit",
                       amount_paid="0", defer_fulfillment=True)
         self.assertEqual(inv.total_amount, D("500"))
-        pay = SalePayment.objects.create(organisation=self.org, invoice=inv, amount=D("450"),
-                                         method="bank_transfer", received_by=self.user)
-        from apps.accounting.services import AccountingService
-        AccountingService.post_journal_entry(
-            self.org, "Payment with WHT", date.today(),
-            [(self.acct("bank"), D("450"), D("0")), (wht_receivable_account(self.org), D("50"), D("0")),
-             (self.acct("ar"), D("0"), D("500"))],
-            self.user, ref=inv.invoice_number, source_type="sale_receipt", source_ref=str(pay.id))
-        Invoice.objects.filter(pk=inv.pk).update(amount_paid=D("450"), amount_due=D("50"), status="partially_paid")
+        res = self.api.post(f"{URL}{inv.id}/pay/",
+                            {"amount": "500", "method": "bank_transfer", "wht_rate_percent": "10"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        inv.refresh_from_db()
+        return inv
+
+    def test_example_wht_on_void_gross_500_wht_50_cash_450(self):
+        """DR 2050 500, CR 1470 WHT receivable 50, CR 2060 450. Refund only the cash received."""
+        inv = self.wht_invoice()
+        self.assertEqual(self.net(wht_receivable_account(self.org)), D("50"))
         res = self.void(inv, self.api, {"reason_code": "customer_cancelled",
                                         "reason_note": "Customer cancelled, WHT certificate to follow"})
         self.assertEqual(res.status_code, 200, res.data)
@@ -203,7 +203,20 @@ class AccountantWorkedExamples(WpaBase):
         self.assertEqual(self.dr_cr(void, self.acct("bank")), (D("0"), D("0")))
         payout = inv.refund_payouts.get()
         self.assertEqual(payout.amount, D("450"))                                                  # only the cash received
+        self.assertEqual(SalePayment.objects.get(invoice=inv, amount__lt=0).amount, D("-450"))
         self.assertEqual(self.net(wht_receivable_account(self.org)), D("0"))
+        from apps.sales.cash_models import SaleWithholding
+        self.assertEqual([w.status for w in SaleWithholding.objects.filter(invoice=inv)], ["reversed"])
+        self.assert_all_balanced()
+
+    def test_a_deposit_refund_never_hands_back_the_tax_the_customer_withheld(self):
+        inv = self.wht_invoice()
+        info = self.api.get(f"{URL}{inv.id}/refund_info/").data
+        self.assertEqual((info["cap"], info["money_received"], info["held_by_method"]),
+                         ("450.00", "450.00", {"bank_transfer": "450.00"}))
+        over = self.api.post(f"{URL}{inv.id}/refund_deposit/",
+                             {"amount": "450.01", "method": "bank_transfer", **REASON}, format="json")
+        self.assertEqual(over.status_code, 422)
 
 
 # ═════════════════════════════════════════════════════════════════════════════

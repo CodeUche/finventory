@@ -148,17 +148,26 @@ def _notify(organisation, recipients, title, body, link=""):
 
 # ── money maths ─────────────────────────────────────────────────────────────
 
+def tax_withheld(invoice) -> Decimal:
+    """Tax the customer kept back from the live payments: it settled the invoice but never arrived."""
+    from .withholding import withholding_summary
+    return Decimal(str(withholding_summary(invoice)["wht"]))
+
+
 def money_received(invoice) -> Decimal:
-    """Money the business is holding on this invoice: payments taken minus refunds already paid."""
+    """CASH the business is holding on this invoice: what really arrived (a payment less any tax the
+    customer withheld) minus refunds already given back. A refund can never exceed this."""
     pos = invoice.payments.filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or ZERO
     neg = invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or ZERO
-    return max(Decimal(str(pos)) + Decimal(str(neg)), ZERO)
+    return max(Decimal(str(pos)) - tax_withheld(invoice) + Decimal(str(neg)), ZERO)
 
 
 def held_by_method(invoice) -> dict:
+    """Cash held per payment method (net of tax withheld)."""
     out = {}
     for p in invoice.payments.all():
-        out[p.method] = out.get(p.method, ZERO) + Decimal(str(p.amount))
+        value = p.cash_received if Decimal(str(p.amount)) > 0 else Decimal(str(p.amount))
+        out[p.method] = out.get(p.method, ZERO) + value
     return out
 
 
@@ -174,8 +183,10 @@ def value_delivered(invoice) -> Decimal:
 
 
 def deposit_refund_cap(invoice) -> Decimal:
-    """Most that can be given back without a void: money received minus value delivered."""
-    return max(money_received(invoice) - value_delivered(invoice), ZERO)
+    """Most that can be given back without a void: money received minus value delivered. Tax the
+    customer withheld counts towards what they paid for, but is never handed back in cash."""
+    cash = money_received(invoice)
+    return min(cash, max(cash + tax_withheld(invoice) - value_delivered(invoice), ZERO))
 
 
 # ── requests: lookup and expiry ─────────────────────────────────────────────

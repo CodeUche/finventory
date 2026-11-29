@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0021_wpd_rls_cash_tables'),
+        ('core', '0022_wpb_rls_purchases_tax_tables'),
     ]
 
     operations = [
