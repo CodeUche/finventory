@@ -33,23 +33,27 @@ OUTPUT VAT
     nowhere.
 
 INPUT VAT
-  * Bills: approved, paid, partially_paid, overdue. A bill that came from a purchase
-    order and is still only 'received' is a goods-received note, not a supplier tax
-    invoice: its VAT is shown as a memo line (awaiting supplier invoice) and is NOT
-    claimed. Draft, other 'received' and voided bills are out.
+  * Bills: approved, paid, partially_paid, overdue, plus 'received' bills that the ledger has already
+    booked with a VAT split (a bill recorded from the supplier's invoice). Draft, other 'received' and
+    voided bills are out. Goods received on a purchase order that the supplier has NOT invoiced yet are
+    not bills at all: no VAT is booked for them (Goods Received Not Invoiced), and they appear only as a
+    memo line and a flag.
   * Counted by bill ``issue_date``.
-  * Recoverable only if the business is VAT registered (Organisation.charges_vat),
-    the bill is not exempt and not marked "not claimable" by the user, and the supplier
-    is VAT registered (Supplier.vat_registered = yes). 'no' is never claimable;
-    'unknown' falls back to "a TIN is on record" and is marked unconfirmed.
-    Anything else is reported separately as irrecoverable input VAT (a cost).
-  * The organisation's "share used for taxable supplies" % is applied to the
-    recoverable total; the rest is irrecoverable.
-  * Purchase returns reduce input VAT in the period of the return date and follow the
-    ORIGINAL bill's verdict (linked through the purchase order); with no linked bill
-    the supplier's status decides.
-  * Bills carry one VAT figure and one treatment for the whole bill (no line-level
-    VAT data exists on bill lines), so the decision is made per bill.
+  * The decision is made PER BILL LINE by apps/tax/input_vat.py, the same code the bill journal uses:
+    claimable VAT is booked to Input VAT, VAT that is not claimable is ADDED TO THAT LINE'S COST (inventory,
+    expense or fixed asset). For a bill the ledger has booked, the worksheet reads the booked split, so
+    "counted by Audity" is exactly what Input VAT holds (the reconciliation difference is 0).
+  * Claimable needs: the business VAT registered (Organisation.charges_vat), the line not marked "not
+    claimable" (or the bill exempt), and a supplier we can rely on: Supplier.vat_registered = yes. 'no'
+    is never claimable (VAT shown by a supplier that is not registered is cost); 'unknown' counts only
+    when the bill carries the supplier tax ID AND the supplier invoice reference (flagged unconfirmed).
+  * The organisation's "share used for taxable supplies" % is applied to the claimable total here
+    (the ledger books the full claimable VAT; the rest is shown as "not apportioned").
+  * Purchase returns reduce input VAT in the period of the return date and follow how the bills for
+    those goods were booked (claimable share to Input VAT, the rest to cost); with no bill the supplier
+    status decides.
+  * Entertainment and motor-vehicle blocks are NOT applied (none was found in the Act; the outside
+    adviser decides). They exist only as reasons a person can choose on a line.
 
 NET = output after returns - recoverable input after purchase returns
       +/- manual adjustments. Negative is allowed.
@@ -80,12 +84,22 @@ WORKSHEET_NOTE = (
     "return and not tax advice. Have a licensed tax practitioner review it before you file or pay. "
     "Input VAT is counted only where your business is VAT registered and the supplier is VAT registered, "
     "or, when that is not known, the bill carries the supplier tax ID AND the supplier invoice reference. "
-    "Otherwise it is shown as Not counted until checked. It is not counted on exempt purchases."
+    "Otherwise it is shown as Not counted until checked. It is not counted on exempt purchases. "
+    "VAT that is not counted is added to the cost of what was bought (inventory, expense or asset) in your books."
+)
+BLOCKS_NOTE = (
+    "Entertainment and motor-vehicle blocks are NOT applied. No such block was found in the Act, so every line "
+    "is judged on the same rule until your outside adviser decides. A person can still mark a line as "
+    "entertainment or motor vehicle, with a reason, to keep that VAT out of the claim."
+)
+GRNI_NOTE = (
+    "Goods received but not yet invoiced carry NO input VAT in your books. The VAT is booked when the supplier's "
+    "invoice is recorded, in the month of that invoice."
 )
 DUE_NOTE = "The legal due date is the 21st of the next month. Confirm with the Service."
 BILL_TREATMENT_NOTE = (
-    "VAT treatment applies to the whole bill. If a bill mixes standard-rated and exempt items, "
-    "record it as separate bills so the claim is right."
+    "Each bill line has its own answer to \"VAT claimable?\". VAT that is not claimable is shown here as "
+    "added to cost, with the reason."
 )
 NEGATIVE_NOTE = (
     "Your input VAT is more than your output VAT for this period. This may be a refund or a "
@@ -111,12 +125,7 @@ TURNOVER_LABELS = {
     "not_taxable": "Not taxable (exempt or out of scope, please classify)",
     "nil_vat_needs_class": "Nil VAT, needs a VAT class",
 }
-NOT_CLAIMABLE_LABELS = {
-    "private_use": "Private or non-business use",
-    "entertainment": "Entertainment and hospitality",
-    "motor_vehicle": "Passenger motor vehicles",
-    "other": "Other",
-}
+from apps.tax.input_vat import REASON_LABELS as NOT_CLAIMABLE_LABELS  # noqa: E402  (one list of reason codes)
 
 
 def _d(value) -> Decimal:
@@ -437,63 +446,98 @@ def _output_lines(organisation, date_from, date_to):
 # ─── Input side ──────────────────────────────────────────────────────────────
 
 def _verdict(registered, supplier, treatment, not_claimable_reason, reference=""):
-    """(claimable, reason, confirmation) for one bill or return. Decided per bill."""
-    if not registered:
-        return False, "Your business is not marked as registered for VAT", "n/a"
-    if not_claimable_reason:
-        return False, "Not claimable: " + NOT_CLAIMABLE_LABELS.get(not_claimable_reason, not_claimable_reason), "user"
-    if treatment == "exempt":
-        return False, "Exempt purchase: VAT cannot be claimed back", "n/a"
-    status = getattr(supplier, "vat_registered", "unknown") if supplier else "unknown"
-    tin = ((supplier.tax_id if supplier else "") or "").strip()
-    if status == "no":
-        return False, "Supplier is not VAT registered", "confirmed"
-    if status == "yes":
-        return True, "", "confirmed"
-    # Status not known. A TIN does not prove VAT registration; s.152 asks for a VAT invoice that
-    # carries the supplier tax ID. So count it only when the bill shows VAT charged (it does, or it
-    # would not be here), carries the supplier tax ID AND the supplier invoice reference. Otherwise
-    # it is NOT counted until someone checks (it is on the needs-attention list). Marking the supplier
-    # "yes" or "no" is the manual override.
-    ref = (reference or "").strip()
-    if tin and ref:
-        return True, "Supplier VAT status not confirmed; counted because the bill shows VAT with the supplier tax ID and invoice reference", "unconfirmed"
-    missing = " and ".join(x for x, ok in (("the supplier tax ID", bool(tin)), ("the supplier invoice reference", bool(ref))) if not ok)
-    return False, "Not counted until checked: supplier VAT status not known and the bill lacks " + missing, "unconfirmed"
+    """(claimable, reason, confirmation) for one bill or return, decided as ONE line (the shared rule)."""
+    from apps.tax import input_vat
+    v = input_vat.decide(registered, supplier, reference=reference, bill_treatment=treatment,
+                         bill_reason=not_claimable_reason)
+    return v.claimable, v.text, v.confirmation
 
 
-def _original_bill(organisation, purchase_return):
-    from apps.bills.models import Bill
-    po = purchase_return.purchase_order
-    bill = Bill.objects.filter(organisation=organisation, source_purchase_order=po).select_related("supplier").first()
-    if bill is None and po is not None:
-        bill = Bill.objects.filter(organisation=organisation, reference=po.po_number).select_related("supplier").first()
-    return bill
+def _bill_splits(organisation, bill):
+    """(per-line split, booked?) for a bill: what the ledger booked, else today's decision."""
+    from apps.tax import input_vat
+    booked = input_vat.booked_split(bill)
+    if booked is not None:
+        return booked, True
+    return input_vat.split_bill(organisation, bill), False
+
+
+def _po_vat_estimate(po, outstanding):
+    """Memo only: the VAT the order's own rates would put on goods received but not yet invoiced."""
+    net = _d(po.subtotal) - _d(po.discount_amount)
+    if net <= ZERO:
+        return ZERO
+    return round_money(outstanding * _d(po.tax_amount) / net)
+
+
+def _grni_rows(organisation, date_to):
+    """Goods received (by date_to) that the supplier has not invoiced: a memo, never a claim."""
+    from django.db.models import F
+    from apps.purchases.models import PurchaseOrder
+    rows = []
+    qs = PurchaseOrder.objects.filter(
+        organisation=organisation, supplier__isnull=False, billed_before_receipt=False,
+        grni_value_received__gt=F("grni_value_billed"), first_receipt_date__lte=date_to,
+    ).select_related("supplier")
+    for po in qs:
+        out = _d(po.grni_value_received) - _d(po.grni_value_billed)
+        if out < Decimal("0.005"):
+            continue
+        rows.append({
+            "po": po, "outstanding": out, "vat_estimate": _po_vat_estimate(po, out),
+        })
+    return rows
 
 
 def _input_lines(organisation, date_from, date_to):
     from apps.bills.models import Bill
     from apps.purchases.models import PurchaseReturn
+    from apps.tax import input_vat
 
     registered = bool(organisation.charges_vat)
     base = Bill.objects.filter(
         organisation=organisation, issue_date__gte=date_from, issue_date__lte=date_to,
-    ).exclude(tax_amount=0).select_related("supplier")
-    bills = base.filter(status__in=INPUT_BILL_STATUSES)
-    awaiting = base.filter(status=Bill.RECEIVED, source_purchase_order__isnull=False)
+    ).exclude(tax_amount=0).select_related("supplier").prefetch_related("items")
+    bills = base.filter(Q(status__in=INPUT_BILL_STATUSES) | Q(status=Bill.RECEIVED, vat_split_booked=True))
 
     lines, attention = [], []
     for b in bills:
         sup = b.supplier
-        ok, why, conf = _verdict(registered, sup, b.vat_treatment, b.vat_not_claimable_reason, b.reference)
+        splits, booked = _bill_splits(organisation, b)
+        vat_all = sum((sp.vat for sp in splits), ZERO)
+        claim = sum((sp.claimable for sp in splits), ZERO)
+        to_cost = sum((sp.to_cost for sp in splits), ZERO)
+        # Confirmation and wording describe the supplier today; the AMOUNTS are what was booked.
+        live = input_vat.decide(registered, sup, reference=b.reference, bill_treatment=b.vat_treatment,
+                                bill_reason=b.vat_not_claimable_reason)
+        ok = to_cost == ZERO and claim > ZERO or (vat_all == ZERO)
+        reasons, seen = [], {}
+        for sp in splits:
+            if sp.to_cost > ZERO:
+                code = sp.code or "other"
+                seen[code] = seen.get(code, ZERO) + sp.to_cost
+        for code, amt in seen.items():
+            reasons.append({"code": code, "label": input_vat.REASON_LABELS.get(code, code), "amount": amt})
+        if to_cost == ZERO:
+            why = live.text if live.claimable else ""
+        else:
+            why = "; ".join(sp_text for sp_text in dict.fromkeys(
+                (sp.text or ("Not claimable: " + input_vat.REASON_LABELS.get(sp.code, sp.code))) for sp in splits if sp.to_cost > ZERO))
         line = _line(
             kind="bill", direction="input", document_id=str(b.id), source_ref=b.bill_number,
             date=b.issue_date, counterparty_name=sup.name if sup else "",
             counterparty_tin=(sup.tax_id if sup else "") or "", net_amount=_d(b.subtotal),
-            vat_amount=_d(b.tax_amount), is_claimable=ok, reason=why,
+            vat_amount=vat_all, is_claimable=ok, reason=why,
         )
-        line["confirmation"] = conf
+        line["confirmation"] = live.confirmation if to_cost == ZERO or live.confirmation != "n/a" else "n/a"
         line["supplier_id"] = str(sup.id) if sup else ""
+        line["claimable_amount"] = claim
+        line["added_to_cost_amount"] = to_cost
+        line["not_claimable_reasons"] = reasons
+        line["booked_split"] = booked
+        if to_cost > ZERO:
+            line["notes"] = "VAT of %s is added to cost (%s)" % (
+                format(to_cost, ",.2f"), ", ".join(r["label"] for r in reasons))
         lines.append(line)
         if registered and sup:
             unknown = sup.vat_registered == "unknown"
@@ -504,50 +548,55 @@ def _input_lines(organisation, date_from, date_to):
                     "bill_id": str(b.id), "bill_number": b.bill_number, "date": str(b.issue_date),
                     "supplier_id": str(sup.id), "supplier_name": sup.name,
                     "supplier_tin": sup.tax_id or "", "supplier_vat_registered": sup.vat_registered,
-                    "vat_amount": _d(b.tax_amount),
-                    "counted": bool(ok),
-                    "reason": (("Not counted until checked: " if not ok else "") +
+                    "vat_amount": vat_all,
+                    "counted": bool(claim > ZERO),
+                    "reason": (("Not counted until checked: " if claim == ZERO else "") +
                                ("Supplier VAT status not known" if unknown else "") +
                                (" and " if unknown and no_tin else "") +
                                ("no TIN on record" if no_tin else "") +
                                (("; " if (unknown or no_tin) else "") + "no supplier invoice reference on the bill"
                                 if (no_ref and unknown) else "")),
                 })
-    for b in awaiting:
-        sup = b.supplier
+    for row in _grni_rows(organisation, date_to):
+        po = row["po"]
+        sup = po.supplier
         line = _line(
-            kind="bill_awaiting_invoice", direction="input", document_id=str(b.id), source_ref=b.bill_number,
-            date=b.issue_date, counterparty_name=sup.name if sup else "",
-            counterparty_tin=(sup.tax_id if sup else "") or "", net_amount=_d(b.subtotal),
-            vat_amount=_d(b.tax_amount), is_claimable=False, reason=AWAITING_INVOICE_LABEL,
+            kind="bill_awaiting_invoice", direction="input", document_id=str(po.id), source_ref=po.po_number,
+            date=po.first_receipt_date, counterparty_name=sup.name if sup else "",
+            counterparty_tin=(sup.tax_id if sup else "") or "", net_amount=row["outstanding"],
+            vat_amount=row["vat_estimate"], is_claimable=False, reason=AWAITING_INVOICE_LABEL,
         )
         line["confirmation"] = "n/a"
+        line["claimable_amount"] = ZERO
+        line["added_to_cost_amount"] = ZERO
         lines.append(line)
 
     returns = PurchaseReturn.objects.filter(
         organisation=organisation, return_date__gte=date_from, return_date__lte=date_to,
     ).exclude(tax_amount=0).select_related("supplier", "purchase_order__supplier")
     for r in returns:
-        orig = _original_bill(organisation, r)
-        if orig is not None:
-            sup = orig.supplier
-            if orig.status in INPUT_BILL_STATUSES:
-                ok, why, conf = _verdict(registered, sup, orig.vat_treatment, orig.vat_not_claimable_reason, orig.reference)
-            else:
-                ok, why, conf = False, "Original bill VAT was not claimed (bill status: %s)" % orig.status, "n/a"
-            note = "Follows original bill %s" % orig.bill_number
-        else:
-            sup = r.supplier or r.purchase_order.supplier
-            ok, why, conf = _verdict(registered, sup, "standard", "")
-            note = "No linked bill; supplier status used"
+        sup = r.supplier or r.purchase_order.supplier
+        info = input_vat.po_claim_info(organisation, r.purchase_order)
+        ratio = info["ratio"] if registered else ZERO
+        vat = _d(r.tax_amount)
+        claim = round_money(vat * ratio)
+        to_cost = vat - claim
+        live = input_vat.decide(registered, sup)
+        if not registered:
+            info = dict(info, why="Your business is not marked as registered for VAT")
         line = _line(
             kind="purchase_return", direction="input", document_id=str(r.id), source_ref=r.return_number,
             date=r.return_date, counterparty_name=sup.name if sup else "",
             counterparty_tin=(sup.tax_id if sup else "") or "", net_amount=-_d(r.subtotal),
-            vat_amount=-_d(r.tax_amount), is_claimable=ok,
-            reason=(why + "; " if why else "") + note,
+            vat_amount=-vat, is_claimable=to_cost == ZERO,
+            reason=((info["why"] + "; " if info["why"] and to_cost != ZERO else "") +
+                    ("Follows original bill %s" % ", ".join(info["bills"]) if info["bills"]
+                     else "No linked bill; supplier status used") +
+                    ("" if to_cost == ZERO else ". The VAT of this return comes out of cost, not Input VAT")),
         )
-        line["confirmation"] = conf
+        line["confirmation"] = live.confirmation
+        line["claimable_amount"] = -claim
+        line["added_to_cost_amount"] = -to_cost
         lines.append(line)
     return lines, attention
 
@@ -611,7 +660,7 @@ def _manual_adjustments(organisation, date_from, date_to):
 # ─── Ledger reconciliation ───────────────────────────────────────────────────
 
 def _ledger_reconciliation(organisation, date_from, date_to, output_vat, booked, recoverable,
-                           irrecoverable, awaiting):
+                           irrecoverable, awaiting, added_to_cost=ZERO):
     """GL movement on the Output / Input VAT accounts for the same dates. Reported, never fixed."""
     from apps.accounting.models import Account, AccountMapping, JournalEntry, JournalLine
     from apps.accounting.services import AccountMappingService
@@ -647,7 +696,7 @@ def _ledger_reconciliation(organisation, date_from, date_to, output_vat, booked,
         seen.add(acct.id)
         mv = _movement(acct, 1)
         input_accounts.append({"code": acct.code, "name": acct.name, "movement": mv,
-                               "role": ("mapped vat_input_account (where all bill VAT is posted)" if acct == mapped_in
+                               "role": ("mapped vat_input_account (where claimable bill VAT is posted)" if acct == mapped_in
                                         else "1400 (bill journals booked before the single Input VAT account)")})
         gl_input += mv
     return {
@@ -663,18 +712,19 @@ def _ledger_reconciliation(organisation, date_from, date_to, output_vat, booked,
         "input_split": {
             "recoverable": recoverable,
             "irrecoverable": irrecoverable,
+            "added_to_cost_in_ledger": added_to_cost,
             "goods_received_awaiting_supplier_invoice": awaiting,
         },
         "note": (
-            "Reported only; the ledger is not changed by this worksheet. Every flow now posts Input VAT to the ONE "
+            "Reported only; the ledger is not changed by this worksheet. Every flow posts Input VAT to the ONE "
             "mapped Input VAT account (1400 for new organisations; an older organisation stays on its mapping "
             "until the repair_vat_input_account command is run, and while the mapping is not 1400 older bill "
-            "journals on 1400 are added in). The ledger still posts ALL bill VAT "
-            "to that account (including VAT that is not claimable and should be a cost) and posts VAT on goods "
-            "received straight away, before the supplier invoice. So the ledger is compared with the VAT "
-            "booked by documents (recoverable + not claimable + goods received awaiting invoice), not with "
-            "the claimable figure. Any remaining difference is a real mismatch to investigate. Once "
-            "not-claimable VAT is posted to cost, compare the ledger with the claimable figure instead."
+            "journals on 1400 are added in). Bills now post only the CLAIMABLE VAT there: VAT that is not "
+            "claimable is added to the cost of its line, and goods received before the supplier's invoice carry no "
+            "VAT until the invoice is recorded. So the ledger is compared with the claimable VAT booked by "
+            "documents, before the 'share used for taxable supplies' % (that % is applied on this worksheet only). "
+            "Any remaining difference is a real mismatch to investigate: for example a bill edited after it was "
+            "booked, or a supplier whose status changed after the bill was booked."
         ),
     }
 
@@ -758,10 +808,11 @@ def compute_vat(
 
     bills = [l for l in in_lines if l["kind"] == "bill"]
     bills_vat_all = sum((l["vat_amount"] for l in bills), ZERO)
-    bills_claimable = sum((l["vat_amount"] for l in bills if l["is_claimable"]), ZERO)
+    bills_claimable = sum((l["claimable_amount"] for l in bills), ZERO)
+    bills_to_cost = sum((l["added_to_cost_amount"] for l in bills), ZERO)
     rets = [l for l in in_lines if l["kind"] == "purchase_return"]
-    rets_claimable = -sum((l["vat_amount"] for l in rets if l["is_claimable"]), ZERO)
-    rets_other = -sum((l["vat_amount"] for l in rets if not l["is_claimable"]), ZERO)
+    rets_claimable = -sum((l["claimable_amount"] for l in rets), ZERO)
+    rets_other = -sum((l["added_to_cost_amount"] for l in rets), ZERO)
     awaiting = sum((l["vat_amount"] for l in in_lines if l["kind"] == "bill_awaiting_invoice"), ZERO)
     manual_in = sum((l["vat_amount"] for l in manual if l["direction"] == "input" and l["is_claimable"]), ZERO)
 
@@ -771,7 +822,19 @@ def compute_vat(
     claimable_after = round_money(claimable_before * share / Decimal("100"))
     not_apportioned = claimable_before - claimable_after
     recoverable_input = claimable_after + manual_in
-    irrecoverable = (bills_vat_all - bills_claimable) - rets_other + not_apportioned
+    irrecoverable = bills_to_cost - rets_other + not_apportioned
+    added_to_cost = bills_to_cost - rets_other        # what the ledger put into cost (before apportionment)
+    reason_totals = {}
+    for l in bills:
+        for r in l["not_claimable_reasons"]:
+            e = reason_totals.setdefault(r["code"], {"code": r["code"], "label": r["label"], "amount": ZERO})
+            e["amount"] += r["amount"]
+    grni = [{
+        "purchase_order_id": str(r["po"].id), "po_number": r["po"].po_number,
+        "supplier_name": r["po"].supplier.name, "value_not_invoiced": r["outstanding"],
+        "vat_estimate": r["vat_estimate"],
+        "first_received_on": str(r["po"].first_receipt_date) if r["po"].first_receipt_date else None,
+    } for r in _grni_rows(organisation, date_to)]
 
     net = output_vat - recoverable_input
     registered = bool(organisation.charges_vat)
@@ -791,6 +854,10 @@ def compute_vat(
     if date_from < date(2026, 1, 1):
         notes.append(PRE_2026_NOTE)
     notes.append(BILL_TREATMENT_NOTE)
+    notes.append(BLOCKS_NOTE)
+    if grni:
+        notes.append(GRNI_NOTE)
+    unknown_status = [a for a in attention if a["supplier_vat_registered"] == "unknown"]
 
     all_lines = sorted(out_lines + in_lines + manual, key=lambda l: (str(l["date"]), l["kind"], l["source_ref"]))
     for l in all_lines:
@@ -833,14 +900,28 @@ def compute_vat(
         "ignored_duplicates": ignored,
         "needs_attention": attention,
         "needs_attention_count": len(attention),
+        "input_vat_added_to_cost": added_to_cost,
+        "input_vat_added_to_cost_label": "Input VAT added to cost (not claimable)",
+        "not_claimable_breakdown": list(reason_totals.values()),
+        "goods_received_not_invoiced": grni,
+        "flags": {
+            "goods_received_not_invoiced": len(grni),
+            "supplier_status_unknown": len({a["supplier_id"] for a in unknown_status}),
+            "not_claimable_added_to_cost": added_to_cost > ZERO,
+            "entertainment_and_vehicle_blocks_applied": False,
+        },
+        "blocks_note": BLOCKS_NOTE,
         "lines": all_lines,
         "worksheet_note": WORKSHEET_NOTE,
         "bill_treatment_note": BILL_TREATMENT_NOTE,
     }
     if with_reconciliation:
-        booked = bills_vat_all - (rets_claimable + rets_other) + awaiting
+        # What the documents booked to Input VAT: the claimable VAT of bills, less the claimable VAT
+        # reversed on returns, before the "share used for taxable supplies" % (worksheet only).
+        booked = bills_claimable - rets_claimable
         result["reconciliation"] = _ledger_reconciliation(
-            organisation, date_from, date_to, output_vat, booked, recoverable_input, irrecoverable, awaiting)
+            organisation, date_from, date_to, output_vat, booked, recoverable_input, irrecoverable, awaiting,
+            added_to_cost)
     if with_previous_methods:
         result["previous_methods"] = _previous_methods(organisation, date_from, date_to, output_vat, recoverable_input, net)
     return result
@@ -862,6 +943,8 @@ def why_it_changed(vat: dict) -> list:
         why.append("Some input VAT is not counted: it needs a VAT registered business, a supplier that is VAT "
                    "registered (or a bill with the supplier tax ID and invoice reference), and a purchase that "
                    "is not exempt or marked not claimable.")
+    if vat.get("input_vat_added_to_cost", 0) > 0:
+        why.append("Some input VAT is added to the cost of what was bought instead of being claimed.")
     if vat["input_vat_awaiting_supplier_invoice"] > 0:
         why.append("VAT on goods received but not yet invoiced by the supplier is not counted.")
     if vat["net_vat_payable"] < 0:

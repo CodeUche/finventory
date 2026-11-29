@@ -5,7 +5,10 @@ import { confirmDialog } from '@/lib/dialog'
 import { useDataRefresh } from '@/hooks/useDataRefresh'
 import { Plus, Search, Truck, X, Pencil, Loader2, Trash2, FileText, Download, Scale } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { supplierApi, bypassNextGets } from '@/services/api'
+import { supplierApi, whtScheduleApi, bypassNextGets } from '@/services/api'
+import { openExternal } from '@/lib/openExternal'
+import { tinHint } from '@/lib/purchaseTax'
+import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
 import GLAccountSelect from '@/components/GLAccountSelect'
@@ -26,6 +29,13 @@ interface Supplier {
   address: string
   tax_id: string
   vat_registered?: 'yes' | 'no' | 'unknown'
+  vat_status_reason?: string
+  tin_verified_on?: string | null
+  tin_format_ok?: boolean
+  tin_message?: string
+  tin_check_url?: string
+  payee_type?: 'company' | 'individual'
+  wht_payment_type?: string
   payment_terms_days: number
   notes: string
   payable_account?: string | null
@@ -42,13 +52,26 @@ const BLANK = {
   address: '',
   tax_id: '',
   vat_registered: 'unknown',
+  vat_status_reason: '',
+  tin_verified: false,
+  payee_type: 'company',
+  wht_payment_type: '',
   payment_terms_days: '30',
   notes: '',
   payable_account: '',
 }
 
 // A blank GL override means "use the organisation default" — send null, not "".
-const toPayload = (f: typeof BLANK) => ({ ...f, payable_account: f.payable_account || null })
+const toPayload = (f: typeof BLANK, alreadyVerifiedOn?: string | null) => {
+  const { tin_verified, ...rest } = f
+  return {
+    ...rest,
+    payable_account: f.payable_account || null,
+    // ticking "I checked this TIN" records today's date; leaving it as it was changes nothing
+    ...(tin_verified && !alreadyVerifiedOn ? { tin_verified_on: new Date().toISOString().split('T')[0] } : {}),
+  }
+}
+
 
 export default function SuppliersPage() {
   const mounted = useIsMounted()
@@ -57,6 +80,13 @@ export default function SuppliersPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
 
+  const taxAccess = useModuleAccess('tax')
+  const [whtTypes, setWhtTypes] = useState<{ code: string; label: string }[]>([])
+  useEffect(() => {
+    // Needs tax-module access; without it the list stays empty and the choice is made when paying.
+    if (!taxAccess.canView) return
+    whtScheduleApi.paymentTypes().then((r) => { if (mounted.current) setWhtTypes(r.data?.results ?? []) }).catch(() => {})
+  }, [])
   const [showModal, setShowModal] = useState(false)
   const [editId, setEditId] = useState<string | null>(null)
   const [form, setForm] = useState({ ...BLANK })
@@ -115,6 +145,10 @@ export default function SuppliersPage() {
       address: s.address ?? '',
       tax_id: s.tax_id ?? '',
       vat_registered: s.vat_registered ?? 'unknown',
+      vat_status_reason: s.vat_status_reason ?? '',
+      tin_verified: Boolean(s.tin_verified_on),
+      payee_type: s.payee_type ?? 'company',
+      wht_payment_type: s.wht_payment_type ?? '',
       payment_terms_days: String(s.payment_terms_days ?? 30),
       notes: s.notes ?? '',
       payable_account: s.payable_account ?? '',
@@ -127,7 +161,7 @@ export default function SuppliersPage() {
     setSaving(true)
     try {
       if (editId) {
-        await supplierApi.update(editId, toPayload(form))
+        await supplierApi.update(editId, toPayload(form, suppliers.find((x) => x.id === editId)?.tin_verified_on))
         toast.success('Supplier updated')
       } else {
         const { data: created } = await supplierApi.create(toPayload(form))
@@ -144,8 +178,11 @@ export default function SuppliersPage() {
       // right below would otherwise still serve the pre-update cached list.
       bypassNextGets()
       load()
-    } catch {
-      toast.error(editId ? 'Failed to update supplier' : 'Failed to create supplier')
+    } catch (err: unknown) {
+      const data = (err as { response?: { data?: Record<string, unknown> } })?.response?.data
+      const tinErr = data ? (data.tax_id as string[] | string | undefined) : undefined
+      const msg = Array.isArray(tinErr) ? tinErr[0] : typeof tinErr === 'string' ? tinErr : null
+      toast.error(msg ?? (editId ? 'Failed to update supplier' : 'Failed to create supplier'))
     } finally {
       setSaving(false)
     }
@@ -445,15 +482,56 @@ export default function SuppliersPage() {
                   <input type="email" className="input" value={form.email} onChange={upd('email')} placeholder="supplier@example.com" />
                 </div>
                 <div>
-                  <label className="label">Tax ID / VAT Number</label>
+                  <label className="label">Tax ID (TIN)</label>
                   <input className="input" value={form.tax_id} onChange={upd('tax_id')} />
+                  {tinHint(form.tax_id) && <p className="text-[11px] text-amber-500 mt-1">{tinHint(form.tax_id)}</p>}
                 </div>
                 <div>
                   <label className="label">VAT registered</label>
                   <select className="input" value={form.vat_registered} onChange={upd('vat_registered')}>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
+                    <option value="yes">Yes, registered</option>
+                    <option value="no">No, not registered</option>
                     <option value="unknown">Not known</option>
+                  </select>
+                </div>
+                <div className="col-span-2 rounded-xl border border-surface-700 p-3 space-y-2" data-testid="tin-check-box">
+                  <p className="text-xs text-slate-400">
+                    Audity cannot look up TINs for you. Check this supplier's TIN on the tax authority's own website, then tick the box.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button type="button" className="btn-secondary text-xs"
+                      onClick={() => { void openExternal(suppliers.find((x) => x.id === editId)?.tin_check_url || 'https://www.nrs.gov.ng') }}>
+                      Open the TIN check
+                    </button>
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                      <input type="checkbox" className="accent-brand-500" checked={form.tin_verified}
+                        disabled={!form.tax_id.trim()}
+                        onChange={(e) => setForm((f) => ({ ...f, tin_verified: e.target.checked }))} />
+                      I checked this TIN
+                    </label>
+                    {editId && suppliers.find((x) => x.id === editId)?.tin_verified_on && (
+                      <span className="text-xs text-emerald-400">TIN verified manually on {formatDate(suppliers.find((x) => x.id === editId)!.tin_verified_on as string)}</span>
+                    )}
+                  </div>
+                </div>
+                {form.vat_registered !== 'unknown' && (
+                  <div className="col-span-2">
+                    <label className="label">Why did you set the VAT status by hand?</label>
+                    <input className="input" value={form.vat_status_reason} onChange={upd('vat_status_reason')} placeholder="For example: checked on the tax authority's website" />
+                  </div>
+                )}
+                <div>
+                  <label className="label">We pay them as</label>
+                  <select className="input" value={form.payee_type} onChange={upd('payee_type')}>
+                    <option value="company">A company</option>
+                    <option value="individual">An individual</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Usual kind of payment (withholding tax)</label>
+                  <select className="input" value={form.wht_payment_type} onChange={upd('wht_payment_type')}>
+                    <option value="">Choose when paying</option>
+                    {whtTypes.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
                   </select>
                 </div>
                 <div className="col-span-2">

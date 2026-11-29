@@ -599,3 +599,92 @@ class RelatedPartyTransaction(TenantAwareModel):
     def exceeds_threshold(self):
         """Nigerian TP disclosure threshold: ₦300M aggregate per related party."""
         return Decimal(str(self.amount)) > Decimal('300000000')
+
+
+# ─── Withholding tax on PURCHASES (our client withholds from its supplier) ───────────────────
+# WP-B (0.4.3). Rates live in an editable schedule with effective dates: nothing is hard-coded
+# (see apps/tax/wht.py for the defaults that are seeded and the calculation).
+
+class WHTScheduleRate(TenantAwareModel):
+    """One line of the organisation's withholding-tax rate schedule.
+
+    The rate that applies to a payment is the row for its payment type with the latest
+    ``effective_from`` that is on or before the payment date."""
+    payment_type = models.CharField(max_length=30, help_text="Code, e.g. goods, rent, professional")
+    label = models.CharField(max_length=200)
+    company_rate = models.DecimalField(max_digits=5, decimal_places=2)      # %
+    individual_rate = models.DecimalField(max_digits=5, decimal_places=2)   # %
+    effective_from = models.DateField()
+    is_active = models.BooleanField(default=True)
+    notes = models.CharField(max_length=300, blank=True, default='')
+
+    class Meta:
+        ordering = ['payment_type', '-effective_from']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organisation', 'payment_type', 'effective_from'],
+                condition=models.Q(is_deleted=False), name='uniq_whtsched_org_type_from'),
+        ]
+
+    def __str__(self):
+        return f"{self.label} from {self.effective_from}"
+
+
+class WHTSettings(TenantAwareModel):
+    """The few numbers around the schedule. One row per organisation (created on first use)."""
+    small_vendor_threshold = MoneyField(default=2000000)
+    no_tin_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=2)
+    remit_by_day = models.PositiveSmallIntegerField(default=21)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['organisation'], condition=models.Q(is_deleted=False),
+                                    name='uniq_whtsettings_org'),
+        ]
+
+
+class WHTRemittance(TenantAwareModel):
+    """Tax we withheld and then paid over to the Service (DR WHT Payable, CR Bank)."""
+    remitted_on = models.DateField()
+    reference = models.CharField(max_length=200, help_text="Payment reference from the tax authority")
+    amount = MoneyField()
+    method = models.CharField(max_length=20, default='bank_transfer')
+    notes = models.CharField(max_length=500, blank=True, default='')
+    journal_entry_id = models.CharField(max_length=64, blank=True, default='')
+    created_by = models.ForeignKey('authentication.User', null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['-remitted_on', '-created_at']
+
+
+class WHTDeduction(TenantAwareModel):
+    """Tax withheld from one supplier payment. The record behind the WHT Payable balance."""
+    WITHHELD = 'withheld'; REMITTED = 'remitted'
+    STATUS_CHOICES = [(WITHHELD, 'Withheld, not yet paid over'), (REMITTED, 'Paid over')]
+
+    bill = models.ForeignKey('bills.Bill', on_delete=models.PROTECT, related_name='wht_deductions')
+    bill_payment = models.OneToOneField('bills.BillPayment', on_delete=models.PROTECT, related_name='wht_deduction')
+    supplier = models.ForeignKey('suppliers.Supplier', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    supplier_name = models.CharField(max_length=255)
+    supplier_tin = models.CharField(max_length=100, blank=True, default='')
+    payee_type = models.CharField(max_length=10, default='company')
+    payment_type = models.CharField(max_length=30)
+    payment_type_label = models.CharField(max_length=200, blank=True, default='')
+    schedule_rate = models.ForeignKey(WHTScheduleRate, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    scheduled_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)   # from the schedule
+    rate_percent = models.DecimalField(max_digits=5, decimal_places=2)                        # what was applied
+    rate_note = models.CharField(max_length=300, blank=True, default='')
+    gross_paid = MoneyField(help_text="Amount settled against the bill (VAT included)")
+    base_amount = MoneyField(help_text="Amount the rate is applied to: the payment WITHOUT VAT")
+    wht_amount = MoneyField()
+    net_paid = MoneyField(help_text="Cash that left the bank")
+    deduction_date = models.DateField()
+    due_date = models.DateField(help_text="The date it must be paid over to the Service")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=WITHHELD)
+    remittance = models.ForeignKey(WHTRemittance, null=True, blank=True, on_delete=models.SET_NULL, related_name='deductions')
+    certificate_issued_on = models.DateField(null=True, blank=True)
+    certificate_number = models.CharField(max_length=100, blank=True, default='')
+
+    class Meta:
+        ordering = ['-deduction_date', '-created_at']

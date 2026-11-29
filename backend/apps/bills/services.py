@@ -22,20 +22,32 @@ class BillService:
         return product_id
 
     @staticmethod
-    @transaction.atomic
-    def create_bill(validated_data, items_data, organisation, user):
-        from apps.accounting.services import AccountingService
-        issue_date = validated_data.get('issue_date') or timezone.now().date()
-        if AccountingService.is_period_locked(organisation, issue_date, user=user):
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+    def _vat_fields(item):
+        """Per-line VAT inputs from a line dict (all optional; see apps/tax/input_vat.py)."""
+        from apps.tax.input_vat import q2
+        out = {}
+        if item.get('vat_amount') is not None:
+            out['vat_amount'] = q2(item['vat_amount'])
+        if 'vat_claimable' in item:
+            out['vat_claimable'] = item['vat_claimable']
+        if item.get('vat_reason'):
+            out['vat_reason'] = item['vat_reason']
+        # A line marked "not claimable" always carries a reason, so the worksheet can show it.
+        if out.get('vat_claimable') is False and not out.get('vat_reason'):
+            out['vat_reason'] = 'other'
+        if out.get('vat_claimable') is not False:
+            out['vat_reason'] = out.get('vat_reason', '') if out.get('vat_reason') in ('exempt', 'no_vat') else ''
+        return out
 
-        bill = Bill.objects.create(organisation=organisation, created_by=user, **validated_data)
+    @staticmethod
+    def _create_items(bill, items_data, organisation):
+        """Create the bill's lines; returns the net subtotal (VAT-exclusive)."""
         subtotal = Decimal('0')
         for item in items_data:
             qty = item['quantity']
             cost = item['unit_cost']
-            line = qty * cost
+            # line_total can be given exactly (a line cleared from goods received keeps the exact value).
+            line = item['line_total'] if item.get('line_total') is not None else qty * cost
             # Resolve category: prefer category_label (get-or-create), fall back to ID
             cat_id = item.get('expense_category_id')
             label = (item.get('category_label') or '').strip()
@@ -58,8 +70,37 @@ class BillService:
                 capitalise=item.get('capitalise', False),
                 asset_category=item.get('asset_category', '') or '',
                 useful_life_years=item.get('useful_life_years'),
+                po_item_id=item.get('po_item_id'),
+                po_quantity=item.get('po_quantity'),
+                grni_cleared=item.get('grni_cleared') or Decimal('0'),
+                **BillService._vat_fields(item),
             )
             subtotal += line
+        return subtotal
+
+    @staticmethod
+    def _line_vat_total(items_data):
+        """Sum of the per-line VAT, or None when no line carries its own VAT figure."""
+        from apps.tax.input_vat import q2
+        vals = [q2(i['vat_amount']) for i in items_data if i.get('vat_amount') is not None]
+        total = sum(vals, Decimal('0'))
+        return total if total > 0 else None
+
+    @staticmethod
+    @transaction.atomic
+    def create_bill(validated_data, items_data, organisation, user, strict_gl=False):
+        from apps.accounting.services import AccountingService
+        issue_date = validated_data.get('issue_date') or timezone.now().date()
+        if AccountingService.is_period_locked(organisation, issue_date, user=user):
+            from django.core.exceptions import PermissionDenied
+            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+
+        line_vat = BillService._line_vat_total(items_data)
+        if line_vat is not None:
+            # Lines carry their own VAT: the bill's VAT is their sum.
+            validated_data = {**validated_data, 'tax_amount': line_vat}
+        bill = Bill.objects.create(organisation=organisation, created_by=user, **validated_data)
+        subtotal = BillService._create_items(bill, items_data, organisation)
         bill.subtotal = subtotal
         bill.total_amount = subtotal + bill.tax_amount
         bill.amount_due = bill.total_amount
@@ -68,10 +109,17 @@ class BillService:
         # Post AP GL entry for bills that arrive as received or approved (not draft)
         if bill.status in (Bill.RECEIVED, Bill.APPROVED):
             from apps.accounting.services import AccountingService, safe_post_gl
-            safe_post_gl(
-                AccountingService.post_bill_approved_journal, organisation, bill, user,
-                model_instance=bill,
-            )
+            if strict_gl:
+                # A bill that clears Goods Received Not Invoiced must reach the ledger or not exist at
+                # all: a half-done clearing would leave the received-not-invoiced list wrong.
+                AccountingService.post_bill_approved_journal(organisation, bill, user)
+                bill.gl_post_status = 'posted'
+                bill.save(update_fields=['gl_post_status', 'updated_at'])
+            else:
+                safe_post_gl(
+                    AccountingService.post_bill_approved_journal, organisation, bill, user,
+                    model_instance=bill,
+                )
 
         return bill
 
@@ -94,34 +142,14 @@ class BillService:
 
         # Replace all line items
         bill.items.all().delete()
-        subtotal = Decimal('0')
-        for item in items_data:
-            qty = item['quantity']
-            cost = item['unit_cost']
-            line = qty * cost
-            cat_id = item.get('expense_category_id')
-            label = (item.get('category_label') or '').strip()
-            if label:
-                cat, _ = ExpenseCategory.objects.get_or_create(
-                    organisation=organisation, name=label,
-                    defaults={'is_income': False},
-                )
-                cat_id = cat.id
-            BillItem.objects.create(
-                organisation=organisation,
-                bill=bill,
-                description=item['description'],
-                quantity=qty,
-                unit_cost=cost,
-                line_total=line,
-                expense_category_id=cat_id,
-                account_id=item.get('account_id'),
-                product_id=BillService._checked_product_id(organisation, item.get('product_id')),
-                capitalise=item.get('capitalise', False),
-                asset_category=item.get('asset_category', '') or '',
-                useful_life_years=item.get('useful_life_years'),
-            )
-            subtotal += line
+        subtotal = BillService._create_items(bill, items_data, organisation)
+        line_vat = BillService._line_vat_total(items_data)
+        if line_vat is not None:
+            bill.tax_amount = line_vat
+            validated_data = {**validated_data, 'tax_amount': line_vat}
+        # The lines were replaced, so the stored VAT decision of the old lines is gone: the worksheet
+        # reads the bill live until it is booked again.
+        bill.vat_split_booked = False
 
         bill.subtotal = subtotal
         bill.total_amount = subtotal + (validated_data.get('tax_amount') or bill.tax_amount)
@@ -140,7 +168,7 @@ class BillService:
 
     @staticmethod
     @transaction.atomic
-    def record_payment(bill, amount, payment_date, method, reference, notes, user, wht_rate_id=None):
+    def record_payment(bill, amount, payment_date, method, reference, notes, user, wht_payment_type=None):
         # Re-read with a row lock so two concurrent payments cannot both pass the
         # balance check, and refuse anything above what is owed — mirrors
         # SaleService.record_payment. Without this a paid bill accepted further
@@ -179,27 +207,26 @@ class BillService:
             bill.status = Bill.PARTIALLY_PAID
         bill.save()
 
-        # Auto-post journal entry (non-blocking)
         from apps.accounting.services import AccountingService, safe_post_gl
-        safe_post_gl(
-            AccountingService.post_bill_payment_journal, bill.organisation, bill, payment, user,
-            model_instance=bill,
-        )
-
-        # Auto-create WHT transaction if rate specified (non-blocking)
-        if wht_rate_id:
-            supplier_name = bill.supplier.name if bill.supplier else "Unknown Supplier"
-            tin = (getattr(bill.supplier, 'tax_id', '') or '') if bill.supplier else ''  # Supplier's TIN field is tax_id
-            from apps.tax.services import TaxService
-            TaxService.auto_create_wht_transaction(
-                organisation=bill.organisation,
-                wht_rate_id=wht_rate_id,
-                transaction_type='purchase',
-                gross_amount=amount,
-                counterparty_name=supplier_name,
-                transaction_date=payment_date,
-                tin=tin,
-                source_ref=getattr(bill, 'reference', '') or '',
+        if wht_payment_type:
+            # We withhold tax from this supplier. The deduction record and the ledger entry
+            # (DR Payable, CR Bank net, CR WHT Payable) are made together or not at all: cash
+            # and the tax liability must never disagree. The rate comes from the editable schedule
+            # and the base EXCLUDES VAT (apps/tax/wht.py).
+            from apps.accounting.exceptions import GLAccountNotConfigured
+            from apps.tax import wht as wht_service
+            wht_service.record_deduction(bill, payment, wht_payment_type, payment_date)
+            try:
+                AccountingService.post_bill_payment_journal(bill.organisation, bill, payment, user)
+            except GLAccountNotConfigured as exc:
+                raise ValueError(
+                    "Withholding tax cannot be recorded yet: the ledger has no account for %s. "
+                    "Set it up in Accounting settings." % exc.role)
+        else:
+            # Auto-post journal entry (non-blocking)
+            safe_post_gl(
+                AccountingService.post_bill_payment_journal, bill.organisation, bill, payment, user,
+                model_instance=bill,
             )
 
         return payment
@@ -226,7 +253,7 @@ class BillService:
             po_id = str(bill.source_purchase_order_id)
             already_posted = JournalEntry.objects.filter(
                 organisation=bill.organisation,
-                source_type__in=("po_receipt", "po_convert_to_bill"),
+                source_type="po_convert_to_bill",
             ).filter(Q(source_ref=po_id) | Q(source_ref__startswith=f"{po_id}:")).exists()
             if already_posted:
                 return bill

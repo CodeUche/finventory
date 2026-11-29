@@ -63,7 +63,7 @@ class VatInputMappingTests(TestCase):
             organisation=self.org, code="1499", name="My Input VAT", account_type=AccountType.ASSET)
         mapping.vat_input_account = custom
         mapping.save()
-        supplier = Supplier.objects.create(organisation=self.org, name="Sup")
+        supplier = Supplier.objects.create(organisation=self.org, name="Sup", vat_registered="yes")
         bill = Bill.objects.create(
             organisation=self.org, supplier=supplier, bill_number="B-VI-1", status=Bill.APPROVED,
             issue_date=date.today(), due_date=date.today(), subtotal=D("1000"), tax_amount=D("75"),
@@ -197,7 +197,9 @@ class VatInputRepairCommandTests(TestCase):
 
 
 class PoBillRetryTests(TestCase):
-    """Item 2: GL Health Retry on a PO-raised bill must not post a second, expense-side entry."""
+    """GL Health Retry and the purchase-order flow under the 0.4.3 rules: a receipt posts DR Inventory /
+    CR Goods Received Not Invoiced (no VAT, no bill); a failed receipt leaves nothing behind; a PO billed
+    BEFORE its goods arrived is retried through its own journal; a normal bill retries as a bill."""
 
     def setUp(self):
         from unittest.mock import patch
@@ -207,7 +209,8 @@ class PoBillRetryTests(TestCase):
 
         self.patch = patch
         self.user, self.org = _setup("pr_owner@example.com", "PR Org")
-        self.supplier = Supplier.objects.create(organisation=self.org, name="Acme")
+        # A supplier we can rely on (VAT registered), so the claim follows the plain rule.
+        self.supplier = Supplier.objects.create(organisation=self.org, name="Acme", vat_registered="yes")
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="R-1", name="Widget", product_type="physical",
@@ -234,45 +237,29 @@ class PoBillRetryTests(TestCase):
         from apps.bills.models import Bill
         return Bill.objects.get(organisation=self.org, source_purchase_order=self.po)
 
-    def _assert_books(self, inventory, vat, ap_credit, expense=D("0")):
+    def _assert_books(self, inventory, vat, ap_credit, expense=D("0"), grni=D("0")):
         self.assertEqual(bal(self.org, "1200"), inventory)
         self.assertEqual(bal(self.org, "1400"), vat)
         self.assertEqual(bal(self.org, "2001"), ap_credit)
         self.assertEqual(bal(self.org, "6700"), expense)
+        self.assertEqual(bal(self.org, "2070"), grni)
 
-    def test_retry_after_failed_receipt_posts_the_receipt_not_a_bill_journal(self):
-        self._receive(10, fail=True)
-        bill = self._bill()
-        self.assertEqual(bill.gl_post_status, "failed")
+    def test_receipt_posts_inventory_and_grni_only_no_vat_and_no_bill(self):
+        from apps.bills.models import Bill
+        self._receive(10)
+        self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="po_receipt").count(), 1)
+        self.assertFalse(Bill.objects.filter(organisation=self.org, source_purchase_order=self.po).exists())
+        self._assert_books(D("1000"), ZERO, ZERO, grni=D("1000"))
+
+    def test_a_failed_receipt_leaves_no_stock_and_no_entry_behind(self):
+        from apps.inventory.models import StockItem
+        with self.assertRaises(RuntimeError):
+            self._receive(10, fail=True)
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, "sent")
+        self.assertEqual(self.po.grni_value_received, ZERO)
+        self.assertFalse(StockItem.objects.filter(organisation=self.org, quantity_on_hand__gt=0).exists())
         self.assertEqual(JournalEntry.objects.filter(organisation=self.org).exclude(source_type="").count(), 0)
-
-        ok, err = AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        self.assertTrue(ok, err)
-        bill.refresh_from_db()
-        self.assertEqual(bill.gl_post_status, "posted")
-        self.assertFalse(JournalEntry.objects.filter(organisation=self.org, source_type="bill_approved").exists())
-        self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="po_receipt").count(), 1)
-        # Inventory 1,000, Input VAT 75, AP 1,075 (credit balance), General Expense untouched.
-        self._assert_books(D("1000"), D("75"), D("1075"))
-
-    def test_second_retry_changes_nothing(self):
-        self._receive(10, fail=True)
-        bill = self._bill()
-        AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="po_receipt").count(), 1)
-        self._assert_books(D("1000"), D("75"), D("1075"))
-
-    def test_retry_after_failed_second_partial_receipt_posts_only_that_batch(self):
-        self._receive(4)                      # net 400, VAT 30: posts fine
-        self._receive(6, fail=True)           # net 600, VAT 45: ledger down
-        bill = self._bill()
-        self.assertEqual(bill.gl_post_status, "failed")
-        self._assert_books(D("400"), D("30"), D("430"))
-        ok, err = AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        self.assertTrue(ok, err)
-        self._assert_books(D("1000"), D("75"), D("1075"))
-        self.assertFalse(JournalEntry.objects.filter(organisation=self.org, source_type="bill_approved").exists())
 
     def test_retry_after_failed_convert_to_bill_reposts_the_conversion_journal(self):
         from apps.purchases.services import PurchaseService
@@ -284,6 +271,16 @@ class PoBillRetryTests(TestCase):
         self.assertTrue(ok, err)
         self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="po_convert_to_bill").count(), 1)
         self.assertFalse(JournalEntry.objects.filter(organisation=self.org, source_type="bill_approved").exists())
+        self._assert_books(D("1000"), D("75"), D("1075"))
+
+    def test_second_retry_changes_nothing(self):
+        from apps.purchases.services import PurchaseService
+        with self.patch.object(AccountingService, "post_journal_entry", side_effect=RuntimeError("down")):
+            PurchaseService.convert_to_bill(self.po, self.user)
+        bill = self._bill()
+        AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
+        AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
+        self.assertEqual(JournalEntry.objects.filter(organisation=self.org, source_type="po_convert_to_bill").count(), 1)
         self._assert_books(D("1000"), D("75"), D("1075"))
 
     def test_retry_of_a_normal_bill_still_posts_the_bill_journal(self):
@@ -710,41 +707,6 @@ class ReverseJournalEntryGuardTests(TestCase):
         self.assertEqual(rev.entry_date, date(2024, 2, 5))
 
 
-class PoRetryAccountingEdgeTests(PoBillRetryTests):
-    """A4: reversed receipts do not count as posted; per-product inventory accounts."""
-
-    def test_a_reversed_receipt_is_not_counted_as_posted(self):
-        self._receive(10)
-        bill = self._bill()
-        receipt = JournalEntry.objects.get(organisation=self.org, source_type="po_receipt")
-        AccountingService.reverse_journal_entry(receipt, actor=self.user)
-        self._assert_books(ZERO, ZERO, ZERO)
-        ok, err = AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        self.assertTrue(ok, err)
-        self._assert_books(D("1000"), D("75"), D("1075"))
-        retry = JournalEntry.objects.filter(organisation=self.org, source_type="po_receipt").order_by("created_at").last()
-        self.assertIn("GL retry", retry.description)
-        self.assertIn(timezone.now().date().isoformat(), retry.description)
-
-    def test_per_product_inventory_account_does_not_confuse_the_missing_vat(self):
-        """First receipt debited a product-specific stock account, not the mapped one."""
-        other = Account.objects.create(organisation=self.org, code="1210", name="Stock - Widgets",
-                                       account_type=AccountType.ASSET)
-        self._receive(5)                                           # net 500, VAT 37.50
-        receipt = JournalEntry.objects.get(organisation=self.org, source_type="po_receipt")
-        for ln in receipt.lines.all():                             # move its stock debit to 1210
-            if ln.account.code == "1200":
-                JournalLine.objects.filter(id=ln.id).update(account=other)
-        self._receive(5, fail=True)                                # second half fails to post
-        bill = self._bill()
-        ok, err = AccountingService.retry_gl_post(self.org, "bill", str(bill.id), self.user)
-        self.assertTrue(ok, err)
-        self.assertEqual(AccountingService._ledger_balance(other), D("500"))
-        self.assertEqual(bal(self.org, "1200"), D("500"))
-        self.assertEqual(bal(self.org, "1400"), D("75"))           # 37.50 + 37.50, not 1037.50 or -962.50
-        self.assertEqual(bal(self.org, "2001"), D("1075"))
-
-
 class BalanceSheetQueryCountTests(TestCase):
     """A5: the reports read the ledger in one grouped query, with the same numbers."""
 
@@ -840,7 +802,7 @@ class StockedBillLineTests(TestCase):
         from apps.inventory.models import Product, Warehouse
         from apps.suppliers.models import Supplier
         self.user, self.org = _setup("sb_owner@example.com", "SB Org")
-        self.supplier = Supplier.objects.create(organisation=self.org, name="Wholesaler")
+        self.supplier = Supplier.objects.create(organisation=self.org, name="Wholesaler", vat_registered="yes")
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.widget = Product.objects.create(
             organisation=self.org, sku="W-1", name="Widget", product_type="physical",

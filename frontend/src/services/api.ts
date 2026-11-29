@@ -1536,7 +1536,10 @@ export const purchaseApi = {
   uploadReceipt: (id: string, file: File) => _multipartPatch(`/purchases/orders/${id}/`, file, 'receipt'),
   delete: (id: string) => api.delete(`/purchases/orders/${id}/`),
   removeReceipt: (id: string) => api.post(`/purchases/orders/${id}/clear_receipt/`),
-  receive: (id: string, items: object[]) => api.post(`/purchases/orders/${id}/receive/`, { items }),
+  receive: (id: string, items: object[], receiptDate?: string) => api.post(`/purchases/orders/${id}/receive/`, { items, ...(receiptDate ? { receipt_date: receiptDate } : {}) }),
+  receivedNotInvoiced: () => api.get('/purchases/orders/received-not-invoiced/'),
+  invoiceProposal: (id: string, params?: object) => api.get(`/purchases/orders/${id}/invoice-proposal/`, { params }),
+  recordInvoice: (id: string, data: object) => api.post(`/purchases/orders/${id}/record-invoice/`, data),
   quickReceive: (id: string) => api.post(`/purchases/orders/${id}/quick-receive/`),
   convertToBill: (id: string) => api.post(`/purchases/orders/${id}/convert-to-bill/`),
   etaAlerts: () => api.get('/purchases/orders/eta-alerts/'),
@@ -1554,6 +1557,22 @@ export const supplierApi = {
   delete: (id: string) => api.delete(`/suppliers/${id}/`),
   statement: (id: string, params?: object) => api.get(`/suppliers/${id}/statement/`, { params }),
   setOpeningBalance: (id: string, data: object) => api.post(`/suppliers/${id}/set-opening-balance/`, data),
+}
+
+// Withholding tax on purchases (our client withholds from its supplier). Tax-module access needed.
+export const whtScheduleApi = {
+  list: (config?: AxiosRequestConfig) => api.get('/tax/wht-schedule/', config),
+  paymentTypes: (config?: AxiosRequestConfig) => api.get('/tax/wht-schedule/payment-types/', config),
+  create: (data: object) => api.post('/tax/wht-schedule/', data),
+  update: (id: string, data: object) => api.patch(`/tax/wht-schedule/${id}/`, data),
+  remove: (id: string) => api.delete(`/tax/wht-schedule/${id}/`),
+  settings: (config?: AxiosRequestConfig) => api.get('/tax/wht-settings/', config),
+  updateSettings: (data: object) => api.patch('/tax/wht-settings/', data),
+  deductions: (params?: object, config?: AxiosRequestConfig) => api.get('/tax/wht-deductions/', { params, ...config }),
+  summary: (config?: AxiosRequestConfig) => api.get('/tax/wht-deductions/summary/', config),
+  remit: (data: object) => api.post('/tax/wht-deductions/remit/', data),
+  certificate: (id: string, data: object) => api.post(`/tax/wht-deductions/${id}/certificate/`, data),
+  remittances: (config?: AxiosRequestConfig) => api.get('/tax/wht-remittances/', config),
 }
 
 export const reportApi = {
@@ -1682,6 +1701,8 @@ export const billApi = {
   approve: (id: string) => api.post(`/bills/${id}/approve/`),
   pay: (id: string, data: object) => api.post(`/bills/${id}/pay/`, data),
   void: (id: string) => api.post(`/bills/${id}/void/`),
+  whtPreview: (id: string, data: object) => api.post(`/bills/${id}/wht-preview/`, data),
+  vatPreview: (data: object) => api.post('/bills/vat-preview/', data),
   folders: (params?: object, config?: AxiosRequestConfig) => api.get('/bills/folders/', { params, ...config }),
   createFolder: (data: object) => api.post('/bills/folders/', data),
   updateFolder: (id: string, data: object) => api.patch(`/bills/folders/${id}/`, data),

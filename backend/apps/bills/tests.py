@@ -212,7 +212,10 @@ class ApprovePoBillTests(TestCase):
             unit_cost=Decimal("1000"), line_total=Decimal("10000"), tax_rate=Decimal("7.5"),
         )
         PurchaseService.receive_purchase_order(po, [{"item_id": str(item.id), "quantity_received": "10"}], owner)
-        bill = Bill.objects.get(organisation=org, source_purchase_order=po)
+        # The supplier's invoice arrives: it clears Goods Received Not Invoiced and is booked once.
+        from apps.purchases.services import PurchaseInvoiceService
+        bill = PurchaseInvoiceService.record(
+            po, [{"po_item_id": item.id, "quantity": Decimal("10")}], date.today(), date.today(), "SUP-77", owner)
         ap = Account.objects.get(organisation=org, code="2001")
         before = AccountingService._ledger_balance(ap)
         entries = JournalEntry.objects.filter(organisation=org).count()
@@ -226,27 +229,27 @@ class ApprovePoBillTests(TestCase):
 
 
 class BillPaymentWhtTinTests(TestCase):
-    """The WHT record made when a bill is paid must carry the supplier's TIN.
-    Supplier's TIN field is `tax_id`; the code used to read a non-existent `tin`,
-    so every auto-created WHT record had a blank TIN (and was treated as 'no TIN')."""
+    """The withholding record made when a bill is paid carries the supplier's TIN, and the rate base
+    EXCLUDES VAT (the old record used the VAT-inclusive payment)."""
 
-    def test_wht_transaction_gets_supplier_tax_id(self):
+    def test_wht_deduction_gets_supplier_tax_id_and_vat_free_base(self):
         from apps.bills.services import BillService
-        from apps.tax.models import WHTRate, WHTTransaction
+        from apps.tax.models import WHTDeduction
 
         user = _make_user("bill_wht_owner@example.com")
         org = _make_org(user, "Bill WHT Org")
         _upgrade_to_business(org)
-        supplier = Supplier.objects.create(organisation=org, name="Consultant Ltd", tax_id="55667788-0001")
+        supplier = Supplier.objects.create(organisation=org, name="Consultant Ltd", tax_id="55667788-0001",
+                                           vat_registered="yes")
         bill = Bill.objects.create(
             organisation=org, supplier=supplier, bill_number="BILL-WHT-1", status=Bill.APPROVED,
-            issue_date=date.today(), due_date=date.today(), subtotal=Decimal("100000"),
-            total_amount=Decimal("100000"), amount_due=Decimal("100000"), created_by=user,
+            issue_date=date.today(), due_date=date.today(), subtotal=Decimal("3000000"), tax_amount=Decimal("225000"),
+            total_amount=Decimal("3225000"), amount_due=Decimal("3225000"), created_by=user,
         )
-        rate = WHTRate.objects.create(
-            organisation=org, transaction_type="Consultancy", company_rate=Decimal("5.00"),
-            individual_rate=Decimal("10.00"), is_active=True,
-        )
-        BillService.record_payment(bill, Decimal("100000"), date.today(), "bank_transfer", "", "", user, wht_rate_id=rate.id)
-        txn = WHTTransaction.objects.get(organisation=org)
-        self.assertEqual(txn.tin, "55667788-0001")
+        BillService.record_payment(bill, Decimal("3225000"), date.today(), "bank_transfer", "", "", user,
+                                   wht_payment_type="professional")
+        ded = WHTDeduction.objects.get(organisation=org)
+        self.assertEqual(ded.supplier_tin, "55667788-0001")
+        self.assertEqual(ded.base_amount, Decimal("3000000.00"))     # not 3,225,000
+        self.assertEqual(ded.rate_percent, Decimal("5.00"))
+        self.assertEqual(ded.wht_amount, Decimal("150000.00"))
