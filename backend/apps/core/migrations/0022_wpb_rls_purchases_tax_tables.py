@@ -18,14 +18,14 @@ TABLES = [
     "tax_whtdeduction",
 ]
 
-LABEL = "core.0021 (WP-B)"
+LABEL = "core.0022 (WP-B)"
 
 
 class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("core", "0020_rls_r8_inventory_review_tables"),
+        ("core", "0021_wpd_rls_cash_tables"),
         ("tax", "0009_wpb_wht_schedule_and_deductions"),
     ]
 
