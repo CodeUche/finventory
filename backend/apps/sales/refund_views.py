@@ -115,10 +115,10 @@ class RefundPayoutViewSet(IdempotencyMixin, TenantFilterMixin, viewsets.ReadOnly
             RefundPayout.objects.filter(organisation=org, status__in=("pending", "failed"))
             .values("status").annotate(n=Count("id"), total=Sum("amount"))
         )
-        out = {"pending": 0, "failed": 0, "pending_amount": "0", "failed_amount": "0", "approvals_waiting": 0}
+        out = {"pending": 0, "failed": 0, "pending_amount": "0.00", "failed_amount": "0.00", "approvals_waiting": 0}
         for r in rows:
             out[r["status"]] = r["n"]
-            out[r["status"] + "_amount"] = str(r["total"] or 0)
+            out[r["status"] + "_amount"] = refunds.money_str(r["total"])
         if refunds.is_manager_or_above(request.user, org):
             out["approvals_waiting"] = RefundRequest.objects.filter(
                 organisation=org, status="pending", expires_at__gt=timezone.now(),

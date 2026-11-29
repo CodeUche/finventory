@@ -1711,7 +1711,6 @@ class SaleService:
         SaleReturn.objects.filter(pk=sale_return.pk).update(
             refund_method=(refund_method or "")[:20], store_credit_amount=sc_part)
         if payout > 0:
-            from apps.sales.models import SalePayment
             SalePayment.objects.create(
                 organisation=organisation, invoice=invoice, amount=-payout, method=payout_tender,
                 reference=sale_return.return_number, notes=f"Refund for {sale_return.return_number}",

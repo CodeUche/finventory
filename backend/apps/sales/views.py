@@ -674,11 +674,11 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
         """GET .../refund_info/ — how much can be given back without a void, and by which method."""
         from . import refunds
         invoice = self.get_object()
-        held = {k: str(v) for k, v in refunds.held_by_method(invoice).items() if v > 0}
+        held = {k: refunds.money_str(v) for k, v in refunds.held_by_method(invoice).items() if v > 0}
         return Response({
-            "cap": str(refunds.deposit_refund_cap(invoice)),
-            "money_received": str(refunds.money_received(invoice)),
-            "value_delivered": str(refunds.value_delivered(invoice)),
+            "cap": refunds.money_str(refunds.deposit_refund_cap(invoice)),
+            "money_received": refunds.money_str(refunds.money_received(invoice)),
+            "value_delivered": refunds.money_str(refunds.value_delivered(invoice)),
             "held_by_method": held,
             "reasons": [{"code": c, "label": l} for c, l in refunds.VOID_REASONS],
         })

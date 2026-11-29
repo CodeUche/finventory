@@ -57,6 +57,11 @@ class RefundError(ValueError):
 
 # ── who is who ──────────────────────────────────────────────────────────────
 
+def money_str(value) -> str:
+    """Money as a plain two-decimal string for the API."""
+    return str(round_money(Decimal(str(value or 0))))
+
+
 def role_of(user, organisation):
     if getattr(user, "is_superuser", False):
         return "owner"
@@ -250,9 +255,9 @@ def describe_void(invoice) -> dict:
     pending = pending_request(invoice)
     return {
         "invoice_number": invoice.invoice_number,
-        "money_received": str(received),
-        "refund_by_method": {k: str(v) for k, v in held.items() if v > 0},
-        "store_credit_returned": str(invoice.credit_applied or 0),
+        "money_received": money_str(received),
+        "refund_by_method": {k: money_str(v) for k, v in held.items() if v > 0},
+        "store_credit_returned": money_str(invoice.credit_applied),
         "stock_lines_returned": items,
         "needs_approval": received > 0,
         "pending_request_id": str(pending.id) if pending else None,

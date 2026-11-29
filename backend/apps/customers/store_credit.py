@@ -366,11 +366,11 @@ def receipt_data(movement: StoreCreditMovement) -> dict:
         "customer_name": customer.name,
         "customer_code": customer.code,
         "customer_phone": customer.phone,
-        "amount": str(movement.amount),
+        "amount": str(round_money(movement.amount)),
         "method": movement.method,
         "reference": movement.reference,
         "note": movement.note,
-        "balance_after": str(movement.balance_after),
+        "balance_after": str(round_money(movement.balance_after)),
         "recorded_by": (
             f"{movement.recorded_by.first_name} {movement.recorded_by.last_name}".strip() or movement.recorded_by.email
         ) if movement.recorded_by else "",
