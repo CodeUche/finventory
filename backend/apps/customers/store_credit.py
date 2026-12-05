@@ -81,6 +81,7 @@ def _next_receipt_number(organisation) -> str:
     return f"SC-{seq:04d}"
 
 
+@transaction.atomic
 def _move(organisation, customer_id, kind, amount, *, actor=None, entry_date=None, invoice=None,
           receipt_number="", method="", bank_account=None, reference="", note="", source_ref="",
           till_session=None, allow_negative=False) -> StoreCreditMovement:

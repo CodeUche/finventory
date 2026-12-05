@@ -405,7 +405,7 @@ def _check_deposit_refund(invoice, amount, method):
 def decide_approve(req: RefundRequest, actor, request=None) -> RefundRequest:
     """Approve and carry out. One transaction: either the money moves and the request is
     marked approved, or nothing happens and the request stays pending."""
-    req = RefundRequest.objects.select_for_update().select_related("invoice", "customer", "requested_by").get(pk=req.pk)
+    req = RefundRequest.objects.select_for_update(of=("self",)).select_related("invoice", "customer", "requested_by").get(pk=req.pk)
     organisation = req.organisation
     if req.status == RefundRequest.Status.PENDING and req.expires_at <= timezone.now():
         _expire(req)
@@ -436,7 +436,7 @@ def decide_approve(req: RefundRequest, actor, request=None) -> RefundRequest:
 
 @transaction.atomic
 def decide_reject(req: RefundRequest, actor, note: str) -> RefundRequest:
-    req = RefundRequest.objects.select_for_update().select_related("invoice", "customer", "requested_by").get(pk=req.pk)
+    req = RefundRequest.objects.select_for_update(of=("self",)).select_related("invoice", "customer", "requested_by").get(pk=req.pk)
     organisation = req.organisation
     note = (note or "").strip()
     if len(note) < 3:
@@ -535,7 +535,7 @@ def create_payouts(organisation, *, actor, rows, invoice=None, customer=None, re
 @transaction.atomic
 def mark_refund_done(payout_id, actor, organisation, done_on, provider_reference):
     """A manager confirms the provider / bank really paid the customer back."""
-    payout = RefundPayout.objects.select_for_update().select_related("invoice").get(pk=payout_id, organisation=organisation)
+    payout = RefundPayout.objects.select_for_update(of=("self",)).select_related("invoice").get(pk=payout_id, organisation=organisation)
     if not is_manager_or_above(actor, organisation):
         raise PermissionDenied("Only a manager, admin or the owner can confirm a refund.")
     if payout.status not in (RefundPayout.Status.PENDING, RefundPayout.Status.FAILED):
