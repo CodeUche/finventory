@@ -742,3 +742,10 @@ LOGGING = {
         },
     },
 }
+
+# ── Sales tax rules (apps/sales/rules.py) ────────────────────────────────────
+# VAT on a delivery charge follows the goods it travels with. ON by default (0.4.3). Set the environment
+# variable SALES_DELIVERY_VAT_FOLLOWS_GOODS=false to switch it off for NEW invoices (the rollback switch):
+# invoices already raised keep the treatment they were created with (Invoice.delivery_vat_applied), and the
+# screens read the value from the organisation record, so nothing else needs to change.
+SALES_DELIVERY_VAT_FOLLOWS_GOODS = config("SALES_DELIVERY_VAT_FOLLOWS_GOODS", default=True, cast=bool)

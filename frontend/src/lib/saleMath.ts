@@ -18,6 +18,11 @@
  * line's rate, rounded line by line. It applies only when the server says the rule is on (the
  * organisation's `delivery_vat_follows_goods`, read by the screen, never assumed here).
  *
+ * Where a delivery charge exists: the New sale & invoice page, Edit Invoice and the online store (the store asks the
+ * server for its figures, see StorefrontPage). The till (Register) and the restaurant till take NO delivery charge,
+ * and quotes and recurring invoices have no field for one, so they never add delivery VAT: they call saleTotals()
+ * with no shipping.
+ *
  * Screens used to work in unrounded floats, or leave VAT out entirely: the New
  * Sale and Register totals had no VAT, so a cashier took the VAT-exclusive
  * amount and every taxed counter sale was saved part-paid with the VAT owed.

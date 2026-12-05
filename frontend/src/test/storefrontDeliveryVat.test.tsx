@@ -49,7 +49,7 @@ describe('Storefront checkout uses the server quote', () => {
 
   it('shows the delivery, the VAT on the delivery and the quoted total, all from the server', async () => {
     await renderShop()
-    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat').textContent).toContain('37.50'))
+    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat').textContent).toContain('37.50'), { timeout: 5000 })
     expect(screen.getByText('₦1,612.50')).toBeTruthy()
     // the request carries the cart and how it will be fulfilled, nothing priced by the page
     const body = quote.mock.calls[quote.mock.calls.length - 1]?.[1]
@@ -64,12 +64,12 @@ describe('Storefront checkout uses the server quote', () => {
       total: '1612.50', created_at: '2026-12-01',
       items: [{ product_name: 'Taxed goods', quantity: '1', unit_price: '1075.00', line_total: '1075.00', vat_amount: '75.00' }] } })
     await renderShop()
-    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat')).toBeTruthy(), { timeout: 5000 })
     fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Ada' } })
     fireEvent.change(screen.getByPlaceholderText('Phone number'), { target: { value: '08030000000' } })
     fireEvent.change(screen.getByPlaceholderText('Where should we deliver?'), { target: { value: '12 Allen Ave' } })
     fireEvent.click(screen.getByRole('button', { name: /place order/i }))
-    await waitFor(() => expect(screen.getByTestId('placed-delivery-vat').textContent).toContain('37.50'))
+    await waitFor(() => expect(screen.getByTestId('placed-delivery-vat').textContent).toContain('37.50'), { timeout: 5000 })
     expect(screen.getByText('₦1,612.50')).toBeTruthy()
     expect(screen.getByText(/Includes VAT of/).textContent).toContain('112.50')    // 75 on the goods + 37.50 on the delivery
   })

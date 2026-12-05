@@ -212,7 +212,8 @@ class Command(BaseCommand):
         out = []
         for inv in Invoice.objects.filter(organisation=org).prefetch_related("items"):
             lines = sum((_d(i.line_total) for i in inv.items.all()), Decimal("0"))
-            extra = _d(inv.total_amount) - lines - _d(inv.shipping_amount)
+            # the delivery charge and the VAT on it are in the total but on no line: not an overcharge
+            extra = _d(inv.total_amount) - lines - _d(inv.shipping_amount) - _d(inv.shipping_tax_amount)
             if extra > CENT:
                 out.append({"invoice": inv.invoice_number, "date": str(inv.issue_date), "status": inv.status,
                             "customer": inv.customer.name if inv.customer_id else "Walk-in",
