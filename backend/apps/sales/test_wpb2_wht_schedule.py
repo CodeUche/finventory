@@ -115,10 +115,10 @@ class ScheduleDrivenSalesWhtTests(CashBase):
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(inv.payments.get().wht_amount, D("100"))
         inv2 = self.credit_invoice()
-        res = self.pay_with(inv2, "2150.00", wht_payment_type="goods", wht_amount="43.00")
+        res = self.pay_with(inv2, "2150.00", wht_payment_type="goods", wht_amount="40.50")
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertIn("43.00", res.data["wht_warning"])
-        self.assertEqual(inv2.payments.get().wht_amount, D("43"))           # what the customer did, not blocked
+        self.assertIn("40.50", res.data["wht_warning"])
+        self.assertEqual(inv2.payments.get().wht_amount, D("40.5"))         # what the customer did, not blocked
 
     def test_payment_types_for_the_picker_with_todays_rates(self):
         res = self.api.get(TYPES)
