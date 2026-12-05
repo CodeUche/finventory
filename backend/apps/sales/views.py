@@ -749,6 +749,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
         return self.idempotent(request, f'invoice:return:{pk}', lambda: self._process_return_inner(request, pk))
 
     def _process_return_inner(self, request, pk):
+        from . import refunds
         invoice = self.get_object()
         serializer = ProcessReturnSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -769,6 +770,8 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                     refund_delivery=d.get("refund_delivery", False),
                 )
             return Response(SaleReturnSerializer(sale_return).data, status=201)
+        except refunds.RefundError as e:
+            return Response({"error": str(e)}, status=e.status)
         except ValueError as e:
             return Response({"error": str(e)}, status=422)
         except Exception as e:
