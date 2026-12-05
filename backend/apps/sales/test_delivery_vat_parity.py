@@ -348,3 +348,36 @@ class TheVectorsTheScreensAreTestedAgainst(ParityBase):
         self.assertTrue(FIXTURE.exists(), "run once with UPDATE_DELIVERY_VAT_VECTORS=1 to write the fixture")
         self.assertEqual(json.loads(FIXTURE.read_text(encoding="utf-8")), json.loads(text),
                          "the server's figures changed: regenerate the vectors AND make saleMath.ts agree")
+
+
+class OtherSurfacesAgree(ParityBase):
+    """The till, the customer statement and the reports."""
+
+    def test_the_till_takes_no_delivery_charge(self):
+        """POS / register and the restaurant till have no delivery charge to add (a delivery order type exists,
+        but no fee): their invoices are goods only, whatever the switch says."""
+        import inspect
+        from apps.pos.services import POSOrderService
+        params = inspect.signature(POSOrderService.create_order).parameters
+        self.assertFalse([p for p in params if "ship" in p or "deliver" in p])
+
+    def test_the_customer_statement_lists_the_delivery_so_its_lines_tie_to_the_invoice_total(self):
+        inv = self.raise_sale([("1000", "2", "0", "7.5", False, True)], "500", "0", ON)
+        res = self.api.get(f"/api/v1/customers/{self.customer.id}/statement/")
+        self.assertEqual(res.status_code, 200, getattr(res, "data", None))
+        row = next(i for i in res.data["invoices"] if i["invoice_number"] == inv.invoice_number)
+        self.assertEqual((D(row["shipping_amount"]), D(row["shipping_tax_amount"])), (D("500"), D("37.50")))
+        lines = sum((D(i["line_total"]) for i in row["items"]), D("0"))
+        self.assertEqual(lines + D(row["shipping_amount"]) + D(row["shipping_tax_amount"]), D(row["total_amount"]))
+
+    def test_customer_net_sales_follow_the_ledger_through_a_delivery_refund(self):
+        """Net sales by customer tie to the Profit & Loss: the delivery income is in it, and a return that
+        refunds the delivery takes it back out."""
+        from apps.reports.services import ReportService
+        inv = self.raise_sale([("1000", "1", "0", "7.5", False, True)], "100", "0", ON)
+        self.assertEqual(ReportService._net_sales_by_customer(self.org, None, None)[self.customer.id], D("1100"))
+        item = inv.items.get()
+        res = self.api.post(f"{URL}{inv.id}/process_return/", {
+            "items": [{"sale_item_id": str(item.id), "quantity_returned": "1"}], "refund_delivery": True}, format="json")
+        self.assertEqual(res.status_code, 201, getattr(res, "data", None))
+        self.assertEqual(ReportService._net_sales_by_customer(self.org, None, None)[self.customer.id], D("0"))

@@ -196,3 +196,30 @@ class ReturnTests(DeliveryVatBase):
         self.assertEqual(Decimal(str(p["tax_inclusive_amount"])), D("1075"))
         self.assertEqual(Decimal(str(p["tax_amount"])), D("75"))
         self.assertFalse([i for i in p["items"] if i.get("description") == "Delivery charge"])
+
+
+from apps.sales.test_wpa_refunds import WpaBase, REQ_URL   # noqa: E402
+
+
+class VoidApprovalWithDeliveryVat(WpaBase):
+    """WP-A's void approval on an invoice that carries delivery VAT: when the manager approves, the delivery
+    income and its VAT reverse exactly, and the refund goes out as 2060 -> cash (delivery VAT untouched by it)."""
+
+    def test_a_manager_approved_void_reverses_delivery_income_and_vat_exactly(self):
+        inv = self.ok(items=[self.line(self.taxed_service, 1, "1000")], shipping_amount="100", payment_method="cash",
+                      amount_paid="500", defer_fulfillment=True)
+        self.assertEqual((inv.shipping_tax_amount, inv.total_amount), (D("7.50"), D("1182.50")))
+        res = self.void(inv, self.c_api)                              # the cashier can only ask
+        self.assertEqual(res.status_code, 202, getattr(res, "data", None))
+        delivery = delivery_income_account(self.org)
+        self.assertEqual(self.net(self.acct("vat"), credit_positive=True), D("82.50"))   # nothing reversed yet
+        res = self.m_api.post(f"{REQ_URL}{self.pending(inv).id}/approve/", {}, format="json")
+        self.assertEqual(res.status_code, 200, getattr(res, "data", None))
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, "voided")
+        self.assertEqual(self.net(self.acct("vat")), D("0"))
+        self.assertEqual(self.net(self.acct("deposits")), D("0"))
+        self.assertEqual(self.net(delivery), D("0"))
+        self.assertEqual(self.gl("cash"), D("0"))
+        self.assertEqual(self.p2060(), D("0"))
+        self.assert_all_balanced()

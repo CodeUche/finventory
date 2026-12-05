@@ -373,6 +373,18 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
               fmtMoney(runBalance),
             ])
           }
+          // the delivery charge and the VAT on it are in the invoice total but on no item line: their own row
+          // so the running balance ties to what the invoice says
+          const delivery = (parseFloat(inv.shipping_amount ?? '0') || 0) + (parseFloat(inv.shipping_tax_amount ?? '0') || 0)
+          if (delivery > 0) {
+            runBalance += delivery
+            debitRowIndices.push(ledger.length)
+            ledger.push([
+              formatDate(e.date), inv.invoice_number, 'Invoice · delivery charge',
+              (parseFloat(inv.shipping_tax_amount ?? '0') || 0) > 0 ? 'Delivery (incl. VAT on delivery)' : 'Delivery', '', '', inv.sold_by || '—',
+              fmtMoney(delivery), '', fmtMoney(runBalance),
+            ])
+          }
         } else {
           runBalance += invTotal
           debitRowIndices.push(ledger.length)
@@ -1119,6 +1131,28 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
                                           <td className="px-2 py-2.5 text-slate-600 text-[11px]">—</td>
                                           <td className="px-2 py-2.5 text-slate-400 text-[11px] overflow-hidden text-ellipsis whitespace-nowrap">{inv.sold_by || '—'}</td>
                                           <td className="px-2 py-2.5 text-red-400 text-right whitespace-nowrap font-medium">{formatCurrency(parseFloat(item.line_total))}</td>
+                                          <td className="px-2 py-2.5" />
+                                          <td className={`px-2 py-2.5 text-right font-semibold whitespace-nowrap ${balance > 0 ? 'text-brand-400' : 'text-green-400'}`}>{formatCurrency(balance)}</td>
+                                        </tr>
+                                      )
+                                    }
+                                    const delivery = (parseFloat(inv.shipping_amount ?? '0') || 0) + (parseFloat(inv.shipping_tax_amount ?? '0') || 0)
+                                    if (delivery > 0) {
+                                      // delivery and its VAT are in the invoice total but on no item line
+                                      balance += delivery
+                                      rows.push(
+                                        <tr key={`ship-${ei}`} className="border-b border-surface-700/40 hover:bg-surface-700/20" data-testid="statement-delivery-row">
+                                          <td className="px-2 py-2.5 text-slate-400 whitespace-nowrap">{formatDate(e.date)}</td>
+                                          <td className="px-2 py-2.5 font-mono text-brand-400 text-[11px] whitespace-nowrap">{inv.invoice_number}</td>
+                                          <td className="px-2 py-2.5 text-slate-300 overflow-hidden">
+                                            <span className="font-medium block truncate">Delivery</span>
+                                            {(parseFloat(inv.shipping_tax_amount ?? '0') || 0) > 0 && (
+                                              <span className="text-[10px] text-blue-400">+{formatCurrency(parseFloat(inv.shipping_tax_amount))} VAT on delivery</span>
+                                            )}
+                                          </td>
+                                          <td className="px-2 py-2.5" /><td className="px-2 py-2.5" /><td className="px-2 py-2.5" />
+                                          <td className="px-2 py-2.5 text-slate-400 text-[11px] overflow-hidden text-ellipsis whitespace-nowrap">{inv.sold_by || '—'}</td>
+                                          <td className="px-2 py-2.5 text-red-400 text-right whitespace-nowrap font-medium">{formatCurrency(delivery)}</td>
                                           <td className="px-2 py-2.5" />
                                           <td className={`px-2 py-2.5 text-right font-semibold whitespace-nowrap ${balance > 0 ? 'text-brand-400' : 'text-green-400'}`}>{formatCurrency(balance)}</td>
                                         </tr>

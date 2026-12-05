@@ -346,3 +346,25 @@ describe('VAT shown honestly', () => {
     expect(buildReceiptHtml({ ...base, template: 'sales_receipt' })).not.toContain('VAT included')
   })
 })
+
+describe('receipt delivery rows: Subtotal + VAT + Delivery + VAT on delivery = Total in every layout', () => {
+  // goods 1,000 + 75 VAT, delivery 100 + 7.50 VAT: tax holds BOTH VATs (82.50), the total is 1,182.50
+  const withDelivery: ReceiptData = {
+    ...base, subtotal: 1000, tax: 82.5, delivery: 100, deliveryTax: 7.5, total: 1182.5,
+    lines: [{ name: 'Taxed goods', qty: 1, unit_price: 1000, line_total: 1075 }],
+  }
+  for (const t of RECEIPT_TEMPLATES.map((x) => x.value) as ReceiptTemplate[]) {
+    it(`${t}: goods VAT 75, Delivery 100, VAT on delivery 7.50`, () => {
+      const text = buildReceiptHtml({ ...withDelivery, template: t }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+      expect(text).toMatch(/VAT:? 75\b/)
+      expect(text).toMatch(/Delivery:? 100\b/)
+      expect(text).toMatch(/VAT on delivery:? 7\.50\b/)
+      expect(text).toContain('1,182.50')
+      expect(text).not.toMatch(/VAT:? 82\.50/)       // the delivery VAT is not folded into the VAT row
+    })
+  }
+  it('a sale with no delivery prints no delivery rows', () => {
+    const text = buildReceiptHtml({ ...base, template: 'standard' as ReceiptTemplate }).replace(/<[^>]+>/g, ' ')
+    expect(text).not.toContain('Delivery')
+  })
+})

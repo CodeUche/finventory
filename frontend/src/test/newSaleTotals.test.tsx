@@ -159,7 +159,9 @@ describe('New sale & invoice totals and request body', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Fulfill later/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
     fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
-    expect(grand()).toBe('₦2,112.50')
+    // 1,500 + 112.50 VAT + delivery 500 + 37.50 VAT on the delivery (it follows the goods) = 2,150
+    expect(row('VAT on delivery')).toBe('+ ₦37.50')
+    expect(grand()).toBe('₦2,150.00')
     fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }))
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     const b = createMock.mock.calls[0][0]
@@ -169,6 +171,38 @@ describe('New sale & invoice totals and request body', () => {
     })
     expect(b.issue_date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(b.adjustment_amount).toBeUndefined()
+  }, 20000)
+
+  it('with the server switch off the page adds no VAT on the delivery and shows no such row', async () => {
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: true, delivery_vat_follows_goods: false } } as never)
+    await setup([vatEx])
+    await pickCustomer()
+    fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
+    fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
+    expect(row('VAT on delivery')).toBeNull()
+    expect(grand()).toBe('₦2,112.50')
+  }, 20000)
+
+  it('a mixed basket shows the delivery VAT split by line value (1,500 taxed + 1,000 untaxed, delivery 500)', async () => {
+    await setup([vatEx, noVat])
+    await pickCustomer()
+    fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
+    fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
+    // 500 x 1500/2500 = 300 taxable x 7.5% = 22.50
+    expect(row('VAT on delivery')).toBe('+ ₦22.50')
+    expect(grand()).toBe('₦3,135.00')      // 2,500 + 112.50 + 500 + 22.50
+  }, 20000)
+
+  it('the read-back guard still tells the cashier when the saved total is not the one on screen', async () => {
+    await setup([vatEx])
+    await pickCustomer()
+    fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
+    fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
+    createMock.mockResolvedValue({ data: { id: 'inv1', invoice_number: 'INV-1', total_amount: '2112.50' }, statusText: 'Created' })
+    fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }))
+    await waitFor(() => expect(alertDialog).toHaveBeenCalled())
+    const calls = (alertDialog as unknown as { mock: { calls: unknown[][] } }).mock.calls
+    expect(String(calls[calls.length - 1]?.[0])).toContain('The saved total is ₦2,112.50 but the screen showed ₦2,150.00')
   }, 20000)
 
   it('always starts on Fulfill now, so a credit sale to a customer still moves stock as before', async () => {
@@ -187,7 +221,8 @@ describe('New sale & invoice totals and request body', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
     fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
     fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-100' } })
-    expect(grand()).toBe('₦2,005.00')
+    // goods 1,400 + 105 VAT, delivery 500 + 37.50 VAT = 2,042.50
+    expect(grand()).toBe('₦2,042.50')
     fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }))
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     expect(createMock.mock.calls[0][0]).toMatchObject({ adjustment_amount: '-100.00', shipping_amount: '500.0000' })
@@ -364,7 +399,7 @@ describe('saleTotals with a signed adjustment', () => {
     expect(saleTotals([line]).total).toBe(1612.5)
     expect(saleTotals([line], 0, 0).total).toBe(1612.5)
   })
-  it('an adjustment is spread over the lines before VAT, delivery stays outside', () => {
+  it('an adjustment is spread over the lines before VAT, delivery stays outside (the helper defaults to the switch off)', () => {
     expect(saleTotals([line], 500, -100).total).toBe(2005)
     expect(saleTotals([line], 0, 250.25).total).toBe(1881.52)
   })

@@ -503,6 +503,10 @@ export interface SaleReturn {
   notes: string
   return_date: string
   total_refund: string
+  /** The delivery charge handed back with this return (0 when the delivery was kept), before its VAT. Inside total_refund. */
+  delivery_refund_amount?: string
+  /** The VAT on that delivery charge. Inside total_refund. */
+  delivery_tax_refund?: string
   restocked: boolean
   processed_by: string
   processed_by_name: string | null
