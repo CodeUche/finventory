@@ -116,3 +116,76 @@ class CustomerDebit(TenantAwareModel):
 
     def __str__(self):
         return f"Debit {self.reference or self.id} – {self.customer.name} – {self.amount}"
+
+
+class StoreCreditMovement(TenantAwareModel):
+    """One line in a customer's store-credit ledger.
+
+    The balance is NEVER typed: it is the sum of these rows (positive = credit
+    added, negative = credit spent or paid out). Customer.store_credit is only a
+    cached copy of that sum, written by apps.customers.store_credit under a row
+    lock, in the same transaction as the movement. Every naira of credit traces
+    to a receipt, a return, a void or a documented opening entry.
+    """
+
+    class Kind(models.TextChoices):
+        TOPUP = "topup", "Top-up"
+        SPENT = "spent", "Used on sale"
+        RETURNED = "returned", "Returned to credit"
+        VOID_RESTORED = "void_restored", "Reversed on void"
+        CASH_OUT = "cash_out", "Cashed out"
+        OPENING = "opening", "Opening balance"
+
+    class Method(models.TextChoices):
+        CASH = "cash", "Cash"
+        BANK_TRANSFER = "bank_transfer", "Bank transfer"
+        CARD = "card", "Card / POS"
+
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="store_credit_movements")
+    kind = models.CharField(max_length=20, choices=Kind.choices, db_index=True)
+    # signed: + adds credit, - uses it
+    amount = MoneyField()
+    balance_after = MoneyField()
+    entry_date = models.DateField()
+    # SC-0007 on a top-up; blank on the other kinds
+    receipt_number = models.CharField(max_length=30, blank=True, db_index=True)
+    method = models.CharField(max_length=20, blank=True)
+    bank_account = models.ForeignKey(
+        "accounting.Account", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+        help_text="The bank/cash account that took the money (top-up) or paid it out.",
+    )
+    reference = models.CharField(max_length=100, blank=True)
+    note = models.TextField(blank=True)
+    invoice = models.ForeignKey(
+        "sales.Invoice", null=True, blank=True, on_delete=models.SET_NULL, related_name="store_credit_movements",
+    )
+    # return number / request id / opening-entry reference
+    source_ref = models.CharField(max_length=100, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    # The till shift whose drawer took (or paid out) this cash, so the end-of-day
+    # count agrees with the ledger. Only set for cash.
+    till_session = models.ForeignKey(
+        "pos.TillSession", null=True, blank=True, on_delete=models.SET_NULL, related_name="store_credit_movements",
+    )
+
+    class Meta(TenantAwareModel.Meta):
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["organisation", "customer", "created_at"]),
+            models.Index(fields=["organisation", "created_at"], name="sc_move_org_created_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organisation", "receipt_number"],
+                condition=~models.Q(receipt_number=""),
+                name="uniq_store_credit_receipt_per_org",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.amount} ({self.customer_id})"
+
+    def delete(self, *args, **kwargs):  # the ledger is append-only
+        raise models.ProtectedError("Store credit movements cannot be deleted.", {self})

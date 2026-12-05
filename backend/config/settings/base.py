@@ -558,6 +558,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "sales.mark_overdue_invoices",
         "schedule": crontab(hour=0, minute=5),
     },
+    # Refund / void requests nobody decided within 7 days expire (daily 00:20)
+    "expire-refund-requests-daily": {
+        "task": "sales.expire_refund_requests",
+        "schedule": crontab(hour=0, minute=20),
+    },
+    # Customers' store-credit balances must equal GL 2050 (daily 00:30; alerts the managers on a gap)
+    "check-store-credit-daily": {
+        "task": "customers.check_store_credit_balances",
+        "schedule": crontab(hour=0, minute=30),
+    },
     # Generate recurring invoices daily at 00:10
     "generate-recurring-invoices-daily": {
         "task": "sales.generate_recurring_invoices",

@@ -75,7 +75,7 @@ class RepostAcrossPeriodsTests(LedgerBase):
     def test_void_after_a_cross_period_edit_nets_to_zero_in_total_and_lands_in_this_month(self):
         inv = self.sale(payment_method="credit", amount_paid="0", issue_date=self.early.isoformat())
         self.edit(inv)
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         p = self.per_period()
         for role in ("revenue", "vat", "ar", "cogs"):
             total = sum((p[k][role] for k in p), D("0"))

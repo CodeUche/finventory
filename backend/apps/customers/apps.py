@@ -6,3 +6,6 @@ class CustomersConfig(AppConfig):
     name = "apps.customers"
     label = "customers"
     verbose_name = "Customers"
+
+    def ready(self):
+        from . import control_checks  # noqa: F401  (registers the store-credit and refunds-payable checks)

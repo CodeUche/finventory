@@ -57,8 +57,9 @@ class TwoConnectionRaces(TransactionTestCase):
         InventoryService.record_movement(
             organisation=self.org, product=self.prod, warehouse=self.wh, quantity=D("100"),
             movement_type="purchase_in", unit_cost=D("600"), created_by=self.user)
-        self.cust = Customer.objects.create(organisation=self.org, code="C1", name="Named",
-                                            store_credit=D("300"))
+        self.cust = Customer.objects.create(organisation=self.org, code="C1", name="Named")
+        from apps.customers.testing import give_store_credit
+        give_store_credit(self.cust, D("300"))          # the balance is the sum of the ledger rows
 
     def _body(self, **extra):
         b = {"warehouse_id": str(self.wh.id), "customer_id": str(self.cust.id), "payment_method": "cash",
@@ -90,6 +91,8 @@ class TwoConnectionRaces(TransactionTestCase):
         self.assertLess(codes[1], 500, results)                  # refused, not crashed
         self.cust.refresh_from_db()
         self.assertEqual(self.cust.store_credit, D("0"))         # spent once, never negative
+        from apps.customers import store_credit as sc
+        self.assertEqual(sc.balance_of(self.cust.pk, self.org), D("0"))   # the ledger agrees with the cache
         self.assertEqual(Invoice.objects.filter(organisation=self.org).count(), 1)
         deposits = JournalLine.objects.filter(
             journal_entry__organisation=self.org, account__code="2050")

@@ -257,6 +257,11 @@ export interface Invoice {
   items: SaleItem[]
   payments: SalePayment[]
   created_at: string
+  /** A void or refund waiting for a second person to approve it. */
+  pending_refund_request?: import('@/lib/refundReasons').PendingRefundRequest | null
+  /** Money owed back to the customer and where it stands (cash paid, pending at provider, refunded, failed). */
+  refund_payouts?: import('@/lib/refundReasons').RefundPayout[]
+  refund_status?: 'none' | 'pending_provider' | 'failed' | 'refunded'
   /** True when this invoice was created with stock checks/GL posting deferred (bill now, fulfill later). */
   is_deferred?: boolean
   /** Timestamp when a deferred invoice's stock was deducted and GL posted; null while still pending fulfillment. */

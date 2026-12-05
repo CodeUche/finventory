@@ -52,7 +52,7 @@ class LagosDateTests(LedgerBase):
     def test_a_void_is_dated_the_lagos_day(self):
         inv = self.sale(payment_method="credit", amount_paid="0", issue_date="2026-11-01")
         with self.frozen():
-            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.assertEqual(self.entries("invoice_void", inv.id)[0].entry_date, LAGOS_DAY)
 
     def test_a_gateway_payment_is_dated_the_lagos_day(self):

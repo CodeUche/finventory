@@ -436,24 +436,61 @@ def reverse_invoice_entries(invoice, actor):
     return count
 
 
+def _tender_account_ids(organisation):
+    """Accounts that hold money the business has taken in (till, bank, gateway)."""
+    from apps.accounting.exceptions import GLAccountNotConfigured
+    from apps.accounting.services import AccountingService
+
+    ids = set()
+    for method in ("cash", "bank_transfer", "pos", "card", "cheque"):
+        try:
+            ids.add(AccountingService.tender_asset_account(organisation, method).id)
+        except GLAccountNotConfigured:
+            pass
+    try:
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        ids.add(gateway_clearing_account(organisation).id)
+    except Exception:
+        pass
+    return ids
+
+
 def void_invoice_entry(invoice, actor):
     """Undo everything the invoice posted with ONE mirror entry (source_type
     'invoice_void'): every line of every entry the invoice owns, debit and
     credit swapped, so a discount, VAT-inclusive price, delivery charge, store
-    credit or deposit reverses exactly -- nothing is recomputed. Idempotent."""
+    credit or deposit reverses exactly -- nothing is recomputed. Idempotent.
+
+    Money the customer paid is NOT credited back to Cash/Bank here: it is credited to
+    2060 Customer Refunds Payable (we owe it back), and the payout entry (cash paid at
+    once; card / transfer when a manager confirms) takes it out of Cash/Bank later.
+    Withholding tax the customer kept (1470) simply reverses with the rest.
+
+    Returns (entry, refund_liability): the entry (None if the invoice owns no entries)
+    and the amount that now sits in 2060."""
     from django.utils import timezone
 
+    tender_ids = _tender_account_ids(invoice.organisation)
     cash_handling.assert_reversal_allowed(invoice)
     lines = []
+    owed_back = Z
     for entry in invoice_entries(invoice, live_only=True):
         for ln in entry.lines.select_related("account").all():
-            lines.append((ln.account, Decimal(str(ln.credit)), Decimal(str(ln.debit))))
+            debit, credit = Decimal(str(ln.credit)), Decimal(str(ln.debit))   # mirrored
+            if ln.account_id in tender_ids and credit > Z:
+                owed_back += credit                                          # cash that came in goes to 2060
+                continue
+            lines.append((ln.account, debit, credit))
+    if owed_back > Z:
+        from apps.accounting.foundation_accounts import customer_refunds_payable_account
+        lines.append((customer_refunds_payable_account(invoice.organisation), Z, owed_back))
     if not lines:
-        return None
-    return _post(
+        return None, Z
+    entry = _post(
         invoice.organisation, f"Void invoice {invoice.invoice_number}", timezone.localdate(),
         lines, actor, f"VOID-{invoice.invoice_number}", "invoice_void", str(invoice.id),
     )
+    return entry, owed_back
 
 
 EDIT_REFUSAL = "Void this invoice and issue a new one to change amounts."

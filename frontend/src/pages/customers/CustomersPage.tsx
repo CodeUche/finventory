@@ -15,6 +15,9 @@ import DateInput from '@/components/DateInput'
 import { FieldTooltip } from '@/components/FieldTooltip'
 import GLAccountSelect from '@/components/GLAccountSelect'
 import AdjustOpeningBalanceModal from '@/components/AdjustOpeningBalanceModal'
+import StoreCreditPanel from '@/components/StoreCreditPanel'
+import StatementStoreCredit from '@/components/StatementStoreCredit'
+import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { useAuthStore } from '@/store/authStore'
 import { saveBlobFile } from '@/lib/saveBlobFile'
 import type { Customer } from '@/types'
@@ -89,7 +92,10 @@ const toPayload = (f: NewCustomerForm) => ({
 })
 
 export default function CustomersPage() {
-  const { organisation } = useAuthStore()
+  const { organisation, memberRole, user: authUser } = useAuthStore()
+  const { canWrite: canWriteCustomersTick } = useModuleAccess('customers')
+  const isManagerOrAbove = memberRole === 'owner' || memberRole === 'admin' || memberRole === 'manager' || authUser?.is_superuser === true
+  const canWriteCustomers = canWriteCustomersTick || memberRole === 'owner' || memberRole === 'admin' || authUser?.is_superuser === true
   const [customers, setCustomers] = useState<Customer[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -454,6 +460,23 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
       },
     })
 
+    // Store credit is its own table: credit the customer holds, never netted against what they owe.
+    const credit = statementData.store_credit
+    if (credit && (credit.lines.length > 0 || Number(credit.closing) !== 0)) {
+      autoTable(doc, {
+        ...ts,
+        startY: ((doc as any).lastAutoTable?.finalY ?? y) + 8,
+        head: [['Store credit (not part of the amount owed)', 'Reference', 'Amount', 'Credit balance']],
+        body: [
+          ['Brought forward', '', '', fmtMoney(parseFloat(credit.opening))],
+          ...credit.lines.map((l: any) => [
+            `${formatDate(l.date)} · ${l.type_label}`, l.reference || '', fmtMoney(parseFloat(l.amount)), fmtMoney(parseFloat(l.balance)),
+          ]),
+        ],
+        columnStyles: { 2: { halign: 'right' as const }, 3: { halign: 'right' as const } },
+      })
+    }
+
     // ── Footer (every page, with brand accent bar on last page) ────────────────
     addDocFooter(doc, {
       orgName: organisation?.name ?? 'Company',
@@ -736,6 +759,15 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
                 </div>
               </div>
 
+              {/* Store credit: balance, top-up, history, pay-out */}
+              <StoreCreditPanel
+                customerId={selected.id}
+                customerName={selected.name}
+                canTopUp={canWriteCustomers}
+                canDecide={isManagerOrAbove}
+                onChanged={() => load(true)}
+              />
+
               {/* Info */}
               <div className="space-y-2 text-sm">
                 {[
@@ -934,6 +966,8 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
                       </div>
                     ))}
                   </div>
+
+                  <StatementStoreCredit credit={statementData.store_credit} />
 
                   {/* Summary panels — Payment / Debit / Credit */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

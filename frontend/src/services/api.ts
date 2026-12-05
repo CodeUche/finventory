@@ -8,6 +8,7 @@
  *   - Redirects to /login on refresh failure
  */
 
+import { isNeverQueued } from '@/lib/neverQueue'
 import axios, { AxiosError, type AxiosAdapter, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http'
 import toast from 'react-hot-toast'
@@ -759,8 +760,7 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // These aren't shop-floor data entry — replaying e.g. a queued "create
   // tenancy" hours later silently creates a duplicate organisation. If the
   // network is down they should FAIL VISIBLY instead.
-  const NEVER_QUEUE = ['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/', ...CASH_ONLINE_ONLY]
-  const isAccountLevel = NEVER_QUEUE.some((p) => (config.url ?? '').includes(p))
+  const isAccountLevel = isNeverQueued(config.url ?? '') || CASH_ONLINE_ONLY.some((p) => (config.url ?? '').includes(p))
   // An offline grace session (PBKDF2 unlock) has NO tokens — any request that
   // reaches the network 401s and the refresh handler would tear the session
   // down. So while isOfflineSession is true the app stays in cache/queue mode
@@ -1009,7 +1009,7 @@ api.interceptors.response.use(
           return emptyResp
         }
       } else if (!isRetry && !url.includes('/auth/') &&
-                 !['/tenancy/', '/subscriptions/', '/platform/', '/audit-log/', ...CASH_ONLINE_ONLY].some((p) => url.includes(p))) {
+                 !isNeverQueued(url) && !CASH_ONLINE_ONLY.some((p) => url.includes(p))) {
         // Mutation failed on the wire — treat optimistically (same as request interceptor).
         // Auth endpoints are excluded: a timed-out login must throw so LoginPage shows
         // the correct "cannot connect" error rather than receiving undefined tokens.
@@ -1441,18 +1441,37 @@ export const inventoryApi = {
   deleteComboComponent: (id: string) => api.delete(`/inventory/combo-components/${id}/`),
 }
 
+/** Same key on a retry = the server returns the first answer instead of doing it twice. */
+const idemConfig = (key?: string): AxiosRequestConfig | undefined =>
+  key ? { headers: { 'Idempotency-Key': key } } : undefined
+
 export const salesApi = {
   invoices: (params?: object, config?: AxiosRequestConfig) => api.get('/sales/invoices/', { params, ...config }),
   invoice: (id: string) => api.get(`/sales/invoices/${id}/`),
-  create: (data: object) => api.post('/sales/invoices/', data),
+  create: (data: object, idempotencyKey?: string) => api.post('/sales/invoices/', data, idemConfig(idempotencyKey)),
   updateInvoice: (id: string, data: object) => api.patch(`/sales/invoices/${id}/`, data),
   editLines: (id: string, data: object) => api.patch(`/sales/invoices/${id}/edit_lines/`, data),
   deleteInvoice: (id: string) => api.delete(`/sales/invoices/${id}/`),
-  pay: (id: string, data: object) => api.post(`/sales/invoices/${id}/pay/`, data),
+  pay: (id: string, data: object, idempotencyKey?: string) => api.post(`/sales/invoices/${id}/pay/`, data, idemConfig(idempotencyKey)),
   paySplit: (id: string, tenders: object[]) => api.post(`/sales/invoices/${id}/pay_split/`, { tenders }),
-  void: (id: string) => api.post(`/sales/invoices/${id}/void/`),
-  processReturn: (invoiceId: string, data: object) =>
-    api.post(`/sales/invoices/${invoiceId}/process_return/`, data),
+  void: (id: string, data: { reason_code: string; reason_note?: string }, idempotencyKey?: string) =>
+    api.post(`/sales/invoices/${id}/void/`, data, idemConfig(idempotencyKey)),
+  voidPreview: (id: string) => api.get(`/sales/invoices/${id}/void_preview/`),
+  refundInfo: (id: string) => api.get(`/sales/invoices/${id}/refund_info/`),
+  refundDeposit: (id: string, data: object, idempotencyKey?: string) =>
+    api.post(`/sales/invoices/${id}/refund_deposit/`, data, idemConfig(idempotencyKey)),
+  refundAudit: (id: string) => api.get(`/sales/invoices/${id}/refund_audit/`),
+  refundRequests: (params?: object) => api.get('/sales/refund-requests/', { params }),
+  approveRefund: (id: string, idempotencyKey?: string) =>
+    api.post(`/sales/refund-requests/${id}/approve/`, {}, idemConfig(idempotencyKey)),
+  rejectRefund: (id: string, note: string) => api.post(`/sales/refund-requests/${id}/reject/`, { note }),
+  refundPayouts: (params?: object) => api.get('/sales/refund-payouts/', { params }),
+  refundSummary: () => api.get('/sales/refund-payouts/summary/'),
+  markRefundDone: (id: string, data: { done_on: string; provider_reference: string }, idempotencyKey?: string) =>
+    api.post(`/sales/refund-payouts/${id}/mark_done/`, data, idemConfig(idempotencyKey)),
+  markRefundFailed: (id: string, note: string) => api.post(`/sales/refund-payouts/${id}/mark_failed/`, { note }),
+  processReturn: (invoiceId: string, data: object, idempotencyKey?: string) =>
+    api.post(`/sales/invoices/${invoiceId}/process_return/`, data, idemConfig(idempotencyKey)),
   listReturns: (params?: object) => api.get('/sales/returns/', { params }),
   sendEmail: (invoiceId: string, data: object) =>
     api.post(`/sales/invoices/${invoiceId}/send_email/`, data),
@@ -1481,6 +1500,12 @@ export const customerApi = {
   statement: (id: string, params?: object) => api.get(`/customers/${id}/statement/`, { params }),
   recordDebit: (id: string, data: object) => api.post(`/customers/${id}/record_debit/`, data),
   setOpeningBalance: (id: string, data: object) => api.post(`/customers/${id}/set-opening-balance/`, data),
+  storeCredit: (id: string) => api.get(`/customers/${id}/store-credit/`),
+  topUp: (id: string, data: object, idempotencyKey?: string) =>
+    api.post(`/customers/${id}/store-credit/topups/`, data, idemConfig(idempotencyKey)),
+  topUpReceipt: (id: string, movementId: string) => api.get(`/customers/${id}/store-credit/receipts/${movementId}/`),
+  cashOutCredit: (id: string, data: object, idempotencyKey?: string) =>
+    api.post(`/customers/${id}/store-credit/cash-out/`, data, idemConfig(idempotencyKey)),
 }
 
 export const expenseApi = {

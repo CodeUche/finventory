@@ -218,3 +218,15 @@ def create_year_archive_folders(self):
         folders_created, invoices_moved, prev_year,
     )
     return {"year": prev_year, "folders_created": folders_created, "invoices_moved": invoices_moved}
+
+
+@shared_task(name="sales.expire_refund_requests", bind=True, max_retries=3)
+def expire_refund_requests(self):
+    """Expire void / refund requests nobody decided within 7 days (the invoice is then normal
+    again) and tell whoever asked. Swept per organisation inside that tenant's RLS context."""
+    from . import refunds
+
+    result = for_each_organisation(
+        lambda org: refunds.expire_stale(org), task_name="sales.expire_refund_requests")
+    logger.info("expire_refund_requests: %d expired", result["processed"])
+    return {"expired": result["processed"]}

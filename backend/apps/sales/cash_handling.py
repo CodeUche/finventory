@@ -61,9 +61,8 @@ def assert_reversal_allowed(invoice):
     or bounced, a gateway receipt is settled, or a withholding certificate is used,
     a mirror would credit the wrong account. Refuse in plain words instead.
 
-    (Gateway settlement is refused only until the refund flow (WP-A) pays refunds
-    out of Gateway clearing / Bank by `cash_account_now`; that flow replaces the
-    mirror for money received.)"""
+    A settled gateway receipt is NOT refused any more: the void leaves the money owed in 2060
+    and the refund is paid out of the account where the money sits now (`cash_account_now`)."""
     from .cash_models import SaleWithholding
     from .models import SalePayment
 
@@ -73,10 +72,6 @@ def assert_reversal_allowed(invoice):
             raise ValueError(
                 "A cheque on this invoice has already been banked or has bounced, so the sale can no "
                 "longer be voided in one step. Record a refund or a return instead.")
-        if p.via_gateway and hasattr(p, "gateway_settlement_item"):
-            raise ValueError(
-                "A card payment on this invoice has already been settled into your bank. "
-                "Record a refund or a return instead of voiding.")
     if SaleWithholding.objects.filter(
         organisation=invoice.organisation, invoice=invoice,
         status__in=[SaleWithholding.Status.SUPPORTED, SaleWithholding.Status.WRITTEN_OFF],

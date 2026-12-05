@@ -449,6 +449,11 @@ class SaleReturn(TenantAwareModel):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="processed_returns"
     )
 
+    # How the customer was made whole, and how much of it went to store credit
+    # (db_default: old code that does not know these columns keeps inserting).
+    refund_method = models.CharField(max_length=20, blank=True, db_default="")
+    store_credit_amount = MoneyField(default=0, db_default=0)
+
     class Meta(TenantAwareModel.Meta):
         ordering = ["-return_date"]
 
@@ -491,5 +496,193 @@ class SaleReturnItem(TenantAwareModel):
         return f"{self.product.sku} × {self.quantity_returned} (return)"
 
 
+# ── Void / refund approval (maker-checker) and refund tracking ─────────────────
+
+VOID_REASONS = (
+    ("customer_cancelled", "Customer cancelled"),
+    ("wrong_item_or_price", "Wrong item or price"),
+    ("duplicate_sale", "Duplicate sale"),
+    ("out_of_stock", "Out of stock"),
+    ("entered_by_mistake", "Entered by mistake"),
+    ("fraud_or_dispute", "Fraud or dispute"),
+    ("other", "Other"),
+)
+
+
+class RefundRequest(TenantAwareModel):
+    """A request to give money back (void of a paid invoice, a deposit refund,
+    or a cash-out of unused store credit) that a second person must approve.
+
+    The row is also the decision record: once it leaves 'pending' it is not
+    edited again. The step-by-step trail lives in RefundAuditEntry.
+    """
+
+    class Kind(models.TextChoices):
+        VOID = "void", "Void"
+        DEPOSIT_REFUND = "deposit_refund", "Deposit refund"
+        CREDIT_CASH_OUT = "credit_cash_out", "Store credit cash-out"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for approval"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        EXPIRED = "expired", "Expired"
+        CANCELLED = "cancelled", "Cancelled"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, db_index=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    invoice = models.ForeignKey(Invoice, null=True, blank=True, on_delete=models.CASCADE, related_name="refund_requests")
+    customer = models.ForeignKey(
+        "customers.Customer", null=True, blank=True, on_delete=models.CASCADE, related_name="refund_requests",
+    )
+    # the number people recognise (invoice number, or the customer's code), kept as written
+    document_number = models.CharField(max_length=60, blank=True)
+    amount = MoneyField(default=0, help_text="Money to give back, as known when asked.")
+    refund_method = models.CharField(max_length=20, blank=True)
+    reason_code = models.CharField(max_length=30)
+    reason_note = models.TextField(blank=True)
+    # what the action needs when it finally runs (deposit refund amount/method, ...)
+    payload = models.JSONField(default=dict, blank=True)
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    requested_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)
+    self_approved = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta(TenantAwareModel.Meta):
+        ordering = ["-requested_at"]
+        indexes = [models.Index(fields=["organisation", "status", "kind"])]
+        constraints = [
+            # one open request per invoice and kind: a double click cannot make two
+            models.UniqueConstraint(
+                fields=["invoice", "kind"],
+                condition=models.Q(status="pending", invoice__isnull=False, is_deleted=False),
+                name="uniq_open_refund_request_per_invoice_kind",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} request {self.document_number} ({self.status})"
+
+
+class RefundAuditEntry(TenantAwareModel):
+    """Append-only trail of everything that happens to a refund request or payout:
+    who asked, who approved, self-approved flag, times, reason, original document
+    number, amounts, method, provider reference, old and new status.
+
+    Rows can be added but never changed or deleted (save() of an existing row and
+    delete() both refuse)."""
+
+    class Event(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        EXPIRED = "expired", "Expired"
+        CANCELLED = "cancelled", "Cancelled"
+        EXECUTED = "executed", "Carried out"
+        REFUND_PAID = "refund_paid", "Refund paid"
+        REFUND_DONE = "refund_done", "Refund confirmed done"
+        REFUND_FAILED = "refund_failed", "Refund failed"
+
+    request = models.ForeignKey(RefundRequest, null=True, blank=True, on_delete=models.SET_NULL, related_name="audit")
+    invoice = models.ForeignKey(Invoice, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    event = models.CharField(max_length=20, choices=Event.choices, db_index=True)
+    kind = models.CharField(max_length=20, blank=True)
+    document_number = models.CharField(max_length=60, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    actor_email = models.CharField(max_length=254, blank=True)
+    requested_by_email = models.CharField(max_length=254, blank=True)
+    self_approved = models.BooleanField(default=False)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+    old_status = models.CharField(max_length=30, blank=True)
+    new_status = models.CharField(max_length=30, blank=True)
+    amount = MoneyField(default=0)
+    refund_method = models.CharField(max_length=20, blank=True)
+    reason_code = models.CharField(max_length=30, blank=True)
+    reason_note = models.TextField(blank=True)
+    provider_reference = models.CharField(max_length=100, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+
+    class Meta(TenantAwareModel.Meta):
+        ordering = ["occurred_at", "created_at"]
+        indexes = [models.Index(fields=["organisation", "invoice", "occurred_at"])]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise PermissionError("The refund audit trail cannot be changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError("The refund audit trail cannot be deleted.")
+
+    def hard_delete(self):
+        raise PermissionError("The refund audit trail cannot be deleted.")
+
+
+class RefundPayout(TenantAwareModel):
+    """Money we owe a customer back (it sits in 2060 Customer Refunds Payable) until it
+    is actually paid out.
+
+    cash            paid out of the till straight away: status 'paid'
+    anything else   (card, bank transfer, online): we cannot see the provider move the
+                    money, so it waits as 'pending' until a manager confirms with a
+                    date and a provider reference ('Mark refund done'). 'failed' keeps
+                    the liability and alerts the managers. 'Refunded' is never shown
+                    for non-cash money before that confirmation.
+    """
+
+    class Status(models.TextChoices):
+        PAID = "paid", "Paid"
+        PENDING = "pending", "Refund pending at provider"
+        REFUNDED = "refunded", "Refunded"
+        FAILED = "failed", "Refund failed"
+
+    invoice = models.ForeignKey(Invoice, null=True, blank=True, on_delete=models.CASCADE, related_name="refund_payouts")
+    customer = models.ForeignKey(
+        "customers.Customer", null=True, blank=True, on_delete=models.SET_NULL, related_name="refund_payouts",
+    )
+    request = models.ForeignKey(RefundRequest, null=True, blank=True, on_delete=models.SET_NULL, related_name="payouts")
+    payment = models.ForeignKey(
+        "sales.SalePayment", null=True, blank=True, on_delete=models.SET_NULL, related_name="refund_payouts",
+    )
+    # the ORIGINAL payment whose money is going back: the refund is paid out of wherever that money sits now
+    source_payment = models.ForeignKey(
+        "sales.SalePayment", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    document_number = models.CharField(max_length=60, blank=True)
+    amount = MoneyField()
+    method = models.CharField(max_length=20)
+    status = models.CharField(max_length=10, choices=Status.choices, db_index=True)
+    reason_code = models.CharField(max_length=30, blank=True)
+    # what the 2060 liability for this row is (equals amount unless withholding tax
+    # or an older posting means the books hold less than the payment row says)
+    liability_amount = MoneyField(default=0)
+    provider_reference = models.CharField(max_length=100, blank=True)
+    done_on = models.DateField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    failure_note = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta(TenantAwareModel.Meta):
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organisation", "status"]),
+            models.Index(fields=["organisation", "created_at"], name="refundpay_org_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"Refund {self.amount} {self.document_number} ({self.status})"
+
+    @property
+    def is_open(self):
+        return self.status in (self.Status.PENDING, self.Status.FAILED)
 # 0.4.3 cash-handling records (kept in their own file; imported here so Django finds them)
 from .cash_models import BankDeposit, SaleWithholding  # noqa: E402,F401

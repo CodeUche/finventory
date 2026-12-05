@@ -334,7 +334,7 @@ class WhtOnVoidTests(CashBase):
     def test_void_reverses_the_receipt_including_wht_receivable_and_marks_the_record(self):
         inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
         self.assertEqual(self.gl("wht"), D("100"))
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(self.gl("wht"), Z)
         self.assertEqual(SaleWithholding.objects.get(invoice=inv).status, "reversed")
@@ -350,7 +350,7 @@ class WhtOnVoidTests(CashBase):
     def test_void_is_refused_once_the_certificate_was_used(self):
         inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
         withholding.mark_supported(SaleWithholding.objects.get(invoice=inv), self.user, "CN-1")
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 422)
         self.assertIn("credit note", res.data["error"])
         inv.refresh_from_db()
@@ -359,7 +359,7 @@ class WhtOnVoidTests(CashBase):
     def test_another_invoices_withholding_is_not_touched(self):
         a = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
         b = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="70.00")
-        self.api.post(f"{URL}{a.id}/void/")
+        self.api.post(f"{URL}{a.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(SaleWithholding.objects.get(invoice=b).status, "outstanding")
         self.assertEqual(self.gl("wht"), D("70"))
 
@@ -507,7 +507,7 @@ class ChequeAccountantExampleTests(CashBase):
 
     def test_void_before_banking_gives_the_money_back_out_of_undeposited_funds(self):
         inv = self.sale(amount_paid="1000.00", payment_method="cheque")
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(self.gl("undep"), Z)
         self.assertEqual(self.gl("bank"), Z)
@@ -515,7 +515,7 @@ class ChequeAccountantExampleTests(CashBase):
     def test_void_after_banking_is_refused_not_misposted(self):
         inv = self.sale(amount_paid="1000.00", payment_method="cheque")
         self.api.post(f"{CHQ_URL}deposit/", {"payment_ids": [str(inv.payments.get().id)]}, format="json")
-        res = self.api.post(f"{URL}{inv.id}/void/")
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 422)
         self.assertIn("banked", res.data["error"])
         self.assertEqual(self.gl("undep"), Z)
@@ -666,12 +666,11 @@ class GatewayClearingTests(CashBase):
         self.assertEqual(client_b.get(GW_URL).data["results"], [])
         self.assertEqual(self.gl("clearing"), D("2150"))
 
-    def test_void_of_a_settled_card_payment_is_refused_until_the_refund_flow_handles_it(self):
+    def test_a_settled_card_payment_can_now_be_voided_because_the_refund_flow_follows_the_money(self):
         inv = self.credit_invoice()
         p = self.gateway_payment(inv, "2150")
         self.api.post(GW_URL, {"payment_ids": [str(p.id)], "net_amount": "2100"}, format="json")
-        with self.assertRaises(ValueError):
-            cash_handling.assert_reversal_allowed(inv)
+        cash_handling.assert_reversal_allowed(inv)          # no longer refused (the refund goes through 2060)
 
     def test_cash_account_now_follows_the_money(self):
         inv = self.credit_invoice()
@@ -700,7 +699,8 @@ class ControlCheckTests(CashBase):
         results = control_checks.run_checks(self.org)
         self.assertEqual({r["key"] for r in results},
                          {"accounts_receivable", "accounts_payable", "wht_receivable", "undeposited_funds", "gateway_clearing",
-                          "grni", "wht_payable"})   # the last two are registered by the purchases work
+                          "grni", "wht_payable",    # registered by the purchases work
+                          "customer_deposits", "refunds_payable"})   # registered by the customer-money work
         for r in results:
             self.assertTrue(r["ok"], r)
 
@@ -727,7 +727,7 @@ class ControlCheckTests(CashBase):
         self.assertEqual(res.status_code, 200)
         cc = res.data["control_checks"]
         self.assertTrue(cc["all_ok"])
-        self.assertEqual(len(cc["checks"]), 7)
+        self.assertEqual(len(cc["checks"]), 9)    # 7 built in + store credit and refunds payable
         AccountingService.post_journal_entry(
             self.org, "stray", date.today(), [(self.acct("wht"), D("5"), Z), (self.acct("bank"), Z, D("5"))],
             self.user, source_type="manual_journal", source_ref="z")
@@ -744,7 +744,7 @@ class ControlCheckTests(CashBase):
             self.user, source_type="manual_journal", source_ref="z")
         control_checks.run_daily(self.org)
         control_checks.run_daily(self.org)                       # twice the same day: still one row each
-        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 7)
+        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 9)
         bad = ControlCheckRun.objects.get(organisation=self.org, check_key="wht_receivable")
         self.assertFalse(bad.ok)
         self.assertEqual(bad.variance, D("5"))

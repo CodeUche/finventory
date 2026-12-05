@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.sales import refunds
 from apps.accounting.exceptions import GLAccountNotConfigured, PeriodLockedError
 from apps.accounting.models import Account, AccountMapping, AccountSubType, AccountType, FinancialPeriod, FixedAsset, JournalEntry, JournalLine
 from apps.accounting.services import AccountingService, AccountMappingService, safe_post_gl
@@ -4616,7 +4617,7 @@ class PartyGLAccountOverrideTests(TestCase):
             items=[{"product_id": str(self.product.id), "quantity": 1, "unit_price": "65000"}],
             payment_method="credit",
         )
-        SaleService.void_invoice(invoice, voided_by=self.user)
+        refunds.submit_void(invoice, self.user, "entered_by_mistake", "Entered by mistake")["invoice"]
         accts = self._je_accounts(source_type="invoice_void", source_ref=str(invoice.id))
         self.assertIn(self.dedicated_ar.id, accts)
 

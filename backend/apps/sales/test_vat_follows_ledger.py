@@ -149,7 +149,7 @@ class VoidTests(VatBase):
     def test_void_in_the_same_month_nets_to_zero_there(self):
         inv = self.sale(defer_fulfillment=True)
         today = timezone.localdate()
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         v = self.vat_result(today, today)
         self.assertEqual(v["output_vat"], D("0"))
         self.assertEqual(sorted(l["vat_amount"] for l in v["lines"] if l["kind"] in ("sale", "sale_void")),
@@ -161,7 +161,7 @@ class VoidTests(VatBase):
         today = timezone.localdate()
         later = today + timedelta(days=40)
         with self.at(later):
-            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         # the month already filed does not change
         self.assert_agrees(today, today + timedelta(days=30), "150")
         # the void month carries the reversal
@@ -175,7 +175,7 @@ class VoidTests(VatBase):
         today = timezone.localdate()
         later = today + timedelta(days=40)
         with self.at(later):
-            res = self.api.post(f"{URL}{inv.id}/void/")
+            res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
             self.assertEqual(res.status_code, 200, getattr(res, "data", None))
         self.assert_agrees(today, today + timedelta(days=30), "34.88")      # filed month unchanged
         self.assert_agrees(later, later, "-34.88")                          # refund month reduced
@@ -263,7 +263,7 @@ class TurnoverAndRefundEdgeTests(VatBase):
         today = timezone.localdate()
         later = today + timedelta(days=40)
         with self.at(later):
-            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+            self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         first = self.vat_result(today, today + timedelta(days=30))
         second = self.vat_result(later, later)
         zero_turnover = {k: D("0") for k in first["turnover"]}
@@ -276,7 +276,7 @@ class TurnoverAndRefundEdgeTests(VatBase):
         today = timezone.localdate()
         later = today + timedelta(days=40)
         with self.at(later):
-            self.api.post(f"{URL}{inv.id}/void/")
+            self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(self.vat_result(today, today + timedelta(days=30))["turnover"]["taxable_standard"], D("2000"))
         self.assertEqual(self.vat_result(later, later)["turnover"]["taxable_standard"], D("-2000"))
 

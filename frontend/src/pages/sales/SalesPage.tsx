@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useIsMounted } from '@/hooks/useIsMounted'
 import { confirmDialog } from '@/lib/dialog'
 import { useDataRefresh } from '@/hooks/useDataRefresh'
@@ -23,6 +23,11 @@ import DateInput from '@/components/DateInput'
 import { saveBlobFile } from '@/lib/saveBlobFile'
 import type { Invoice } from '@/types'
 import { usePagination } from '@/hooks/usePagination'
+import InvoiceRefundPanel from '@/components/refunds/InvoiceRefundPanel'
+import RefundReasonDialog from '@/components/refunds/RefundReasonDialog'
+import { newIdempotencyKey } from '@/lib/idempotency'
+import { useIsOnline, OFFLINE_MONEY_MESSAGE } from '@/hooks/useIsOnline'
+import { formatCurrency as formatMoney } from '@/lib/utils'
 import Pagination from '@/components/Pagination'
 
 const STATUS_OPTIONS = ['', 'paid', 'proforma', 'confirmed', 'partially_paid', 'credit', 'overdue', 'returned', 'voided']
@@ -185,6 +190,16 @@ export default function SalesPage() {
   const receiptDefaults = useReceiptDefaults()
   const { canEdit: canEditSales } = useModuleAccess('sales')
   const isOwnerOrAdmin = memberRole === 'owner' || memberRole === 'admin' || user?.is_superuser === true
+  const isOwner = memberRole === 'owner' || user?.is_superuser === true
+  const canDecideRefunds = isOwnerOrAdmin || memberRole === 'manager'
+  const online = useIsOnline()
+  // void: the reason dialog, what the void will do, and one key per attempt
+  const [voidInfo, setVoidInfo] = useState<{ money_received: string; refund_by_method: Record<string, string>; stock_lines_returned: number; needs_approval: boolean; can_self_approve: boolean } | null>(null)
+  const voidKey = useRef(newIdempotencyKey())
+  const payKey = useRef(newIdempotencyKey())
+  const returnKey = useRef(newIdempotencyKey())
+  const [refundsPending, setRefundsPending] = useState(0)
+  const [refundPendingOnly, setRefundPendingOnly] = useState(false)
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -273,7 +288,8 @@ export default function SalesPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const { data } = await salesApi.invoices({ search, status: status || undefined, ordering: sortBy, page_size: 5000, ...activeDateParams })
+      const { data } = await salesApi.invoices({ search, status: status || undefined, ordering: sortBy, page_size: 5000, ...(refundPendingOnly ? { refund_pending: true } : {}), ...activeDateParams })
+      salesApi.refundSummary().then(({ data: sm }) => { if (mounted.current) setRefundsPending((sm.pending ?? 0) + (sm.failed ?? 0)) }).catch(() => { /* keep the last count */ })
       const list: Invoice[] = data.results ?? data
       setInvoices(list)
       if (!status) setStatusCounts(countByStatus(list))
@@ -287,7 +303,7 @@ export default function SalesPage() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { load() }, [search, status, sortBy, archiveYear, archiveMonth, customDateFrom, customDateTo])
+  useEffect(() => { load() }, [search, status, sortBy, archiveYear, archiveMonth, customDateFrom, customDateTo, refundPendingOnly])
   useDataRefresh(load)
 
   const openDetail = async (inv: Invoice) => {
@@ -321,7 +337,8 @@ export default function SalesPage() {
         amount, method: payMethod, ...(notes ? { notes } : {}),
         ...(payMethod === 'cheque' && chequeNumber.trim() ? { cheque_number: chequeNumber.trim() } : {}),
         ...(whtSpec ?? {}),
-      })
+      }, payKey.current)
+      payKey.current = newIdempotencyKey()
       toast.success('Payment recorded')
       if (res?.data?.wht_warning) toast(res.data.wht_warning, { icon: '⚠️', duration: 9000 })
       setTenderedAmount(''); setWhtSpec(null); setChequeNumber(''); closeDetail(); load()
@@ -329,16 +346,30 @@ export default function SalesPage() {
     finally { setActing(false) }
   }
 
-  const handleVoid = async () => {
+  const openVoid = async () => {
     if (!selected) return
-    if (!(await confirmDialog('Void this invoice? This cannot be undone.'))) return
+    if (!online) { toast.error(OFFLINE_MONEY_MESSAGE); return }
+    try {
+      const { data } = await salesApi.voidPreview(selected.id)
+      voidKey.current = newIdempotencyKey()
+      setVoidInfo(data)
+    } catch (e: any) {
+      const m = e?.response?.data?.error
+      toast.error(typeof m === 'string' ? m : 'Could not check this invoice')
+    }
+  }
+
+  const submitVoid = async (reason: { reason_code: string; reason_note: string }) => {
+    if (!selected) return
     setActing(true)
     try {
-      await salesApi.void(selected.id)
-      toast.success('Invoice voided')
-      closeDetail(); load()
-    } catch { toast.error('Failed to void invoice') }
-    finally { setActing(false) }
+      const { data } = await salesApi.void(selected.id, reason, voidKey.current)
+      toast.success(data?.outcome === 'requested' ? 'Sent to your manager for approval.' : 'Invoice voided')
+      setVoidInfo(null); closeDetail(); load()
+    } catch (e: any) {
+      const m = e?.response?.data?.error
+      toast.error(typeof m === 'string' ? m : 'Failed to void invoice')
+    } finally { setActing(false) }
   }
 
   const [fulfillingId, setFulfillingId] = useState<string | null>(null)
@@ -642,7 +673,8 @@ export default function SalesPage() {
         return_date: returnDate,
         restocked: returnRestocked,
         ...(refundMethod ? { refund_method: refundMethod } : {}),
-      })
+      }, returnKey.current)
+      returnKey.current = newIdempotencyKey()
       toast.success('Return processed successfully')
       setShowReturn(false)
       closeDetail()
@@ -696,6 +728,15 @@ export default function SalesPage() {
             </button>
           ))}
         </div>
+      )}
+
+      {(refundsPending > 0 || refundPendingOnly) && (
+        <button
+          type="button" onClick={() => setRefundPendingOnly((v) => !v)} aria-pressed={refundPendingOnly}
+          className="w-full sm:w-auto rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-300 text-left"
+        >
+          {refundPendingOnly ? 'Showing: refunds pending at provider. Click to show all.' : `${refundsPending} refund${refundsPending === 1 ? '' : 's'} pending at provider. Click to see them.`}
+        </button>
       )}
 
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
@@ -1054,6 +1095,19 @@ export default function SalesPage() {
               )}
             </div>
 
+            {inv && (inv.pending_refund_request || (inv.refund_payouts?.length ?? 0) > 0 || canEditSales || isOwnerOrAdmin) && (
+              <div className="border-t border-surface-700 px-6 py-4">
+                <InvoiceRefundPanel
+                  invoice={inv as any}
+                  canDecide={canDecideRefunds}
+                  isOwner={isOwner}
+                  userId={user?.id}
+                  canEdit={canEditSales || isOwnerOrAdmin}
+                  onChanged={() => { if (selected) openDetail(selected); load() }}
+                />
+              </div>
+            )}
+
             {/* Drawer footer */}
             {inv?.status !== 'voided' && (
               <div className="border-t border-surface-700 px-6 py-4 space-y-2">
@@ -1094,12 +1148,14 @@ export default function SalesPage() {
                   </button>
                 )}
                 <button
-                  onClick={handleVoid}
-                  disabled={acting}
+                  onClick={openVoid}
+                  disabled={acting || !online || !!inv?.pending_refund_request}
+                  title={!online ? OFFLINE_MONEY_MESSAGE : inv?.pending_refund_request ? 'A request is already waiting for approval' : undefined}
                   className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-500/30 text-red-400 hover:bg-red-500/10 text-sm font-medium transition-colors"
                 >
                   <Ban size={14} /> Void Invoice
                 </button>
+                {!online && <p className="text-xs text-amber-400 text-center">Connect to the internet to void.</p>}
                 {isOwnerOrAdmin && (inv?.status === 'draft' || inv?.status === 'proforma') && (
                   <button
                     onClick={handleDeleteInvoice}
@@ -1123,6 +1179,24 @@ export default function SalesPage() {
       )}
 
       {/* ── Edit Invoice Modal ──────────────────────────────────────────────── */}
+      {voidInfo && inv && (
+        <RefundReasonDialog
+          title={`Void ${inv.invoice_number}?`}
+          summary={[
+            parseFloat(voidInfo.money_received) > 0
+              ? `Voiding ${inv.invoice_number} will give back ${formatMoney(voidInfo.money_received)} (${Object.entries(voidInfo.refund_by_method).map(([m, v]) => `${m.replace('_', ' ')} ${formatMoney(v)}`).join(', ')})` +
+                `${voidInfo.stock_lines_returned ? ` and put ${voidInfo.stock_lines_returned} item${voidInfo.stock_lines_returned === 1 ? '' : 's'} back in stock` : ''}. This cannot be undone.`
+              : `Voiding ${inv.invoice_number} cancels it${voidInfo.stock_lines_returned ? ` and puts ${voidInfo.stock_lines_returned} item${voidInfo.stock_lines_returned === 1 ? '' : 's'} back in stock` : ''}. This cannot be undone.`,
+            ...(voidInfo.needs_approval && !voidInfo.can_self_approve ? ['Money was taken, so a manager has to approve this before anything changes.'] : []),
+          ]}
+          moneyTaken={voidInfo.needs_approval}
+          confirmText={voidInfo.needs_approval && !voidInfo.can_self_approve ? 'Ask for approval' : 'Void invoice'}
+          busy={acting} offline={!online}
+          onClose={() => setVoidInfo(null)}
+          onSubmit={submitVoid}
+        />
+      )}
+
       {showEditInvoice && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60" onClick={() => setShowEditInvoice(false)} />
@@ -1330,6 +1404,7 @@ export default function SalesPage() {
                   <option value="cash">Cash from the till</option>
                   <option value="bank">Bank transfer</option>
                   <option value="account">Take it off what they owe</option>
+                  {inv?.customer && <option value="store_credit">Store credit (the customer can spend it later)</option>}
                 </select>
                 <p className="text-xs text-slate-500 mt-1">
                   Cash and bank refunds pay back at most what was actually paid on this invoice.

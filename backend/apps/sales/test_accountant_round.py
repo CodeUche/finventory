@@ -57,7 +57,7 @@ class OldStyleReceiptTests(Zero):
         inv = self.sale(payment_method="credit", amount_paid="0")
         self.old_credit_payment(inv, "1000")
         self.assertEqual(self.gl("cash"), D("1000"))
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         self.zero_everywhere()
 
     def test_delete_of_an_old_part_paid_credit_invoice_reverses_the_receipt(self):
@@ -70,7 +70,15 @@ class OldStyleReceiptTests(Zero):
         inv = self.sale(amount_paid="1000.00")                 # part paid, rest owed
         self.old_gateway_payment(inv, "500")
         self.assertEqual(self.gl("bank"), D("500"))
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
+        # the bank money is only owed back until the provider confirms it: it stays in the bank
+        # and 2060 holds the liability; "Mark refund done" then clears both
+        self.assertEqual(self.gl("bank"), D("500"))
+        payout = inv.refund_payouts.get(method="bank_transfer")
+        self.assertEqual(payout.status, "pending")
+        res = self.api.post(f"/api/v1/sales/refund-payouts/{payout.id}/mark_done/",
+                            {"done_on": date.today().isoformat(), "provider_reference": "PSK-1"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
         self.zero_everywhere()
 
     def test_old_style_deferred_delivery_does_not_debit_cash_twice_for_a_gateway_payment(self):
@@ -90,7 +98,7 @@ class OldStyleReceiptTests(Zero):
 class RetryAfterVoidTests(Zero):
     def test_a_voided_invoice_is_never_reposted(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         before = JournalEntry.objects.filter(organisation=self.org).count()
         ok, msg = AccountingService.retry_gl_post(self.org, "invoice", str(inv.id), self.user)
         self.assertFalse(ok)
@@ -100,7 +108,7 @@ class RetryAfterVoidTests(Zero):
 
     def test_post_sale_journal_itself_refuses_a_voided_invoice(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
-        self.api.post(f"{URL}{inv.id}/void/")
+        self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         inv.refresh_from_db()
         with self.assertRaises(ValueError):
             AccountingService.post_sale_journal(self.org, inv, self.user)
@@ -249,7 +257,7 @@ class EditRepostTests(Zero):
     def test_void_after_an_edit_nets_everything_to_zero(self):
         inv = self.sale(payment_method="credit", amount_paid="0")
         self.edit(inv)
-        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/").status_code, 200)
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json").status_code, 200)
         for role in ("cash", "bank", "ar", "deposits", "vat", "revenue", "cogs", "inventory"):
             self.assertEqual(self.gl(role), D("0"), role)
         self.customer.refresh_from_db()
