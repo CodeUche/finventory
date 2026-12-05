@@ -2348,8 +2348,10 @@ export const posApi = {
 // ─── Cash handling: tax customers withheld, cheques, bank deposits, card settlements ─────────
 export const cashApi = {
   /** What the customer should withhold from a payment (the base never includes VAT). Amounts are decimal strings. */
-  whtProposal: (params: { invoice: string; amount: string; wht_rate_id?: string; rate_percent?: string; entered_amount?: string }) =>
+  whtProposal: (params: { invoice: string; amount: string; wht_rate_id?: string; rate_percent?: string; entered_amount?: string; payment_type?: string; payee_type?: 'company' | 'individual'; payment_date?: string }) =>
     api.get('/sales/withholding/proposal/', { params }),
+  /** Kinds of payment in the withholding tax rate schedule, with today's company and individual rates. */
+  whtPaymentTypes: () => api.get('/sales/withholding/payment-types/'),
   withholdings: (params?: object) => api.get('/sales/withholding/', { params }),
   supportWithholding: (id: string, data: { certificate_reference: string; certificate_date?: string; payer_tin?: string }) =>
     api.post(`/sales/withholding/${id}/support/`, data),
