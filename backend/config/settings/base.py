@@ -575,6 +575,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "customers.check_store_credit_balances",
         "schedule": crontab(hour=0, minute=30),
     },
+    # Delete saved answers to retried requests (idempotency records) that expired, daily at 00:40
+    "purge-expired-idempotency-records-daily": {
+        "task": "core.purge_expired_idempotency_records",
+        "schedule": crontab(hour=0, minute=40),
+    },
     # Generate recurring invoices daily at 00:10
     "generate-recurring-invoices-daily": {
         "task": "sales.generate_recurring_invoices",

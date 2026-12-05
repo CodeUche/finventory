@@ -42,16 +42,24 @@ from rest_framework.response import Response
 logger = logging.getLogger(__name__)
 
 _TTL_HOURS = 24
-_MAX_KEY_LEN = 128
+_MAX_KEY_LEN = 255      # the client's key is hashed before it is stored, so its length cannot overflow the column
 SUCCESS_STATUSES = (200, 201, 202, 204)
+
+
+def _plain_key(action: str, org_id, raw_key: str, user_id=None) -> str:
+    """The stored key as older code wrote it (the client's text as it was). Only used to honour
+    rows written before keys were hashed, during a rolling deploy."""
+    if user_id is not None:
+        return f"{action}:{org_id}:{user_id}:{raw_key}"
+    return f"{action}:{org_id}:{raw_key}"
 
 
 def scoped_key(action: str, org_id, raw_key: str, user_id=None) -> str:
     """The stored key: namespaced by action, organisation (and user), so one
-    business's saved response can never be replayed in another."""
-    if user_id is not None:
-        return f"{action}:{org_id}:{user_id}:{raw_key}"
-    return f"{action}:{org_id}:{raw_key}"
+    business's saved response can never be replayed in another. The client's own
+    text is hashed (SHA-256), so a long key cannot overflow the column and is not kept."""
+    digest = hashlib.sha256((raw_key or "").encode("utf-8")).hexdigest()
+    return _plain_key(action, org_id, digest, user_id)
 
 
 def _body_hash(request) -> str:
@@ -99,7 +107,10 @@ def run_idempotent(request, action: str, work):
     # A row left by older code (key without the user in it, claimed before the work and
     # saved after): honour it during a rolling deploy, so a retry is not run twice.
     legacy = IdempotencyRecord.objects.filter(
-        user_id=request.user.id, key=scoped_key(action, org.id, raw_key)).first()
+        user_id=request.user.id,
+        key__in=[scoped_key(action, org.id, raw_key), _plain_key(action, org.id, raw_key),
+                 _plain_key(action, org.id, raw_key, request.user.id)],
+    ).first()
     if legacy is not None and (legacy.expires_at > timezone.now() or legacy.response_status == 0):
         return _replay(legacy, body_hash)
 
