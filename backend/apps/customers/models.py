@@ -172,7 +172,10 @@ class StoreCreditMovement(TenantAwareModel):
 
     class Meta(TenantAwareModel.Meta):
         ordering = ["-created_at", "-id"]
-        indexes = [models.Index(fields=["organisation", "customer", "created_at"])]
+        indexes = [
+            models.Index(fields=["organisation", "customer", "created_at"]),
+            models.Index(fields=["organisation", "created_at"], name="sc_move_org_created_idx"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["organisation", "receipt_number"],

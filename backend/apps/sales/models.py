@@ -673,7 +673,10 @@ class RefundPayout(TenantAwareModel):
 
     class Meta(TenantAwareModel.Meta):
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["organisation", "status"])]
+        indexes = [
+            models.Index(fields=["organisation", "status"]),
+            models.Index(fields=["organisation", "created_at"], name="refundpay_org_created_idx"),
+        ]
 
     def __str__(self):
         return f"Refund {self.amount} {self.document_number} ({self.status})"

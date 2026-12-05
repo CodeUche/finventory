@@ -50,4 +50,8 @@ class Migration(migrations.Migration):
                 'constraints': [models.UniqueConstraint(condition=models.Q(('receipt_number', ''), _negated=True), fields=('organisation', 'receipt_number'), name='uniq_store_credit_receipt_per_org')],
             },
         ),
+        migrations.AddIndex(
+            model_name='storecreditmovement',
+            index=models.Index(fields=['organisation', 'created_at'], name='sc_move_org_created_idx'),
+        ),
     ]

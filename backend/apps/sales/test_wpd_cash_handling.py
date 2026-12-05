@@ -699,7 +699,8 @@ class ControlCheckTests(CashBase):
         results = control_checks.run_checks(self.org)
         self.assertEqual({r["key"] for r in results},
                          {"accounts_receivable", "accounts_payable", "wht_receivable", "undeposited_funds", "gateway_clearing",
-                          "grni", "wht_payable"})   # the last two are registered by the purchases work
+                          "grni", "wht_payable",    # registered by the purchases work
+                          "customer_deposits", "refunds_payable"})   # registered by the customer-money work
         for r in results:
             self.assertTrue(r["ok"], r)
 
@@ -743,7 +744,7 @@ class ControlCheckTests(CashBase):
             self.user, source_type="manual_journal", source_ref="z")
         control_checks.run_daily(self.org)
         control_checks.run_daily(self.org)                       # twice the same day: still one row each
-        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 7)
+        self.assertEqual(ControlCheckRun.objects.filter(organisation=self.org).count(), 9)
         bad = ControlCheckRun.objects.get(organisation=self.org, check_key="wht_receivable")
         self.assertFalse(bad.ok)
         self.assertEqual(bad.variance, D("5"))

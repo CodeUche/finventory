@@ -26,6 +26,7 @@ from django.test import TestCase
 INDEXED = {
     "bills_bill",
     "core_auditlog",
+    "customers_storecreditmovement",
     "helpdesk_supportticket",
     "integrations_webhooksubscription",
     "inventory_stockmovement",
@@ -39,6 +40,7 @@ INDEXED = {
     "pos_kitchenorderticket",
     "pos_posorder",
     "quotes_quote",
+    "sales_refundpayout",
     "storefront_storefrontorder",
 }
 

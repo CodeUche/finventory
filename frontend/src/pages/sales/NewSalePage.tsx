@@ -9,6 +9,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { newIdempotencyKey } from '@/lib/idempotency'
+import { useIsOnline } from '@/hooks/useIsOnline'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Grid3x3, Loader2, Mail, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -284,7 +285,9 @@ export default function NewSalePage() {
   const [amountPaid, setAmountPaid] = useState('')
   const [applyCredit, setApplyCredit] = useState(false)
   const customerStoreCredit = parseFloat(selectedCustomer?.store_credit ?? '0')
-  const creditApplied = applyCredit && customerStoreCredit > 0 ? Math.min(customerStoreCredit, grandTotal) : 0
+  // Store credit is shared between tills: it cannot be spent offline (the balance cannot be trusted).
+  const online = useIsOnline()
+  const creditApplied = online && applyCredit && customerStoreCredit > 0 ? Math.min(customerStoreCredit, grandTotal) : 0
   const effectiveBalanceDue = grandTotal - creditApplied
   const tenderedNum = parseFloat(stripCommas(amountPaid)) || 0
   const changeGiven = payNow && paymentMethod === 'cash' && tenderedNum > effectiveBalanceDue
@@ -908,12 +911,14 @@ export default function NewSalePage() {
 
             {selectedCustomer && customerStoreCredit > 0 && !isNaN(customerStoreCredit) && (
               <label className="ds-check-card">
-                <input type="checkbox" className="ds-check" checked={applyCredit} disabled={locked}
+                <input type="checkbox" className="ds-check" checked={applyCredit && online} disabled={locked || !online}
                   onChange={(e) => setApplyCredit(e.target.checked)} />
                 <div>
                   <p className="text-sm font-medium ds-line-good">Apply store credit</p>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {formatCurrency(customerStoreCredit)} available · deducts {formatCurrency(Math.min(customerStoreCredit, grandTotal))} from the balance
+                    {online
+                      ? `${formatCurrency(customerStoreCredit)} available · deducts ${formatCurrency(Math.min(customerStoreCredit, grandTotal))} from the balance`
+                      : 'Connect to the internet to use store credit.'}
                   </p>
                 </div>
               </label>

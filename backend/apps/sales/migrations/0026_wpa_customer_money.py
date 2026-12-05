@@ -140,4 +140,8 @@ class Migration(migrations.Migration):
             model_name='refundauditentry',
             index=models.Index(fields=['organisation', 'invoice', 'occurred_at'], name='sales_refun_organis_5841f5_idx'),
         ),
+        migrations.AddIndex(
+            model_name='refundpayout',
+            index=models.Index(fields=['organisation', 'created_at'], name='refundpay_org_created_idx'),
+        ),
     ]
