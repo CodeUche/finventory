@@ -125,8 +125,8 @@ class WHTSettingsSerializer(serializers.ModelSerializer):
         return v
 
     def validate_no_tin_multiplier(self, v):
-        if v < 1 or v > 10:
-            raise serializers.ValidationError("The multiplier is between 1 and 10.")
+        if v < 1 or v > 3:
+            raise serializers.ValidationError("The multiplier is between 1 and 3.")
         return v
 
     def validate_small_vendor_threshold(self, v):

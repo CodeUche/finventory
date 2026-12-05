@@ -32,6 +32,7 @@ from django.db import transaction
 
 ZERO = Decimal("0")
 HUNDRED = Decimal("100")
+MAX_NO_TIN_MULTIPLIER = Decimal("3")   # the no-TIN rate is at most 3x the normal one
 
 # Seeded once per organisation; afterwards they are ordinary editable rows.
 # (code, label, company %, individual %)
@@ -114,8 +115,11 @@ def vat_free_part(bill, amount) -> Decimal:
     return q2(amount * sub / total)
 
 
-def compute_wht(organisation, supplier, payment_type, base, on_date) -> dict:
+def compute_wht(organisation, supplier, payment_type, base, on_date, threshold_base=None) -> dict:
     """Work out the withholding for one payment. Raises ValueError (plain words) when there is no rate.
+
+    `threshold_base` is what the small-supplier exemption is tested against: the whole bill before VAT
+    (so paying one big bill in small parts cannot make every part "small"). It defaults to `base`.
 
     Returns a dict: rate_percent, scheduled_rate_percent, wht_amount, base_amount, note, exempt,
     doubled, schedule_rate (model or None), payment_type_label, due_date."""
@@ -131,15 +135,18 @@ def compute_wht(organisation, supplier, payment_type, base, on_date) -> dict:
     base = q2(base)
     has_tin = tin_helpers.has_valid_tin(supplier)
     rate, note, exempt, doubled = scheduled, "", False, False
-    if has_tin and base < Decimal(str(cfg.small_vendor_threshold)):
+    test_base = q2(threshold_base) if threshold_base is not None else base
+    if has_tin and test_base < Decimal(str(cfg.small_vendor_threshold)):
         rate, exempt = ZERO, True
-        note = ("Small supplier exemption: the supplier has a valid TIN and this payment (before VAT) is under %s."
+        note = ("Small supplier exemption: the supplier has a valid TIN and this bill (before VAT) is under %s."
                 % format(Decimal(str(cfg.small_vendor_threshold)), ",.0f"))
     elif not has_tin:
-        rate = scheduled * Decimal(str(cfg.no_tin_multiplier))
+        multiplier = min(max(Decimal(str(cfg.no_tin_multiplier)), Decimal("1")), MAX_NO_TIN_MULTIPLIER)
+        rate = min(scheduled * multiplier, HUNDRED)        # never more than the whole payment
         doubled = True
         note = ("The supplier has no valid TIN, so the rate is %sx the normal %s%%."
-                % (format(Decimal(str(cfg.no_tin_multiplier)).normalize(), "f"), format(scheduled.normalize(), "f")))
+                % (format(multiplier.normalize(), "f"), format(scheduled.normalize(), "f")))
+    rate = min(rate, HUNDRED)
     amount = q2(base * rate / HUNDRED)
     return {
         "rate_percent": rate, "scheduled_rate_percent": scheduled, "wht_amount": amount, "base_amount": base,
@@ -152,7 +159,10 @@ def preview_for_payment(bill, amount, payment_type, on_date) -> dict:
     """What a payment would look like with withholding: used by the pay screen before saving."""
     amount = Decimal(str(amount))
     base = vat_free_part(bill, amount)
-    c = compute_wht(bill.organisation, bill.supplier, payment_type, base, on_date)
+    # The small-supplier test uses the whole bill before VAT, not this part payment.
+    bill_base = Decimal(str(bill.subtotal or 0)) if Decimal(str(bill.subtotal or 0)) > ZERO else None
+    c = compute_wht(bill.organisation, bill.supplier, payment_type, base, on_date,
+                    threshold_base=max(bill_base, base) if bill_base is not None else None)
     c["gross_paid"] = amount
     c["net_paid"] = amount - c["wht_amount"]
     return c
