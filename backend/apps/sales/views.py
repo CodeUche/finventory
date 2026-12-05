@@ -350,7 +350,6 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 # as unpaid, and only by saying so (allow_unpaid_walk_in).
                 strict_walk_in=not (d.get("allow_unpaid_walk_in") and can_override),
                 put_balance_on_customer=True,
-                charge_delivery_vat=True,
             )
             try:
                 from apps.core.models import AuditLog as _AL
@@ -767,6 +766,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                     restocked=d.get("restocked", True),
                     return_date=d.get("return_date"),
                     refund_method=d.get("refund_method"),
+                    refund_delivery=d.get("refund_delivery", False),
                 )
             return Response(SaleReturnSerializer(sale_return).data, status=201)
         except ValueError as e:

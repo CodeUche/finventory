@@ -25,7 +25,10 @@ OUTPUT VAT
     half-up to the kobo when the sale was made). It is reconciled to
     Invoice.tax_amount and any mismatch is FLAGGED in the result, not changed.
   * Returns / credit notes: SaleReturnItem.tax_refund is subtracted in the period
-    of the return date.
+    of the return date. The delivery-charge VAT (SaleReturn.delivery_tax_refund) is subtracted too, but
+    ONLY when the return also refunded the delivery charge; a return of goods alone leaves it in output VAT.
+  * The delivery charge itself is turnover of the same kind as the goods it travelled with
+    (SaleItem.delivery_share), so a zero-rated basket's delivery is zero-rated turnover.
   * No floor: a negative result is a refund / carry-forward and is returned as
     a negative number.
   * Zero-rated and exempt sales carry tax 0 but their value is reported in the
@@ -283,7 +286,7 @@ def _was_ever_a_sale(organisation, inv):
 
 
 def _output_lines(organisation, date_from, date_to):
-    from apps.sales.models import Invoice, SaleItem, SaleReturnItem
+    from apps.sales.models import Invoice, SaleItem, SaleReturn, SaleReturnItem
 
     # Which invoices have their VAT due in this period, and on what date (see
     # _effective_vat_date). A VOIDED invoice stays in the month it was raised (a return already
@@ -318,7 +321,7 @@ def _output_lines(organisation, date_from, date_to):
         "invoice_id", "invoice__invoice_number", "invoice__issue_date", "invoice__tax_amount",
         "invoice__shipping_tax_amount",
         "invoice__status", "invoice__customer__name", "invoice__customer__tin",
-        "tax_amount", "tax_rate", "line_total",
+        "tax_amount", "tax_rate", "line_total", "delivery_share",
         "product__is_taxable", "product__tax_class__treatment",
     )
 
@@ -327,7 +330,9 @@ def _output_lines(organisation, date_from, date_to):
     overdue_vat = ZERO
     for r in item_rows:
         tax = _d(r["tax_amount"])
-        net = _d(r["line_total"]) - tax
+        # the line's share of the delivery charge is turnover of the same kind as the goods
+        # it travelled with (a zero-rated line's delivery is zero-rated turnover)
+        net = _d(r["line_total"]) - tax + _d(r["delivery_share"])
         rate = _d(r["tax_rate"])
         bucket = _bucket(rate, tax, r["product__tax_class__treatment"], r["product__is_taxable"])
         turnover[bucket] += net
@@ -404,10 +409,11 @@ def _output_lines(organisation, date_from, date_to):
         counted_ids = [i.id for i in Invoice.objects.filter(
             organisation=organisation, id__in=list(void_in_period)) if _was_ever_a_sale(organisation, i)]
         for r in SaleItem.objects.filter(organisation=organisation, invoice_id__in=counted_ids).values(
-                "tax_amount", "tax_rate", "line_total", "product__is_taxable", "product__tax_class__treatment"):
+                "tax_amount", "tax_rate", "line_total", "delivery_share",
+                "product__is_taxable", "product__tax_class__treatment"):
             tax = _d(r["tax_amount"])
             turnover[_bucket(_d(r["tax_rate"]), tax, r["product__tax_class__treatment"],
-                             r["product__is_taxable"])] -= _d(r["line_total"]) - tax
+                             r["product__is_taxable"])] -= _d(r["line_total"]) - tax + _d(r["delivery_share"])
 
     ret_rows = SaleReturnItem.objects.filter(
         organisation=organisation,
@@ -434,6 +440,24 @@ def _output_lines(organisation, date_from, date_to):
         })
         e["vat"] += vat_back
         e["net"] += net_back
+    # A return that also refunded the delivery charge gives back that charge (turnover, by the lines'
+    # own delivery shares) and the VAT on it. A return that kept the delivery changes none of this.
+    delivery_back = SaleReturn.objects.filter(
+        organisation=organisation, delivery_refund_amount__gt=0,
+        return_date__gte=date_from, return_date__lte=date_to, invoice__status__in=OUTPUT_INVOICE_STATUSES,
+    )
+    for sr in delivery_back.select_related("invoice", "invoice__customer"):
+        for r in SaleItem.objects.filter(organisation=organisation, invoice=sr.invoice).values(
+                "tax_amount", "tax_rate", "delivery_share", "product__is_taxable", "product__tax_class__treatment"):
+            turnover[_bucket(_d(r["tax_rate"]), _d(r["tax_amount"]), r["product__tax_class__treatment"],
+                             r["product__is_taxable"])] -= _d(r["delivery_share"])
+        e = per_return.setdefault(sr.id, {
+            "number": sr.return_number, "date": sr.return_date,
+            "customer": sr.invoice.customer.name if sr.invoice.customer else "",
+            "tin": (sr.invoice.customer.tin if sr.invoice.customer else "") or "", "net": ZERO, "vat": ZERO,
+        })
+        e["vat"] += _d(sr.delivery_tax_refund)
+        e["net"] += _d(sr.delivery_refund_amount)
     for rid, e in per_return.items():
         lines.append(_line(
             kind="sale_return", direction="output", document_id=str(rid), source_ref=e["number"],
@@ -749,7 +773,7 @@ def _legacy_reports_method(organisation, date_from, date_to):
 
 def _legacy_tax_service_method(organisation, date_from, date_to):
     from apps.bills.models import Bill
-    from apps.sales.models import SaleItem, SaleReturnItem
+    from apps.sales.models import SaleItem, SaleReturn, SaleReturnItem
 
     out = SaleItem.objects.filter(
         organisation=organisation, invoice__issue_date__gte=date_from, invoice__issue_date__lte=date_to,
@@ -759,6 +783,9 @@ def _legacy_tax_service_method(organisation, date_from, date_to):
         organisation=organisation, sale_return__return_date__gte=date_from,
         sale_return__return_date__lte=date_to, tax_refund__isnull=False,
     ).aggregate(t=Sum("tax_refund"))["t"] or ZERO
+    ret += SaleReturn.objects.filter(
+        organisation=organisation, return_date__gte=date_from, return_date__lte=date_to,
+    ).aggregate(t=Sum("delivery_tax_refund"))["t"] or ZERO
     out = max(ZERO, out - ret)
     # The old exempt-bill exclusion queried a field that does not exist, failed
     # silently and fell back to counting every bill. Reproduced as it behaved.

@@ -57,10 +57,9 @@ class FoundationAccount:
     keywords: tuple = field(default_factory=tuple)
     description: str = ""
     # False: the account is created (and found by its accessor) but the mapping
-    # role is NOT filled automatically, because filling it changes how existing
-    # postings land. Delivery income is the one such role today: mapping it moves
-    # every sale's delivery charge off plain revenue. The delivery work package
-    # turns this on when it rewrites those postings and their tests.
+    # role is NOT filled automatically, because filling it would change how
+    # existing postings land. Every role is True today: delivery income was the one
+    # exception until the delivery-VAT work package (0.4.3) rewrote those postings.
     map_by_default: bool = True
 
 
@@ -93,8 +92,7 @@ FOUNDATION_ACCOUNTS = (
     FoundationAccount(
         "shipping_income_account", "4090", "Delivery Income", AccountType.REVENUE, "Sales Income",
         keywords=("delivery", "shipping", "freight", "carriage"),
-        description="Delivery charged to customers, kept apart from product sales.",
-        map_by_default=False),
+        description="Delivery charged to customers, kept apart from product sales."),
     FoundationAccount(
         "casualty_loss_account", "6900", "Casualty and Other Losses", AccountType.EXPENSE, "Overhead Expenses",
         keywords=("casualty",),
@@ -294,13 +292,9 @@ def gateway_fees_account(organisation):
 
 
 def delivery_income_account(organisation):
-    """Delivery Income (the existing shipping_income_account role).
-
-    Until the delivery work package switches the mapping on, the role stays
-    empty on purpose (sales keep posting delivery to plain revenue). So this
-    returns the mapped account, else the organisation's Delivery Income account
-    created by ensure_foundation_accounts, else raises GLAccountNotConfigured.
-    """
+    """Delivery Income (the existing shipping_income_account role), which every sale's
+    delivery charge posts to. Returns the mapped account, else the organisation's Delivery
+    Income account created by ensure_foundation_accounts, else raises GLAccountNotConfigured."""
     from .exceptions import GLAccountNotConfigured
     try:
         return _role(organisation, "shipping_income_account")

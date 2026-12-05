@@ -79,6 +79,10 @@ export interface ReceiptData {
   taxIncluded?: number | string
   /** Discount taken off the whole sale rather than a line. Only set when real. */
   transactionDiscount?: number | string
+  /** Delivery charge on the sale (before its VAT). Printed as its own row, so Subtotal + the rows = Total. */
+  delivery?: number | string
+  /** VAT charged on the delivery charge. `tax` still holds ALL the VAT; this part is printed as "VAT on delivery". */
+  deliveryTax?: number | string
   total: number | string
   payments?: ReceiptPayment[]
   amountTendered?: number | string
@@ -144,8 +148,20 @@ const lineDiscountKobo = (d: ReceiptData) => d.lines.reduce((a, l) => a + kobo(l
 const discountTotalKobo = (d: ReceiptData) =>
   kobo(d.discount) || (lineDiscountKobo(d) + kobo(d.transactionDiscount))
 
-/** VAT that is added on top of the prices — the only VAT that belongs in the arithmetic. */
-const vatAddedKobo = (d: ReceiptData) => Math.max(0, kobo(d.tax) - kobo(d.taxIncluded))
+/** VAT on the delivery charge (a part of `tax`, shown on its own row). */
+const deliveryVatKobo = (d: ReceiptData) => Math.max(0, kobo(d.deliveryTax))
+const deliveryKobo = (d: ReceiptData) => Math.max(0, kobo(d.delivery))
+/** VAT on the GOODS that is added on top of the prices — the VAT row; the delivery VAT has its own row. */
+const vatAddedKobo = (d: ReceiptData) => Math.max(0, kobo(d.tax) - kobo(d.taxIncluded) - deliveryVatKobo(d))
+/** Delivery charge and its VAT as their own rows, so the figures above the total add up to it. */
+const deliveryRows = (d: ReceiptData, colon = false): string => {
+  const c = colon ? ':' : ''
+  return (deliveryKobo(d) ? `<tr><td>Delivery${c}</td><td class="amt">${money(deliveryKobo(d) / 100)}</td></tr>` : '')
+    + (deliveryVatKobo(d) ? `<tr><td>VAT on delivery${c}</td><td class="amt">${money(deliveryVatKobo(d) / 100)}</td></tr>` : '')
+}
+const deliveryLeads = (d: ReceiptData): string =>
+  (deliveryKobo(d) ? `<div class="lead"><span>Delivery</span><span class="fill"></span><span class="amt">${money(deliveryKobo(d) / 100)}</span></div>` : '')
+  + (deliveryVatKobo(d) ? `<div class="lead"><span>VAT on delivery</span><span class="fill"></span><span class="amt">${money(deliveryVatKobo(d) / 100)}</span></div>` : '')
 /** VAT that is already inside the prices. Shown for information, never added. */
 const vatIncludedKobo = (d: ReceiptData) => Math.max(0, kobo(d.taxIncluded))
 
@@ -355,6 +371,7 @@ const totalsBlock = (d: ReceiptData, totalLabel = 'TOTAL') => `
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
+    ${deliveryRows(d)}
     <tr class="tot"><td>${totalLabel}</td><td class="amt">${money(d.total)}</td></tr>
     ${vatIncludedRow(d)}
   </table>`
@@ -470,6 +487,7 @@ function tplBranded(d: ReceiptData): string {
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
+    ${deliveryRows(d)}
   </table>
   <div class="thick"></div>
   <table><tr class="tot"><td>TOTAL</td><td class="amt">${money(d.total)}</td></tr>${vatIncludedRow(d)}</table>
@@ -528,6 +546,7 @@ function tplSalesReceipt(d: ReceiptData): string {
     <tr class="b"><td>Sub Total:</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${discountRows}
     ${vatAddedKobo(d) ? `<tr><td>VAT:</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
+    ${deliveryRows(d, true)}
   </table>
   <div class="rule"></div>
   <table><tr class="tot"><td>Total:</td><td class="amt">${money(d.total)}</td></tr>${vatIncludedRow(d)}</table>
@@ -592,6 +611,7 @@ function tplShopBarcode(d: ReceiptData): string {
   <div class="lead"><span>Subtotal</span><span class="fill"></span><span class="amt">${money(d.subtotal)}</span></div>
   ${Number(d.discount || 0) ? `<div class="lead"><span>Discount</span><span class="fill"></span><span class="amt">-${money(d.discount!)}</span></div>` : ''}
   ${vatAddedKobo(d) ? `<div class="lead"><span>VAT</span><span class="fill"></span><span class="amt">${money(vatAddedKobo(d) / 100)}</span></div>` : ''}
+  ${deliveryLeads(d)}
   <div class="lead b tl"><span>Total</span><span class="fill"></span><span class="amt">${money(d.total)}</span></div>
   ${vatIncludedKobo(d) ? `<div class="small ind">VAT included in total: ${money(vatIncludedKobo(d) / 100)}</div>` : ''}
   ${paymentsBlock(d)}

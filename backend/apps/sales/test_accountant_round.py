@@ -349,6 +349,10 @@ class EditRepostTests(Zero):
         res = self.edit(inv, items=[{"product_id": str(self.taxed.id), "quantity": 2, "unit_price": "1000"}],
                         shipping_amount="300")
         self.assertEqual(res.status_code, 200, getattr(res, "data", None))
-        self.assertEqual(self.gl("ar"), D("2450"))
-        self.assertEqual(self.gl("revenue"), D("-2300"))
+        # 2,000 goods + 150 VAT, then delivery 300 + 22.50 VAT (7.5% like the goods): AR 2,472.50.
+        # Delivery is its own income now (Delivery Income), not part of plain revenue.
+        self.assertEqual(self.gl("ar"), D("2472.50"))
+        self.assertEqual(self.gl("revenue"), D("-2000"))
+        self.assertEqual(self.gl("delivery"), D("-300"))
+        self.assertEqual(self.gl("vat"), D("-172.50"))
         self.assert_subledgers()

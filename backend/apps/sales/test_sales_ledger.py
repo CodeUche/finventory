@@ -59,6 +59,7 @@ class LedgerBase(Base):
         return AccountMappingService.resolve(self.org, {
             "cash": "cash_account", "bank": "bank_account", "vat": "vat_output_account",
             "revenue": "revenue_account", "cogs": "cogs_account", "inventory": "inventory_account",
+            "delivery": "shipping_income_account",
         }[role])
 
     def gl(self, role):
@@ -76,7 +77,7 @@ class LedgerBase(Base):
     def entry_lines(self, entry):
         out = {}
         for ln in entry.lines.all():
-            for role in ("cash", "bank", "ar", "deposits", "vat", "revenue", "cogs", "inventory"):
+            for role in ("cash", "bank", "ar", "deposits", "vat", "revenue", "cogs", "inventory", "delivery"):
                 if self.acct(role).id == ln.account_id:
                     d, c = out.get(role, (D("0"), D("0")))
                     out[role] = (d + ln.debit, c + ln.credit)
@@ -389,9 +390,10 @@ class DeliveryChargeTests(LedgerBase):
     def test_delivery_500_paid_in_full(self):
         inv = self.sale(shipping_amount="500", amount_paid="2687.50")
         self.assertEqual(inv.status, "paid")
+        # delivery 500 is its own income line (Delivery Income), no longer inside revenue
         self.assertEqual(self.entry_lines(self.entries("sale", inv.id)[0]), {
-            "cash": (D("2687.50"), D("0")), "revenue": (D("0"), D("2500")), "vat": (D("0"), D("187.50")),
-            "cogs": (D("1200"), D("0")), "inventory": (D("0"), D("1200"))})
+            "cash": (D("2687.50"), D("0")), "revenue": (D("0"), D("2000")), "delivery": (D("0"), D("500")),
+            "vat": (D("0"), D("187.50")), "cogs": (D("1200"), D("0")), "inventory": (D("0"), D("1200"))})
 
     def test_mixed_basket_splits_delivery_vat_by_line_value(self):
         # 1,000 taxed + 1,000 untaxed, delivery 400 -> half the delivery is taxable: 400 x 50% x 7.5% = 15

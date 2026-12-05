@@ -234,6 +234,8 @@ export default function SalesPage() {
       subtotal: inv.subtotal,
       tax: inv.tax_amount,
       taxIncluded: receiptItems.taxIncluded,
+      delivery: inv.shipping_amount,
+      deliveryTax: inv.shipping_tax_amount,
       discount: inv.discount_amount,
       total: inv.total_amount,
       payments: (inv.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
@@ -262,6 +264,8 @@ export default function SalesPage() {
   const [returnReason, setReturnReason] = useState('other')
   // '' = the way the invoice was paid (the server decides)
   const [refundMethod, setRefundMethod] = useState('')
+  // "Refund the delivery charge too?" - off unless the shop was at fault or the order never went out
+  const [returnDelivery, setReturnDelivery] = useState(false)
   const [returnNotes, setReturnNotes] = useState('')
   const [returnDate, setReturnDate] = useState(() => new Date().toISOString().split('T')[0])
   const [returnRestocked, setReturnRestocked] = useState(true)
@@ -655,6 +659,7 @@ export default function SalesPage() {
     setReturnNotes('')
     setReturnDate(new Date().toISOString().split('T')[0])
     setReturnRestocked(true)
+    setReturnDelivery(false)
     setShowReturn(true)
   }
 
@@ -673,6 +678,7 @@ export default function SalesPage() {
         return_date: returnDate,
         restocked: returnRestocked,
         ...(refundMethod ? { refund_method: refundMethod } : {}),
+        ...(returnDelivery ? { refund_delivery: true } : {}),
       }, returnKey.current)
       returnKey.current = newIdempotencyKey()
       toast.success('Return processed successfully')
@@ -1430,6 +1436,30 @@ export default function SalesPage() {
                   Items physically returned to stock
                 </label>
               </div>
+
+              {/* Delivery charge: kept by default (it was delivered), refunded only when asked */}
+              {(parseFloat(inv?.shipping_amount ?? '0') || 0) > 0 && (
+                <div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      id="return-delivery"
+                      type="checkbox"
+                      checked={returnDelivery}
+                      onChange={(e) => setReturnDelivery(e.target.checked)}
+                      className="w-4 h-4 rounded accent-brand-500"
+                    />
+                    <label htmlFor="return-delivery" className="text-sm text-slate-300 cursor-pointer">
+                      Refund the delivery charge too?
+                    </label>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1" data-testid="return-delivery-hint">
+                    {returnDelivery
+                      ? `${formatCurrency((parseFloat(inv?.shipping_amount ?? '0') || 0) + (parseFloat(inv?.shipping_tax_amount ?? '0') || 0))} goes back with the goods`
+                        + ((parseFloat(inv?.shipping_tax_amount ?? '0') || 0) > 0 ? `, including ${formatCurrency(parseFloat(inv?.shipping_tax_amount ?? '0'))} VAT on the delivery.` : '.')
+                      : 'Leave this off when the goods come back but the delivery was done. Turn it on when we were at fault, or the order was cancelled before it went out.'}
+                  </p>
+                </div>
+              )}
 
               {/* Notes */}
               <div>

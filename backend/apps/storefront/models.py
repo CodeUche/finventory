@@ -115,6 +115,13 @@ class StorefrontOrder(TenantAwareModel):
 
     subtotal = MoneyField(default=0)
     total = MoneyField(default=0)
+    # What makes up the part of `total` above `subtotal`: the delivery charge, and the VAT on it
+    # (delivery follows the goods; apps.sales.delivery_vat). total = subtotal + delivery_fee +
+    # delivery_vat, and the invoice raised from the order carries exactly these figures.
+    # Orders placed before these columns existed have both at 0 and keep total - subtotal as
+    # their delivery charge (see StorefrontService.delivery_fee_of).
+    delivery_fee = MoneyField(default=0, db_default=0)
+    delivery_vat = MoneyField(default=0, db_default=0)
 
     # Filled once the order is accepted and becomes a real sale.
     invoice = models.ForeignKey(

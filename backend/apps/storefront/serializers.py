@@ -92,9 +92,40 @@ class PublicOrderSerializer(serializers.ModelSerializer):
         model = StorefrontOrder
         fields = [
             "reference", "status", "status_label", "fulfilment", "customer_name",
-            "delivery_address", "note", "subtotal", "total", "items", "created_at",
+            "delivery_address", "note", "subtotal", "delivery_fee", "delivery_vat", "total", "items",
+            "created_at",
         ]
         read_only_fields = fields
+
+
+def clean_cart_items(value):
+    cleaned = []
+    for raw in value:
+        product_id = raw.get("product") or raw.get("product_id")
+        if not product_id:
+            raise serializers.ValidationError("Every line needs a product.")
+        try:
+            quantity = Decimal(str(raw.get("quantity", 1)))
+        except Exception:
+            raise serializers.ValidationError("Quantity must be a number.")
+        if quantity <= 0:
+            raise serializers.ValidationError("Quantity must be more than zero.")
+        if quantity > Decimal("10000"):
+            raise serializers.ValidationError("That quantity is not possible.")
+        cleaned.append({"product_id": str(product_id), "quantity": quantity})
+    return cleaned
+
+
+class QuoteSerializer(serializers.Serializer):
+    """Input for the checkout's price check: the cart and how it will be fulfilled, nothing personal."""
+
+    fulfilment = serializers.ChoiceField(
+        choices=StorefrontOrder.Fulfilment.choices, default=StorefrontOrder.Fulfilment.PICKUP,
+    )
+    items = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=100)
+
+    def validate_items(self, value):
+        return clean_cart_items(value)
 
 
 class PlaceOrderSerializer(serializers.Serializer):
@@ -117,21 +148,7 @@ class PlaceOrderSerializer(serializers.Serializer):
     items = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=100)
 
     def validate_items(self, value):
-        cleaned = []
-        for raw in value:
-            product_id = raw.get("product") or raw.get("product_id")
-            if not product_id:
-                raise serializers.ValidationError("Every line needs a product.")
-            try:
-                quantity = Decimal(str(raw.get("quantity", 1)))
-            except Exception:
-                raise serializers.ValidationError("Quantity must be a number.")
-            if quantity <= 0:
-                raise serializers.ValidationError("Quantity must be more than zero.")
-            if quantity > Decimal("10000"):
-                raise serializers.ValidationError("That quantity is not possible.")
-            cleaned.append({"product_id": str(product_id), "quantity": quantity})
-        return cleaned
+        return clean_cart_items(value)
 
     def validate(self, attrs):
         if (attrs.get("fulfilment") == StorefrontOrder.Fulfilment.DELIVERY
@@ -180,7 +197,7 @@ class MerchantOrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "reference", "status", "status_label", "fulfilment",
             "customer_name", "customer_phone", "customer_email",
-            "delivery_address", "note", "table_name", "subtotal", "total",
-            "items", "invoice", "invoice_number", "created_at",
+            "delivery_address", "note", "table_name", "subtotal", "delivery_fee", "delivery_vat",
+            "total", "items", "invoice", "invoice_number", "created_at",
         ]
         read_only_fields = fields

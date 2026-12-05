@@ -144,6 +144,21 @@ export default function SalesReturnsPage() {
 
       const finalY = (doc as any).lastAutoTable?.finalY ?? y + 20
       let ty = finalY + 8
+      // The delivery charge, handed back only when the return said so, and the VAT on it: their own rows so the
+      // credit note adds up to its total.
+      const deliveryBack = parseFloat(ret.delivery_refund_amount ?? '0') || 0
+      const deliveryTaxBack = parseFloat(ret.delivery_tax_refund ?? '0') || 0
+      if (deliveryBack > 0) {
+        doc.setFontSize(TYPE.BODY.size); doc.setFont('helvetica', 'normal'); doc.setTextColor(...MUTED)
+        doc.text('Delivery charge refunded', pageW - 70, ty)
+        doc.text(pdfMoney(deliveryBack), pageW - 16, ty, { align: 'right' })
+        ty += 6
+        if (deliveryTaxBack > 0) {
+          doc.text('VAT on delivery refunded', pageW - 70, ty)
+          doc.text(pdfMoney(deliveryTaxBack), pageW - 16, ty, { align: 'right' })
+          ty += 6
+        }
+      }
       doc.setFontSize(TYPE.H2.size); doc.setFont('helvetica', 'bold'); doc.setTextColor(...DARK)
       doc.text('Total Refund', pageW - 70, ty)
       doc.setTextColor(...BRAND)
@@ -294,6 +309,20 @@ export default function SalesReturnsPage() {
                         <td className="px-3 py-2 text-right text-red-400">{formatCurrency(it.refund_amount)}</td>
                       </tr>
                     ))}
+                    {(parseFloat(selected.delivery_refund_amount ?? '0') || 0) > 0 && (
+                      <tr className="border-t border-surface-800" data-testid="credit-note-delivery">
+                        <td className="px-3 py-2 text-slate-300">Delivery charge refunded</td>
+                        <td className="px-3 py-2" />
+                        <td className="px-3 py-2 text-right text-red-400">{formatCurrency(parseFloat(selected.delivery_refund_amount ?? '0'))}</td>
+                      </tr>
+                    )}
+                    {(parseFloat(selected.delivery_tax_refund ?? '0') || 0) > 0 && (
+                      <tr className="border-t border-surface-800" data-testid="credit-note-delivery-vat">
+                        <td className="px-3 py-2 text-slate-300">VAT on delivery refunded</td>
+                        <td className="px-3 py-2" />
+                        <td className="px-3 py-2 text-right text-red-400">{formatCurrency(parseFloat(selected.delivery_tax_refund ?? '0'))}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

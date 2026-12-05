@@ -11,7 +11,17 @@
  *   after     = subtotal − discount
  *   exclusive : tax = round(after × rate / 100),          line total = after + tax
  *   inclusive : tax = round(after × rate / (100 + rate)), line total = after
- *   invoice total = Σ line totals + shipping
+ *   invoice total = Σ line totals + shipping + VAT on the delivery charge
+ *
+ * VAT on the delivery charge follows the goods (apps/sales/delivery_vat.py, ported step by step in
+ * splitDelivery below): the charge is shared between the lines by value, each share carries its own
+ * line's rate, rounded line by line. It applies only when the server says the rule is on (the
+ * organisation's `delivery_vat_follows_goods`, read by the screen, never assumed here).
+ *
+ * Where a delivery charge exists: the New sale & invoice page, Edit Invoice and the online store (the store asks the
+ * server for its figures, see StorefrontPage). The till (Register) and the restaurant till take NO delivery charge,
+ * and quotes and recurring invoices have no field for one, so they never add delivery VAT: they call saleTotals()
+ * with no shipping.
  *
  * Screens used to work in unrounded floats, or leave VAT out entirely: the New
  * Sale and Register totals had no VAT, so a cashier took the VAT-exclusive
@@ -106,18 +116,68 @@ export function allocateAdjustment(afters: number[], adjustment: number): Adjust
   return { shares: sharesK.map((k) => Number(k) / 100), error: null }
 }
 
+export interface DeliverySplit {
+  /** Each line's share of the delivery charge, in the order of the lines. */
+  shares: number[]
+  /** The VAT on each share, at that line's own rate. */
+  vats: number[]
+  /** Σ vats: the "VAT on delivery". */
+  vat: number
+}
+
+/**
+ * Share a delivery charge between the lines by value and charge each share the VAT of its own line.
+ * Step for step the server's apps.sales.delivery_vat.split_delivery:
+ *   share_i = round2(shipping × value_i / Σ value), the LAST line takes shipping − the shares before it;
+ *   vat_i   = round2(share_i × rate_i / 100), line by line.
+ * `basis` is each line's value after discount and its share of the adjustment (before VAT), and its rate in
+ * percent. Whole kobo in BigInt: no float error, half-up like the server's Decimal ROUND_HALF_UP.
+ */
+export function splitDelivery(shipping: number, basis: { value: number; rate: number }[]): DeliverySplit {
+  const zeros = basis.map(() => 0)
+  const shipK = toKobo(roundMoney(shipping || 0))
+  if (shipK <= 0n || basis.length === 0) return { shares: zeros, vats: zeros, vat: 0 }
+  const valueK = basis.map((b) => toKobo(b.value))
+  const baseK = valueK.reduce((a, b) => a + b, 0n)
+  if (baseK <= 0n) return { shares: zeros, vats: zeros, vat: 0 }
+  const shares: bigint[] = []
+  const vats: bigint[] = []
+  let running = 0n
+  basis.forEach((b, i) => {
+    const share = i === basis.length - 1 ? shipK - running : ratioKobo(shipK * valueK[i], baseK)
+    running += share
+    shares.push(share)
+    // the rate has at most two decimals (7.5 -> 750 hundredths of a percent)
+    vats.push(ratioKobo(share * BigInt(Math.round((b.rate || 0) * 100)), 10000n))
+  })
+  const vatK = vats.reduce((a, b) => a + b, 0n)
+  return { shares: shares.map((k) => Number(k) / 100), vats: vats.map((k) => Number(k) / 100), vat: Number(vatK) / 100 }
+}
+
 export interface SaleBreakdown extends SaleTotals {
   /** Per line, with its share of the adjustment already in (VAT included). */
   lines: SaleLineAmounts[]
   adjustmentError: AdjustmentSplit['error']
+  /** VAT charged on the delivery charge (0 when the rule is off or there is no delivery charge). Already in `total`. */
+  deliveryTax: number
+  /** Per line: its share of the delivery charge and the VAT on it. */
+  delivery: DeliverySplit
 }
 
 /** Every figure a sale screen shows, line by line, equal to what the server saves. `adjustment` is the
- *  signed "Total adjustment"; `shipping` is outside VAT (the delivery-VAT switch is off). */
-export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment = 0): SaleBreakdown {
+ *  signed "Total adjustment"; `shipping` is the delivery charge. `deliveryVat` is the server's switch
+ *  (the organisation's `delivery_vat_follows_goods`): on, the charge carries the VAT of the goods it travels
+ *  with; off, it carries none. The caller passes what the server told it, so the two cannot disagree. */
+export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment = 0, deliveryVat = false): SaleBreakdown {
   const plain = inputs.map((l) => saleLine(l))
   const split = allocateAdjustment(plain.map((a) => roundMoney(a.subtotal - a.discount)), adjustment)
   const lines = inputs.map((l, i) => saleLine(l, split.shares[i]))
+  const delivery = deliveryVat
+    ? splitDelivery(shipping, inputs.map((l, i) => ({
+        // the line's value after discount and its adjustment share, before VAT: the server's tax basis
+        value: roundMoney(plain[i].subtotal - plain[i].discount + split.shares[i]), rate: l.taxRate ?? 0,
+      })))
+    : splitDelivery(0, inputs.map(() => ({ value: 0, rate: 0 })))
   const sum = lines.reduce(
     (acc, l) => ({
       subtotal: acc.subtotal + l.subtotal, discount: acc.discount + l.discount,
@@ -130,16 +190,18 @@ export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment 
     discount: roundMoney(sum.discount),
     tax: roundMoney(sum.tax),
     lineTotal: roundMoney(sum.lineTotal),
-    total: roundMoney(sum.lineTotal + (shipping || 0)),
+    total: roundMoney(sum.lineTotal + (shipping || 0) + delivery.vat),
     lines,
     adjustmentError: split.error,
+    deliveryTax: delivery.vat,
+    delivery,
   }
 }
 
 /** The totals of a sale. `adjustment` is spread over the lines BEFORE VAT (see allocateAdjustment), so VAT
  *  moves with it. */
-export function saleTotals(lines: SaleLineInput[], shipping = 0, adjustment = 0): SaleTotals {
-  const { subtotal, discount, tax, lineTotal, total } = saleBreakdown(lines, shipping, adjustment)
+export function saleTotals(lines: SaleLineInput[], shipping = 0, adjustment = 0, deliveryVat = false): SaleTotals {
+  const { subtotal, discount, tax, lineTotal, total } = saleBreakdown(lines, shipping, adjustment, deliveryVat)
   return { subtotal, discount, tax, lineTotal, total }
 }
 

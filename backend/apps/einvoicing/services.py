@@ -551,7 +551,10 @@ class InvoiceJsonSerializer:
             "items": cls._build_invoice_items(invoice, item_id_map),
 
             # ── Financial totals (informational — DigiTax re-calculates) ────
-            "tax_exclusive_amount": float(invoice.subtotal),
+            # The delivery charge is a taxable line of its own (see _delivery_lines), so the
+            # exclusive amount includes it and tax_amount (which holds the delivery VAT)
+            # reconciles with the lines and with the invoice total.
+            "tax_exclusive_amount": float(Decimal(str(invoice.subtotal)) + Decimal(str(invoice.shipping_amount or 0))),
             "tax_inclusive_amount": float(invoice.total_amount),
             "tax_amount": float(invoice.tax_amount),
             "discount_amount": float(invoice.discount_amount),
@@ -619,7 +622,35 @@ class InvoiceJsonSerializer:
                 "line_extension_amount": float(sale_item.line_total),
             })
 
+        lines.extend(cls._delivery_lines(invoice))
         return lines
+
+    @classmethod
+    def _delivery_lines(cls, invoice, shipping=None) -> list:
+        """The delivery charge as taxable line(s), at the rate of the goods it travelled with: one
+        line per VAT rate / category (a mixed basket splits by line value, see apps.sales.delivery_vat).
+        An invoice raised before the delivery-VAT rule has one untaxed line. No item_id: a delivery
+        charge is not a catalogue product, the line is described instead."""
+        shipping = Decimal(str(invoice.shipping_amount or 0)) if shipping is None else shipping
+        if shipping <= 0:
+            return []
+        groups = {}
+        for it in invoice.items.select_related("product").all():
+            share = Decimal(str(it.delivery_share or 0))
+            if share <= 0:
+                continue
+            cat = cls.map_tax_category(it.product.is_taxable, it.tax_rate)
+            g = groups.setdefault((cat, Decimal(str(it.tax_rate or 0))), [Decimal("0"), Decimal("0")])
+            g[0] += share
+            g[1] += Decimal(str(it.delivery_tax or 0))
+        if sum((g[0] for g in groups.values()), Decimal("0")) != shipping:
+            groups = {("E", Decimal("0")): [shipping, Decimal("0")]}      # raised before the rule: untaxed
+        return [{
+            "description": "Delivery charge", "item_id": "", "quantity": 1,
+            "unit_price": float(share), "discount_amount": 0,
+            "tax_category_code": cat, "tax_rate": float(rate), "tax_amount": float(vat),
+            "line_extension_amount": float(share + vat),
+        } for (cat, rate), (share, vat) in groups.items()]
 
     # ── Credit note payload builder ───────────────────────────────────────────
 
@@ -643,6 +674,25 @@ class InvoiceJsonSerializer:
             original_irn   : The IRN of the original invoice being credited
         """
         invoice = sale_return.invoice
+        items = []
+        goods_vat = Decimal("0")
+        for item in sale_return.items.select_related("product").all():
+            goods_vat += Decimal(str(item.tax_refund or 0))
+            items.append({
+                "item_id": item_id_map.get(str(item.product_id), ""),
+                "quantity": float(item.quantity_returned),
+                "unit_price": float(item.unit_price),
+                "tax_amount": float(item.tax_refund or 0),
+                "line_extension_amount": float(item.refund_amount),
+            })
+        # The delivery charge is credited only when it was refunded with this return ("refund the
+        # delivery charge too?"). Credited, it goes back as the same taxable line(s) the invoice sent.
+        delivery_credit = Decimal(str(sale_return.delivery_refund_amount or 0))
+        delivery_vat = Decimal(str(sale_return.delivery_tax_refund or 0))
+        if delivery_credit > 0:
+            items.extend(cls._delivery_lines(invoice, shipping=delivery_credit))
+        total = Decimal(str(sale_return.total_refund))
+        tax = goods_vat + delivery_vat
         return {
             "invoice_date": str(sale_return.return_date),
             "issue_date": str(sale_return.return_date),
@@ -652,17 +702,10 @@ class InvoiceJsonSerializer:
             "original_irn": original_irn,
             "seller_party_id": seller_party_id,
             "buyer_party_id": buyer_party_id,
-            "items": [
-                {
-                    "item_id": item_id_map.get(str(item.product_id), ""),
-                    "quantity": float(item.quantity_returned),
-                    "unit_price": float(item.unit_price),
-                    "line_extension_amount": float(item.refund_amount),
-                }
-                for item in sale_return.items.select_related("product").all()
-            ],
-            "tax_exclusive_amount": float(sale_return.total_refund),
-            "tax_inclusive_amount": float(sale_return.total_refund),
+            "items": items,
+            "tax_exclusive_amount": float(total - tax),
+            "tax_inclusive_amount": float(total),
+            "tax_amount": float(tax),
             "note": f"Return reason: {sale_return.get_reason_display()}",
         }
 

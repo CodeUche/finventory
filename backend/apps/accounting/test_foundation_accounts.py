@@ -80,8 +80,6 @@ class NewOrganisation(TestCase):
         org, _ = make_org("new")
         mapping = AccountMapping.objects.get(organisation=org)
         for role, (code, acct_type) in EXPECTED.items():
-            if role == "shipping_income_account":
-                continue  # created but deliberately not mapped yet, see test below
             acct = getattr(mapping, role)
             self.assertIsNotNone(acct, role)
             self.assertEqual(acct.code, code, role)
@@ -89,13 +87,13 @@ class NewOrganisation(TestCase):
             self.assertEqual(acct.organisation_id, org.id)
             self.assertTrue(acct.is_active)
 
-    def test_delivery_income_account_exists_but_posting_is_unchanged(self):
+    def test_delivery_income_account_is_created_and_mapped(self):
+        """0.4.3 delivery-VAT work package: delivery posts to its own account, so the role is mapped
+        (it was created but left unmapped by the foundation, which kept delivery inside plain revenue)."""
         org, _ = make_org("deliv")
         acct = Account.objects.get(organisation=org, code="4090")
         self.assertEqual((acct.name, acct.account_type, acct.normal_balance), ("Delivery Income", "revenue", "credit"))
-        # not mapped: sales keep posting delivery to plain revenue (unchanged behaviour)
-        self.assertIsNone(AccountMapping.objects.get(organisation=org).shipping_income_account_id)
-        # ...but the accessor still finds the account for the delivery work package
+        self.assertEqual(AccountMapping.objects.get(organisation=org).shipping_income_account_id, acct.id)
         self.assertEqual(fa.delivery_income_account(org).id, acct.id)
 
     def test_normal_balance_and_group_are_set_for_correct_classification(self):
@@ -150,6 +148,46 @@ class MissingMapping(TestCase):
         self.assertEqual(ctx.exception.role, "shipping_income_account")
 
 
+class DeliveryIncomeMappingBackfill(TestCase):
+    """Migration accounting/0028: organisations whose delivery role is still empty get Delivery Income mapped
+    (0026 had created the account and left the role empty); a mapping an organisation chose itself stays."""
+
+    @staticmethod
+    def run_migration():
+        import importlib
+        mod = importlib.import_module("apps.accounting.migrations.0028_map_delivery_income")
+        mod.backfill(None, None)
+
+    def test_an_organisation_with_the_role_empty_is_mapped_without_a_new_account(self):
+        org, _ = make_org("m28a")
+        AccountMapping.objects.filter(organisation=org).update(shipping_income_account=None)   # as 0026 left it
+        before = Account.objects.filter(organisation=org).count()
+        self.run_migration()
+        mapping = AccountMapping.objects.get(organisation=org)
+        self.assertEqual(mapping.shipping_income_account.code, "4090")
+        self.assertEqual(Account.objects.filter(organisation=org).count(), before)
+
+    def test_a_custom_mapping_is_not_overwritten(self):
+        org, _ = make_org("m28b")
+        own = Account.objects.create(
+            organisation=org, code="4500", name="Courier Revenue",
+            account_type=AccountType.REVENUE, account_group="Income", normal_balance="credit")
+        AccountMapping.objects.filter(organisation=org).update(shipping_income_account=own)
+        self.run_migration()
+        self.assertEqual(AccountMapping.objects.get(organisation=org).shipping_income_account_id, own.id)
+
+    def test_it_adopts_the_organisations_own_delivery_account_and_is_idempotent(self):
+        org, _ = make_org("m28c")
+        strip_to_old_chart(org)
+        mine = Account.objects.create(
+            organisation=org, code="4300", name="Delivery Charges Income",
+            account_type=AccountType.REVENUE, account_group="Income", normal_balance="credit")
+        self.run_migration()
+        self.run_migration()
+        self.assertEqual(AccountMapping.objects.get(organisation=org).shipping_income_account_id, mine.id)
+        self.assertFalse(Account.objects.filter(organisation=org, code="4090").exists())
+
+
 class Backfill(TestCase):
     def test_existing_org_is_backfilled(self):
         org, _ = make_org("old")
@@ -157,9 +195,6 @@ class Backfill(TestCase):
         report = fa.ensure_foundation_accounts(org)
         mapping = AccountMapping.objects.get(organisation=org)
         for role, (code, _t) in EXPECTED.items():
-            if role == "shipping_income_account":
-                self.assertIsNone(mapping.shipping_income_account_id)   # created, not mapped
-                continue
             self.assertEqual(getattr(mapping, role).code, code, role)
         created = {code for _r, code in report["created"]}
         self.assertEqual(created, {"1470", "2060", "2070", "1010", "1020", "6510", "4090", "6900", "2150"})

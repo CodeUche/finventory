@@ -23,7 +23,7 @@ from apps.core.permissions import IsOwnerOrAdmin, IsStaff
 from .models import Storefront, StorefrontOrder
 from .serializers import (
     MerchantOrderSerializer, PlaceOrderSerializer, PublicOrderSerializer,
-    PublicProductSerializer, PublicStorefrontSerializer, StorefrontSerializer,
+    PublicProductSerializer, PublicStorefrontSerializer, QuoteSerializer, StorefrontSerializer,
 )
 from .services import StorefrontError, StorefrontService
 
@@ -111,6 +111,27 @@ def public_place_order(request, slug):
 
     logger.info("Storefront order %s placed for %s", order.reference, shop.slug)
     return Response(PublicOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([StorefrontBrowseThrottle])
+def public_quote(request, slug):
+    """POST /shop/<slug>/quote/ — what this cart would cost, worked out by the same code as an order.
+
+    The checkout shows these figures rather than adding its own up, so the total the customer sees
+    before ordering is the order's total and the invoice's. Nothing is saved."""
+    try:
+        shop = StorefrontService.resolve(slug)
+    except StorefrontError:
+        return _not_found()
+    serializer = QuoteSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    try:
+        q = StorefrontService.quote(shop, serializer.validated_data)
+    except StorefrontError as exc:
+        return Response({"error": str(exc)}, status=422)
+    return Response({k: str(v) for k, v in q.items()})
 
 
 @api_view(["GET"])

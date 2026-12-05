@@ -74,6 +74,22 @@ class FindLedgerDamageTests(TestCase):
         found = self._run()["vat_charged_twice"]
         self.assertEqual(found["items"][0]["overcharge"], "15.00")
 
+    def test_an_invoice_with_delivery_and_delivery_vat_is_not_an_overcharge(self):
+        """The delivery charge and the VAT on it are in the total on no line: legitimate, not VAT charged twice."""
+        from apps.sales.services import SaleService
+        from apps.tax.models import TaxClass
+
+        vat = TaxClass.objects.create(organisation=self.org, name="VAT", rate=Decimal("7.5"))
+        self.product.is_taxable, self.product.tax_class = True, vat
+        self.product.save()
+        inv = SaleService.create_sale(
+            organisation=self.org, created_by=self.user, customer=self.customer, warehouse=self.wh,
+            items=[{"product_id": str(self.product.id), "quantity": 1}], payment_method="credit",
+            shipping_amount=Decimal("100"),
+        )
+        self.assertEqual(inv.shipping_tax_amount, Decimal("7.50"))
+        self.assertEqual(self._run().get("vat_charged_twice", {"items": []})["items"], [])
+
     def test_changes_nothing(self):
         from apps.credits.models import CreditTransaction
         CreditTransaction.objects.create(

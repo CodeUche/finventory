@@ -648,12 +648,12 @@ class InvoiceShippingJournalBalanceTests(TestCase):
 
 class ShippingIncomeAccountMappingTests(TestCase):
     """
-    C6/C6b: an org can optionally map a distinct GL account for delivery/
-    shipping income, kept separate from plain product/service revenue on the
-    income statement. Unmapped (every org before this field existed, and any
-    org that never touches it) must keep posting shipping bundled into plain
-    revenue exactly as before — zero behaviour change, no GLAccountNotConfigured
-    ever raised for this optional role.
+    C6/C6b: delivery/shipping income has its own GL account, kept separate from
+    plain product/service revenue on the income statement. Since 0.4.3 every
+    organisation has Delivery Income (4090) mapped by default; an organisation
+    may map its own, and one with no such account at all keeps shipping bundled
+    into plain revenue — no GLAccountNotConfigured is ever raised for this
+    optional role.
     """
 
     def setUp(self):
@@ -702,16 +702,40 @@ class ShippingIncomeAccountMappingTests(TestCase):
         self.assertEqual(debits, credits, f"Journal imbalanced: DR {debits} vs CR {credits}")
         return {l.account.code: Decimal(str(l.credit)) for l in entry.lines.all() if l.credit}
 
-    def test_unmapped_shipping_still_bundles_into_plain_revenue(self):
-        """No shipping_income_account configured — identical to pre-C6 behaviour."""
+    def _remove_delivery_income_account(self):
+        """An organisation with no Delivery Income account at all (and none mapped)."""
+        from apps.accounting.models import Account, AccountMapping
+        AccountMapping.objects.filter(organisation=self.org).update(shipping_income_account=None)
+        Account.objects.filter(organisation=self.org, code="4090").delete()
+
+    def test_delivery_posts_to_delivery_income_by_default(self):
+        """0.4.3: every organisation has Delivery Income (4090) mapped; delivery is its own income line."""
+        invoice = self._sale_with_shipping(self.plain_product)
+        revenue = self._default_revenue_account()
+        by_code = self._journal_credits_by_code(invoice)
+        self.assertEqual(by_code.get(revenue.code), Decimal("10000.0000"))       # the item only
+        self.assertEqual(by_code.get("4090"), Decimal("2500.0000"))              # delivery, separate
+        self.assertEqual(len(by_code), 2)
+
+    def test_delivery_with_an_item_override_still_posts_to_delivery_income(self):
+        invoice = self._sale_with_shipping(self.override_product)
+        by_code = self._journal_credits_by_code(invoice)
+        self.assertEqual(by_code.get(self.custom_revenue.code), Decimal("10000.0000"))
+        self.assertEqual(by_code.get("4090"), Decimal("2500.0000"))
+
+    def test_with_no_delivery_account_at_all_shipping_still_bundles_into_plain_revenue(self):
+        """An organisation that has no Delivery Income account (deleted, nothing mapped): no
+        GLAccountNotConfigured for this optional role, delivery stays in plain revenue as before."""
+        self._remove_delivery_income_account()
         invoice = self._sale_with_shipping(self.plain_product)
         revenue = self._default_revenue_account()
         by_code = self._journal_credits_by_code(invoice)
         self.assertEqual(by_code.get(revenue.code), Decimal("12500.0000"))  # 10000 item + 2500 shipping
         self.assertEqual(len(by_code), 1)  # exactly one revenue-side credit line
 
-    def test_unmapped_shipping_with_item_override_still_lands_on_plain_revenue(self):
-        """Regression for the Phase-0 fix — must survive the C6 change untouched."""
+    def test_with_no_delivery_account_and_an_item_override_shipping_lands_on_plain_revenue(self):
+        """Regression for the Phase-0 fix — must survive untouched."""
+        self._remove_delivery_income_account()
         invoice = self._sale_with_shipping(self.override_product)
         revenue = self._default_revenue_account()
         by_code = self._journal_credits_by_code(invoice)
@@ -804,8 +828,9 @@ class EditInvoiceShippingAndVatTests(TestCase):
         self.assertEqual(res.status_code, 200, msg=str(res.data))
         invoice.refresh_from_db()
         self.assertEqual(Decimal(str(invoice.shipping_amount)), Decimal("3000.00"))
-        # 1000 item + 150 VAT (15%) + 3000 shipping
-        self.assertEqual(Decimal(str(invoice.total_amount)), Decimal("4150.00"))
+        # 1000 item + 150 VAT (15%) + 3000 shipping + 450 VAT on the delivery (15%, follows the goods)
+        self.assertEqual(Decimal(str(invoice.shipping_tax_amount)), Decimal("450.00"))
+        self.assertEqual(Decimal(str(invoice.total_amount)), Decimal("4600.00"))
 
     def test_omitting_shipping_amount_leaves_it_unchanged(self):
         """Any OTHER caller of update_sale (none exist yet, but the contract

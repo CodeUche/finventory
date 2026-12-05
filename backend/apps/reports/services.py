@@ -327,6 +327,15 @@ class ReportService:
         for r in ret.values("sale_return__invoice__customer_id").annotate(t=Sum("refund_amount"), v=Sum("tax_refund")):
             key = r["sale_return__invoice__customer_id"]
             out[key] = out.get(key, Decimal("0")) - ((r["t"] or Decimal("0")) - (r["v"] or Decimal("0")))
+        # a return that also refunded the delivery charge takes that income back too (the charge,
+        # before its VAT: the Delivery Income account is debited by exactly this)
+        from apps.sales.models import SaleReturn
+        back = SaleReturn.objects.filter(
+            organisation=organisation, invoice__status__in=POSTED_SALE_STATUSES, delivery_refund_amount__gt=0)
+        back = _date_filter(back, "return_date", date_from, date_to)
+        for r in back.values("invoice__customer_id").annotate(d=Sum("delivery_refund_amount")):
+            key = r["invoice__customer_id"]
+            out[key] = out.get(key, Decimal("0")) - (r["d"] or Decimal("0"))
         return out
 
     @staticmethod
