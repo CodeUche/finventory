@@ -15,14 +15,17 @@ VAT_TIMING (fixed, no longer a choice)
     before this change keep their ledger entries as they are (the stamp column is kept
     for history) and the VAT worksheet flags them as older invoices.
 
-DELIVERY_VAT_FOLLOWS_GOODS (default False -- recommended value is True)
+DELIVERY_VAT_FOLLOWS_GOODS (default True)
     The delivery charge carries the same VAT rate as the goods it travels
     with: 7.5% on taxable lines, 0% on zero-rated or exempt lines, and a
-    mixed basket is split between its lines in proportion to their value.
-    False = delivery carries no VAT (the old behaviour). Ships OFF because
-    turning it on changes the total the customer is quoted for every sale that
-    has a delivery charge, which the page, the edit-invoice screen and the online
-    store must all show identically; flip it once they do.
+    mixed basket is split between its lines in proportion to their value
+    (apps.sales.delivery_vat). False = delivery carries no VAT (the old behaviour).
+    Ships ON (0.4.3): the launch gate passed -- returns hand back delivery VAT when the
+    delivery is refunded, one server-computed figure is shown by the New sale page, Edit
+    Invoice, the storefront, receipts and documents, and delivery posts to its own Delivery
+    Income account. The decision is read ONCE, when an invoice is created, and stamped on it
+    (Invoice.delivery_vat_applied); an invoice keeps that treatment when edited. The screens
+    read the flag from the server (GET /api/v1/sales/config/), never hard-code it.
 
 SURCHARGE_TAXED_LIKE_DISCOUNT (default True)
     A positive whole-invoice adjustment (surcharge) is spread across the
@@ -51,7 +54,7 @@ def vat_due_at_invoice() -> bool:
 
 
 def delivery_vat_follows_goods() -> bool:
-    return bool(getattr(settings, "SALES_DELIVERY_VAT_FOLLOWS_GOODS", False))
+    return bool(getattr(settings, "SALES_DELIVERY_VAT_FOLLOWS_GOODS", True))
 
 
 def surcharge_taxed_like_discount() -> bool:

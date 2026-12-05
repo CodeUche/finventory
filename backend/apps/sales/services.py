@@ -55,7 +55,6 @@ class SaleService:
         adjustment_amount: Decimal = None,
         strict_walk_in: bool = False,
         put_balance_on_customer: bool = False,
-        charge_delivery_vat: bool = False,
     ) -> Invoice:
         """
         Create a confirmed sale invoice with stock deductions.
@@ -80,11 +79,9 @@ class SaleService:
             strict_walk_in: API sales only -- with no customer the sale must be
                 paid in full (there is nobody to chase for a balance). Internal
                 callers (restaurant till, storefront) settle separately.
-            charge_delivery_vat: API sales only -- VAT on the delivery charge at
-                the goods' rate (still subject to
-                rules.DELIVERY_VAT_FOLLOWS_GOODS). Other callers (storefront,
-                quotes, recurring) compute their own totals without it, so they
-                stay as they were until they are changed together.
+            (VAT on the delivery charge is not a caller's choice any more: every path --
+                the New sale page, proforma, storefront, quotes, recurring -- gets it from
+                apps.sales.rules.delivery_vat_follows_goods(), stamped on the invoice.)
             put_balance_on_customer: API sales only -- a balance left unpaid by a
                 named customer is added to their account (and every later payment
                 comes off it). Internal callers that settle by their own journal
@@ -167,12 +164,14 @@ class SaleService:
             is_deferred=defer_fulfillment,
             wht_rate_id=wht_rate_id,
             vat_timing=rules.vat_timing(),
+            delivery_vat_applied=rules.delivery_vat_follows_goods(),
         )
 
         totals = SaleService._build_lines(
             organisation=organisation, invoice=invoice, warehouse=warehouse, items=items,
             created_by=created_by, skip_stock=is_proforma or defer_fulfillment,
-            shipping=shipping, adjustment=adjustment_amount, charge_delivery_vat=charge_delivery_vat,
+            shipping=shipping, adjustment=adjustment_amount,
+            charge_delivery_vat=invoice.delivery_vat_applied,
         )
         total = totals["total"]
 
@@ -401,39 +400,40 @@ class SaleService:
     def _delivery_tax(shipping: Decimal, tax_basis: list) -> Decimal:
         """VAT on the delivery charge: it follows the goods. tax_basis is
         [(line value after discount + adjustment, line VAT rate %)]; a mixed
-        basket splits the charge between its lines by value."""
-        from . import rules
-        zero = Decimal("0")
-        if shipping <= 0 or not rules.delivery_vat_follows_goods():
-            return zero
-        base = sum((v for v, _ in tax_basis), zero)
-        if base <= 0:
-            return zero
-        return round_money(sum((shipping * v * r / (base * Decimal("100")) for v, r in tax_basis), zero))
+        basket splits the charge between its lines by value. The one rule lives
+        in apps.sales.delivery_vat (the screens port it step for step)."""
+        from . import delivery_vat
+        return delivery_vat.delivery_vat(shipping, tax_basis)
 
     @staticmethod
     def _build_lines(*, organisation, invoice, warehouse, items, created_by, skip_stock,
                      shipping: Decimal, adjustment, charge_delivery_vat: bool = False) -> dict:
         """Price every line, spread the adjustment, charge VAT, create the
-        SaleItems (and stock movements). Shared by create_sale and update_sale."""
+        SaleItems (and stock movements). Shared by create_sale and update_sale.
+
+        charge_delivery_vat is the invoice's own stamp (Invoice.delivery_vat_applied), never the
+        caller's say-so. Each line records its share of the delivery charge and the VAT on it."""
+        from . import delivery_vat
         zero = Decimal("0")
         priced = [SaleService._price_line(organisation, item) for item in items]
         shares = SaleService._allocate_adjustment(priced, adjustment)
+        tax_basis = [(p["after_discount"] + share, p["tax_rate"]) for p, share in zip(priced, shares)]
+        delivery = (delivery_vat.split_delivery(shipping, tax_basis) if charge_delivery_vat
+                    else [(zero, zero)] * len(priced))
 
         subtotal = total_discount = total_tax = lines_total = zero
-        tax_basis = []
-        for p, share in zip(priced, shares):
+        for p, share, (d_share, d_tax) in zip(priced, shares, delivery):
             line = SaleService._commit_line(
                 organisation=organisation, invoice=invoice, warehouse=warehouse, priced=p,
                 adjustment=share, created_by=created_by, skip_stock=skip_stock,
+                delivery_share=d_share, delivery_tax=d_tax,
             )
             subtotal += line["subtotal"]
             total_discount += line["discount_amount"]
             total_tax += line["tax_amount"]
             lines_total += line["line_total"]
-            tax_basis.append((p["after_discount"] + share, p["tax_rate"]))
 
-        shipping_tax = SaleService._delivery_tax(shipping, tax_basis) if charge_delivery_vat else Decimal("0")
+        shipping_tax = sum((t for _, t in delivery), zero)
         if lines_total + shipping + shipping_tax < 0:
             raise ValueError("The invoice total cannot be negative.")
         # Sum the lines, not subtotal − discount + tax: a VAT-inclusive line's
@@ -545,7 +545,7 @@ class SaleService:
 
     @staticmethod
     def _commit_line(organisation, invoice, warehouse, priced, adjustment, created_by,
-                     skip_stock: bool = False) -> dict:
+                     skip_stock: bool = False, delivery_share=None, delivery_tax=None) -> dict:
         """Apply the line's share of the adjustment, charge VAT on the adjusted
         amount, deduct stock, and create the SaleItem."""
         product = priced["product"]
@@ -609,6 +609,8 @@ class SaleService:
             line_total=line_total,
             cost_of_goods=round_money(quantity * cost_per_unit),
             modifiers=priced["modifiers"],
+            delivery_share=delivery_share or Decimal("0"),
+            delivery_tax=delivery_tax or Decimal("0"),
         )
 
         return {
@@ -749,8 +751,9 @@ class SaleService:
             organisation=invoice.organisation, invoice=invoice, warehouse=effective_warehouse,
             items=items, created_by=updated_by, skip_stock=skip_stock_new,
             shipping=shipping, adjustment=adjustment,
-            # an invoice raised with VAT on its delivery keeps it when edited
-            charge_delivery_vat=Decimal(str(invoice.shipping_tax_amount or 0)) > 0,
+            # an invoice keeps the delivery-VAT treatment it was raised with: one raised before the
+            # rule was on is not quietly given VAT by an edit; one raised under it keeps it
+            charge_delivery_vat=invoice.delivery_vat_applied,
         )
         total = totals["total"]
 
@@ -1538,12 +1541,16 @@ class SaleService:
         restocked: bool = True,
         return_date=None,
         refund_method: str = None,
+        refund_delivery: bool = False,
     ) -> SaleReturn:
         """
         Process a sales return / credit note.
 
         Args:
             items: List of {sale_item_id, quantity_returned}
+            refund_delivery: also hand back the delivery charge and the VAT charged on it
+                ("Refund the delivery charge too?"). Default False: the goods come back, the
+                delivery was done and its charge (and VAT) stays. Allowed once per invoice.
             refund_method: "cash" (paid out of the till), "bank" (transfer back),
                 or "account" (off what the customer owes). Defaults to how the
                 invoice was originally paid. A cash/bank refund pays out at most
@@ -1609,6 +1616,20 @@ class SaleService:
             total_tax_refund += tax_refund
             return_items_to_create.append((sale_item, qty, refund, tax_refund))
 
+        # The delivery charge stays with a return of goods (it was delivered and is earned),
+        # and so does the VAT on it. Only an explicit "refund the delivery too" gives both back.
+        goods_refund = total_refund
+        delivery_refund = delivery_tax_refund = Decimal("0")
+        if refund_delivery:
+            shipping_charged = Decimal(str(invoice.shipping_amount or 0))
+            if shipping_charged <= 0:
+                raise ValueError("This invoice has no delivery charge to refund.")
+            if invoice.returns.filter(delivery_refund_amount__gt=0).exists():
+                raise ValueError("The delivery charge on this invoice was already refunded with an earlier return.")
+            delivery_refund = shipping_charged
+            delivery_tax_refund = Decimal(str(invoice.shipping_tax_amount or 0))
+            total_refund += delivery_refund + delivery_tax_refund
+
         sale_return = SaleReturn.objects.create(
             organisation=organisation,
             return_number=SaleReturn.generate_number(organisation),
@@ -1619,6 +1640,8 @@ class SaleService:
             total_refund=total_refund,
             restocked=restocked,
             processed_by=processed_by,
+            delivery_refund_amount=delivery_refund,
+            delivery_tax_refund=delivery_tax_refund,
         )
 
         for sale_item, qty, refund, tax_refund in return_items_to_create:
@@ -1733,15 +1756,18 @@ class SaleService:
         try:
             from apps.accounting.services import AccountingService, AccountMappingService
             zero = Decimal("0")
-            net_refund = total_refund - total_tax_refund
+            net_refund = goods_refund - total_tax_refund                 # the goods, before VAT
             revenue_acct = AccountMappingService.resolve(organisation, 'revenue_account')
             vat_acct     = AccountMappingService.resolve(organisation, 'vat_output_account')
             ar_acct      = AccountingService._resolve_party_account(
                 organisation, invoice.customer, 'receivable_account', 'accounts_receivable', '1100')
             lines = [
                 (revenue_acct, net_refund,       zero),           # DR Revenue (reversal)
-                (vat_acct,     total_tax_refund,  zero),          # DR VAT Payable (reversal)
+                (vat_acct,     total_tax_refund + delivery_tax_refund, zero),   # DR VAT Payable (reversal)
             ]
+            if delivery_refund > zero:                            # the delivery charge handed back too
+                from . import ledger as _ledger
+                lines.append((_ledger.delivery_account(organisation), delivery_refund, zero))
             if ar_part > zero:
                 lines.append((ar_acct, zero, ar_part))            # CR AR / customer
             if payout > zero:                                     # CR Cash / Bank actually paid out
@@ -1778,7 +1804,8 @@ class SaleService:
             _sc.credit_from_return(organisation, invoice, sale_return, sc_part, processed_by, entry_date=return_date)
 
         logger.info(
-            "Return %s processed for invoice %s — refund %s (VAT %s)",
-            sale_return.return_number, invoice.invoice_number, total_refund, total_tax_refund,
+            "Return %s processed for invoice %s — refund %s (VAT %s, delivery %s)",
+            sale_return.return_number, invoice.invoice_number, total_refund,
+            total_tax_refund + delivery_tax_refund, delivery_refund,
         )
         return sale_return

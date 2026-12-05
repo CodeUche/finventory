@@ -62,8 +62,10 @@ class SaleItemSerializer(serializers.ModelSerializer):
             "batch", "quantity", "quantity_returned", "unit_price",
             "discount_percent", "discount_amount", "adjustment_amount",
             "tax_rate", "tax_amount", "line_total", "cost_of_goods", "modifiers",
+            "delivery_share", "delivery_tax",
         ]
-        read_only_fields = ["id", "quantity_returned", "discount_amount", "adjustment_amount", "tax_amount", "line_total", "cost_of_goods"]
+        read_only_fields = ["id", "quantity_returned", "discount_amount", "adjustment_amount", "tax_amount", "line_total", "cost_of_goods",
+                            "delivery_share", "delivery_tax"]
 
 
 class SalePaymentSerializer(serializers.ModelSerializer):
@@ -195,7 +197,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "status", "payment_method", "issue_date", "due_date", "warehouse",
             "location", "location_name",
             "subtotal", "discount_amount", "tax_amount", "shipping_amount", "shipping_tax_amount",
-            "adjustment_amount", "total_amount",
+            "delivery_vat_applied", "adjustment_amount", "total_amount",
             "credit_applied", "amount_paid", "amount_due", "notes", "sold_by",
             "is_deferred", "fulfilled_at",
             "items", "payments", "created_at",
@@ -207,7 +209,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "invoice_number", "subtotal", "discount_amount",
-            "tax_amount", "shipping_amount", "shipping_tax_amount", "adjustment_amount", "total_amount", "credit_applied", "amount_paid", "amount_due", "created_at",
+            "tax_amount", "shipping_amount", "shipping_tax_amount", "delivery_vat_applied", "adjustment_amount", "total_amount", "credit_applied", "amount_paid", "amount_due", "created_at",
             "is_deferred", "fulfilled_at",
             "firs_status", "firs_irn", "firs_invoice_number", "firs_csid", "firs_qr_code",
         ]
@@ -346,9 +348,11 @@ class SaleReturnSerializer(serializers.ModelSerializer):
         fields = [
             "id", "return_number", "invoice", "invoice_number", "customer_name", "reason",
             "notes", "return_date", "total_refund", "restocked",
+            "delivery_refund_amount", "delivery_tax_refund",
             "processed_by", "processed_by_name", "items", "created_at",
         ]
-        read_only_fields = ["id", "return_number", "total_refund", "created_at"]
+        read_only_fields = ["id", "return_number", "total_refund", "delivery_refund_amount",
+                            "delivery_tax_refund", "created_at"]
 
     def get_processed_by_name(self, obj):
         if not obj.processed_by_id:
@@ -372,6 +376,9 @@ class ProcessReturnSerializer(serializers.Serializer):
     return_date = serializers.DateField(required=False)
     # How the customer is refunded; omitted = the way the invoice was paid.
     refund_method = serializers.ChoiceField(choices=["cash", "bank", "account", "store_credit"], required=False, allow_null=True)
+    # "Refund the delivery charge too?": gives back the delivery charge and the VAT on it as well.
+    # Off by default: a return of goods keeps the delivery charge (and its VAT) in the books.
+    refund_delivery = serializers.BooleanField(required=False, default=False)
 
 
 class RecurringInvoiceSerializer(serializers.ModelSerializer):

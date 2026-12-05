@@ -197,6 +197,19 @@ def _payments_in_sale_entry(invoice):
 
 # ── building blocks ─────────────────────────────────────────────────────────
 
+def delivery_account(organisation):
+    """Where a delivery charge is booked, on the sale and again when it is refunded: the
+    Delivery Income account (4090 by default; the shipping_income_account mapping). An
+    organisation with no such account at all keeps delivery in plain revenue."""
+    from apps.accounting.exceptions import GLAccountNotConfigured
+    from apps.accounting.foundation_accounts import delivery_income_account
+    from apps.accounting.services import AccountMappingService
+    try:
+        return delivery_income_account(organisation)
+    except GLAccountNotConfigured:
+        return AccountMappingService.resolve(organisation, "revenue_account")
+
+
 def _credit_side(organisation, invoice, items, with_vat, vat_amount):
     """Revenue (+ shipping income, + VAT) credit lines, exactly as before: one
     revenue line by default, per-account buckets when a product overrides its

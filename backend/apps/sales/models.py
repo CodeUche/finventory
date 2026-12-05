@@ -133,14 +133,20 @@ class Invoice(TenantAwareModel):
     subtotal = MoneyField()
     discount_amount = MoneyField()
     tax_amount = MoneyField()
-    # Optional delivery/shipping charge — folded into total_amount and, for GL
-    # purposes, into the revenue credit line of post_sale_journal (not split out
-    # to a dedicated shipping-income account yet).
+    # Optional delivery/shipping charge — folded into total_amount and posted to the
+    # Delivery Income account (the shipping_income_account mapping; plain revenue only
+    # if an organisation has deliberately unmapped it).
     shipping_amount = MoneyField(default=0)
     # VAT charged on the delivery charge (follows the goods' rate — see
     # apps.sales.rules.DELIVERY_VAT_FOLLOWS_GOODS). Already inside tax_amount
     # and total_amount; kept separately so documents can show it.
     shipping_tax_amount = MoneyField(default=0)
+    # Was this invoice raised under the "delivery VAT follows the goods" rule? Stamped once
+    # when the invoice is created, from apps.sales.rules, and kept when it is edited, so an
+    # invoice raised before the rule was on keeps its original treatment (an edit never
+    # quietly adds VAT to it) and one raised under the rule keeps it even when every line
+    # is zero-rated (where shipping_tax_amount alone cannot tell).
+    delivery_vat_applied = models.BooleanField(default=False, db_default=False)
     # Signed whole-invoice adjustment (negative = discount, positive =
     # surcharge), spread across the lines before VAT. Already reflected in
     # every line_total and in total_amount.
@@ -295,6 +301,12 @@ class SaleItem(TenantAwareModel):
         default=0, help_text="This line's share of the whole-invoice +/- adjustment (before VAT)"
     )
     cost_of_goods = MoneyField(help_text="Cost at time of sale for COGS tracking")
+    # This line's share of the invoice's delivery charge and the VAT on that share, split by
+    # line value (apps.sales.delivery_vat). They add up to Invoice.shipping_amount /
+    # shipping_tax_amount, and give the VAT worksheet, the e-invoice and a delivery refund the
+    # exact per-rate figures. Zero on invoices raised before the delivery rule existed.
+    delivery_share = MoneyField(default=0, db_default=0)
+    delivery_tax = MoneyField(default=0, db_default=0)
 
     # Chosen modifier options, snapshotted at sale time — see POSOrderItem.
     modifiers = models.JSONField(default=list, blank=True)
@@ -453,6 +465,10 @@ class SaleReturn(TenantAwareModel):
     # (db_default: old code that does not know these columns keeps inserting).
     refund_method = models.CharField(max_length=20, blank=True, db_default="")
     store_credit_amount = MoneyField(default=0, db_default=0)
+    # The delivery charge handed back with this return (the "Refund the delivery charge too?"
+    # choice) and the VAT on it. Both already inside total_refund. Zero when the delivery is kept.
+    delivery_refund_amount = MoneyField(default=0, db_default=0)
+    delivery_tax_refund = MoneyField(default=0, db_default=0)
 
     class Meta(TenantAwareModel.Meta):
         ordering = ["-return_date"]
