@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from apps.core.idempotency import IdempotencyMixin
 from apps.core.mixins import TenantFilterMixin
 from apps.core.permissions import IsStaff, requires_module
+from apps.core.utils import clean_uuid_param
 from apps.core.throttles import ExemptibleUserRateThrottle, FinancialWriteThrottle
 
 from . import refunds
@@ -57,7 +58,7 @@ class RefundRequestViewSet(IdempotencyMixin, TenantFilterMixin, viewsets.ReadOnl
         if params.get("kind"):
             qs = qs.filter(kind=params["kind"])
         if params.get("invoice"):
-            qs = qs.filter(invoice_id=params["invoice"])
+            qs = qs.filter(invoice_id=clean_uuid_param(params["invoice"], "invoice"))
         return qs
 
     @action(detail=True, methods=["post"])
@@ -103,7 +104,7 @@ class RefundPayoutViewSet(IdempotencyMixin, TenantFilterMixin, viewsets.ReadOnly
         elif status:
             qs = qs.filter(status=status)
         if params.get("invoice"):
-            qs = qs.filter(invoice_id=params["invoice"])
+            qs = qs.filter(invoice_id=clean_uuid_param(params["invoice"], "invoice"))
         return qs
 
     @action(detail=False, methods=["get"])

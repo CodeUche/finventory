@@ -165,6 +165,8 @@ class BillItemInputSerializer(serializers.Serializer):
     vat_amount = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0"))
     vat_claimable = serializers.BooleanField(required=False, allow_null=True)
     vat_reason = serializers.ChoiceField(choices=LINE_REASON_CHOICES, required=False, allow_blank=True)
+    # Needed only when the typed VAT is above the standard rate on the line (kept in the audit log).
+    vat_excess_reason = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
     def validate(self, attrs):
         if attrs.get('vat_claimable') is False and not attrs.get('vat_reason'):

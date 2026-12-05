@@ -513,7 +513,9 @@ class PurchaseInvoiceService:
             if vat is None:
                 net = q2(PurchaseService._line_net(it, qty))
                 vat = q2(net * Decimal(str(it.tax_rate or 0)) / Decimal("100"))
+            typed_vat = row.get("vat_amount") is not None
             entry = {
+                "vat_typed": typed_vat, "vat_excess_reason": row.get("vat_excess_reason", ""),
                 "description": "%s (received on %s)" % (it.product.name, po.po_number),
                 "quantity": qty, "unit_cost": unit_cost, "line_total": line_total,
                 "vat_amount": q2(vat), "po_item_id": it.id, "po_quantity": qty,

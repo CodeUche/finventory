@@ -68,16 +68,15 @@ def _next_receipt_number(organisation) -> str:
     backstop)."""
     from apps.tenancy.models import Organisation
     Organisation.objects.select_for_update().get(pk=organisation.pk)
-    last = (
-        StoreCreditMovement.all_objects.filter(organisation=organisation, receipt_number__startswith="SC-")
-        .order_by("-receipt_number").values_list("receipt_number", flat=True).first()
-    )
-    seq = 1
-    if last:
+    # The biggest number so far, compared as a NUMBER: as text "SC-9999" sorts after "SC-10000".
+    highest = 0
+    for number in StoreCreditMovement.all_objects.filter(
+            organisation=organisation, receipt_number__startswith="SC-").values_list("receipt_number", flat=True):
         try:
-            seq = int(last.split("-")[-1]) + 1
+            highest = max(highest, int(number.split("-")[-1]))
         except (ValueError, IndexError):
-            seq = StoreCreditMovement.all_objects.filter(organisation=organisation).count() + 1
+            continue
+    seq = highest + 1
     return f"SC-{seq:04d}"
 
 

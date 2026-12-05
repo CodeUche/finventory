@@ -76,6 +76,8 @@ def _copy_vat_fields(item, entry):
         entry['vat_claimable'] = item['vat_claimable']
     if item.get('vat_reason'):
         entry['vat_reason'] = item['vat_reason']
+    if item.get('vat_excess_reason'):
+        entry['vat_excess_reason'] = item['vat_excess_reason']
 
 
 def wht_service_tin_ok(supplier):
@@ -426,14 +428,19 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
         vat_amount?, vat_claimable?, vat_reason?}]}
         The default answer to "VAT claimable?" for each line, and the warnings, before the bill is saved."""
         from apps.tax import input_vat
+        from apps.core.utils import clean_uuid_param
         org = self._get_organisation()
         supplier = None
         if request.data.get('supplier'):
-            supplier = Supplier.objects.filter(id=request.data['supplier'], organisation=org).first()
+            supplier = Supplier.objects.filter(
+                id=clean_uuid_param(request.data['supplier'], 'supplier'), organisation=org).first()
         registered = bool(org.charges_vat)
         rows, warnings = [], []
         ref = request.data.get('reference') or ''
-        for it in (request.data.get('items') or [])[:200]:
+        items = request.data.get('items') or []
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            return Response({'error': 'Send the lines as a list.'}, status=400)
+        for it in items[:200]:
             claimable = it.get('vat_claimable', None)
             d = input_vat.decide(registered, supplier, reference=ref,
                                  bill_treatment=request.data.get('vat_treatment') or 'standard',

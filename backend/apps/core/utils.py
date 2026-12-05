@@ -68,3 +68,15 @@ def get_client_ip(request) -> str:
     if not addrs:
         return remote
     return addrs[-min(num, len(addrs))]
+
+
+def clean_uuid_param(value, field="id"):
+    """A query-string or body id as a canonical UUID string, or a 400 saying which field is wrong.
+    A text id reaching the database as a UUID would be a 500."""
+    import uuid
+
+    from rest_framework.exceptions import ValidationError
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, AttributeError, TypeError):
+        raise ValidationError({field: "That is not a valid id."})

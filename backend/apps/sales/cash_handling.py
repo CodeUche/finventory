@@ -164,9 +164,14 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
     if invoice.status == Invoice.Status.PROFORMA:
         raise ValueError("A cheque taken as a deposit on a proforma cannot be marked as bounced here. "
                          "Ask your manager to correct it.")
-    bank_charge = round_money(Decimal(str(bank_charge or 0)))
+    bank_charge = Decimal(str(bank_charge or 0))
+    if not bank_charge.is_finite():
+        raise ValueError("The bank charge must be a number.")
+    bank_charge = round_money(bank_charge)
     if bank_charge < Z:
         raise ValueError("The bank charge cannot be negative.")
+    if bank_charge > Decimal(str(payment.amount)):
+        raise ValueError("The bank charge cannot be more than the cheque itself.")
     when = bounce_date or timezone.localdate()
 
     gross = Decimal(str(payment.amount))

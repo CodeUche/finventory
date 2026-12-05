@@ -138,6 +138,7 @@ class SupplierInvoiceLineSerializer(serializers.Serializer):
     vat_reason = serializers.ChoiceField(
         choices=["", "private_use", "entertainment", "motor_vehicle", "exempt", "no_valid_invoice", "no_vat", "other"],
         required=False, allow_blank=True)
+    vat_excess_reason = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
     def validate(self, attrs):
         if attrs.get("vat_claimable") is False and not attrs.get("vat_reason"):

@@ -59,6 +59,42 @@ def q2(value) -> Decimal:
     return Decimal(str(value)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
+def standard_vat_rate(organisation) -> Decimal:
+    """The highest VAT rate the business has set up (its standard rate), or 7.5 when it has none."""
+    from django.conf import settings
+    from .models import TaxClass
+    top = (TaxClass.objects.filter(organisation=organisation, is_deleted=False)
+           .order_by("-rate").values_list("rate", flat=True).first())
+    return Decimal(str(top)) if top else Decimal(str(getattr(settings, "STANDARD_VAT_RATE", "7.5")))
+
+
+def check_typed_vat(organisation, vat_amount, line_value, reason="", *, user=None, where="bill", object_id=""):
+    """Input VAT somebody typed in must not be more than the standard rate on the line, plus a small
+    allowance (the larger of NGN 1 or 1 percent), unless they say why. Raises a 400 when it is too high
+    and no reason is given; writes the excess and the reason to the audit log when one is.
+    `line_value` is the line before VAT."""
+    from rest_framework.exceptions import ValidationError
+    vat = Decimal(str(vat_amount))
+    allowed = q2(Decimal(str(line_value)) * standard_vat_rate(organisation) / Decimal("100"))
+    if vat <= allowed + max(Decimal("1.00"), q2(allowed * Decimal("0.01"))):
+        return False
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ValidationError({"items": (
+            f"The VAT on a line ({vat:,.2f}) is more than the standard rate allows ({allowed:,.2f}). "
+            "Check the figure, or say why it is higher.")})
+    try:
+        from apps.core.models import AuditLog
+        AuditLog.log(
+            action=AuditLog.UPDATE, user=user, organisation=organisation, model_name=where.title(),
+            object_id=str(object_id), object_repr="Input VAT above the standard rate, reason given",
+            changes={"vat_amount": {"old": str(allowed), "new": str(q2(vat))}, "reason": {"old": "", "new": reason[:200]}})
+    except Exception:    # the log must not undo the bill, but the reason is also kept nowhere else
+        import logging
+        logging.getLogger(__name__).warning("audit of above-standard input VAT failed", exc_info=True)
+    return True
+
+
 def _d(value) -> Decimal:
     return Decimal(str(value)) if value is not None else ZERO
 
