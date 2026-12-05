@@ -72,14 +72,29 @@ export interface ShopOrder {
   delivery_address: string
   note: string
   subtotal: string
+  /** The delivery charge before its VAT (0 for pickup or a free delivery). */
+  delivery_fee?: string
+  /** VAT on the delivery charge; delivery follows the goods. Already inside `total`. */
+  delivery_vat?: string
   total: string
   items: ShopOrderItem[]
   created_at: string
 }
 
+/** What a cart would cost, worked out by the server with the same code as the order itself. */
+export interface ShopQuote {
+  subtotal: string
+  delivery_fee: string
+  delivery_vat: string
+  total: string
+  /** VAT already inside the goods prices. */
+  vat_included: string
+}
+
 export const shopApi = {
   info: (slug: string) => shop.get<ShopInfo>(`/shop/${slug}/`),
   products: (slug: string) => shop.get<{ results: ShopProduct[] }>(`/shop/${slug}/products/`),
+  quote: (slug: string, data: object) => shop.post<ShopQuote>(`/shop/${slug}/quote/`, data),
   placeOrder: (slug: string, data: object) => shop.post<ShopOrder>(`/shop/${slug}/orders/`, data),
   order: (slug: string, reference: string) =>
     shop.get<ShopOrder>(`/shop/${slug}/orders/${reference}/`),

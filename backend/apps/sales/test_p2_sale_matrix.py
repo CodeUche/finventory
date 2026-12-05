@@ -246,13 +246,14 @@ class VatShippingDiscountEdges(Base):
         self.assertEqual((inv.tax_amount, inv.total_amount), (D(0), D("1000")))
         self.assertNotIn(self.role("vat_output_account").id, self.journal(inv))
 
-    def test_delivery_is_not_taxed_and_is_revenue(self):
+    def test_delivery_follows_the_goods_vat_and_posts_to_delivery_income(self):
         inv = self.sell([self.line(qty="1")], "cash", shipping_amount="500.00")
-        # 1000 + VAT 75 + delivery 500 = 1575. VAT is on goods only.
-        self.assertEqual((inv.tax_amount, inv.total_amount, inv.shipping_amount),
-                         (D("75"), D("1575"), D("500")))
-        self.assertJ(inv, {"cash_account": ("1575", 0), "revenue_account": (0, "1500"),
-                           "vat_output_account": (0, "75"), "cogs_account": ("600", 0),
+        # 1000 + VAT 75 + delivery 500 + VAT on the delivery 37.50 (7.5%, like the goods) = 1612.50.
+        self.assertEqual((inv.tax_amount, inv.shipping_tax_amount, inv.total_amount, inv.shipping_amount),
+                         (D("112.50"), D("37.50"), D("1612.50"), D("500")))
+        self.assertJ(inv, {"cash_account": ("1612.50", 0), "revenue_account": (0, "1000"),
+                           "shipping_income_account": (0, "500"),
+                           "vat_output_account": (0, "112.50"), "cogs_account": ("600", 0),
                            "inventory_account": (0, "600")})
 
     def test_mixed_inclusive_and_exclusive_lines(self):

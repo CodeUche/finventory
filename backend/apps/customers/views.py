@@ -135,6 +135,10 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
                 "total_amount": str(inv.total_amount),
                 "discount_amount": str(inv.discount_amount),
                 "tax_amount": str(inv.tax_amount),
+                # the delivery charge and the VAT on it: inside total_amount / tax_amount, listed so
+                # the statement shows the same lines as the invoice
+                "shipping_amount": str(inv.shipping_amount),
+                "shipping_tax_amount": str(inv.shipping_tax_amount),
                 "amount_paid": str(inv.amount_paid),
                 "amount_due": str(inv.amount_due),
                 "sold_by": sold_by,

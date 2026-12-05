@@ -4,6 +4,8 @@ import { ArrowLeft, Minus, Plus, Search, Trash2, User, AlertTriangle, Loader2, I
 import toast from 'react-hot-toast'
 import { customerApi, inventoryApi, salesApi, taxApi } from '@/services/api'
 import { formatCurrency, stripCommas } from '@/lib/utils'
+import { saleBreakdown, productTaxRate, type SaleLineInput } from '@/lib/saleMath'
+import { useAuthStore } from '@/store/authStore'
 import AmountInput from '@/components/AmountInput'
 import EditableTotal from '@/components/EditableTotal'
 import DateInput from '@/components/DateInput'
@@ -121,41 +123,50 @@ export default function EditInvoicePage() {
 
   const removeFromCart = (id: string) => setCart((prev) => prev.filter((c) => c.product.id !== id))
 
-  // VAT preview — mirrors the New sale & invoice page's calc exactly (exclusive tax only;
-  // matches what the backend's _process_line_item actually posts on save) so
-  // editing an invoice shows the same figures creating one would have.
+  // VAT preview: the SAME arithmetic as the New sale & invoice page (lib/saleMath.ts, which follows the
+  // server step by step), so editing an invoice shows the figures creating one would have and the total
+  // here is the total saved. Rates come from the tax classes, and the delivery VAT from the rule the invoice
+  // was raised under (below), never recomputed on its own.
+  const organisation = useAuthStore((st) => st.organisation)
+  const chargesVat = organisation?.charges_vat !== false
   const [taxRates, setTaxRates] = useState<Record<string, number>>({})
   useEffect(() => {
+    if (!chargesVat) { setTaxRates({}); return }
     taxApi.classes().then(({ data }) => {
       const list = data.results ?? data
       const map: Record<string, number> = {}
       for (const cls of list) map[cls.id] = parseFloat(cls.rate)
       setTaxRates(map)
     }).catch(() => {})
-  }, [])
-
-  const lineVat = (c: CartItem) => {
-    if (!c.product.is_taxable || !c.product.tax_class) return 0
-    const rate = taxRates[c.product.tax_class] ?? 0
-    const lineSubtotal = c.unit_price * c.quantity
-    const afterDiscount = lineSubtotal - (lineSubtotal * c.discount_percent) / 100
-    return (afterDiscount * rate) / 100
-  }
+  }, [chargesVat])
 
   // Delivery / shipping — editable here for parity with New Invoice; seeded
   // from the invoice's existing value in load() below.
   const [shippingAmount, setShippingAmount] = useState('')
   const shippingNum = parseFloat(stripCommas(shippingAmount)) || 0
 
+  const toSaleLine = (c: CartItem): SaleLineInput => ({
+    unitPrice: c.unit_price, quantity: c.quantity, discountPercent: c.discount_percent,
+    taxRate: productTaxRate(c.product, taxRates), inclusive: c.product.tax_type === 'inclusive',
+  })
+  // An invoice keeps the delivery-VAT treatment it was raised with: one raised before the rule was on is
+  // not quietly given VAT by an edit, one raised under it keeps it. The server decides; we read it.
+  const deliveryVatOn = invoice?.delivery_vat_applied === true
+  const keptAdjustment = parseFloat(invoice?.adjustment_amount ?? '0') || 0   // an edit carries the old adjustment forward
+  const breakdown = saleBreakdown(cart.map(toSaleLine), shippingNum, keptAdjustment, deliveryVatOn)
+  const lineVatAt = (i: number) => breakdown.lines[i]?.tax ?? 0
+  const lineVat = (c: CartItem) => lineVatAt(cart.indexOf(c))
+
   // Totals
-  const subtotal      = cart.reduce((s, c) => s + c.unit_price * c.quantity, 0)
-  const discountTotal = cart.reduce((s, c) => s + (c.unit_price * c.quantity * c.discount_percent) / 100, 0)
-  const taxTotal      = cart.reduce((s, c) => s + lineVat(c), 0)
+  const subtotal      = breakdown.subtotal
+  const discountTotal = breakdown.discount
+  const taxTotal      = cart.reduce((sum, c, i) => sum + (c.product.tax_type === 'inclusive' ? 0 : lineVatAt(i)), 0)
+  const deliveryTax   = breakdown.deliveryTax
   // Line-items-only total (post-discount, pre-VAT) — what EditableTotal back-
   // solves unit prices against, same reasoning as New Invoice: it has no
   // notion of tax or shipping, so those must never be folded into its target.
   const lineItemsTotal = subtotal - discountTotal
-  const grandTotal    = lineItemsTotal + taxTotal + shippingNum
+  const grandTotal    = breakdown.total
 
   // Warehouses
   const [warehouses, setWarehouses] = useState<WarehouseType[]>([])
@@ -441,6 +452,14 @@ export default function EditInvoicePage() {
                     <span className="text-slate-400">Delivery / Shipping</span>
                     <AmountInput className="input py-1 text-sm text-right max-w-[140px]" placeholder="0.00" value={shippingAmount} onChange={setShippingAmount} />
                   </div>
+                  {deliveryTax > 0 && (
+                    <div className="flex justify-between text-sm"><span className="text-slate-400">VAT on delivery</span><span className="text-white" data-testid="edit-delivery-vat">+ {formatCurrency(deliveryTax)}</span></div>
+                  )}
+                  {shippingNum > 0 && invoice && !deliveryVatOn && (
+                    <p className="text-xs text-slate-400" data-testid="edit-delivery-vat-note">
+                      This invoice was raised before delivery carried VAT, so its delivery charge stays without VAT.
+                    </p>
+                  )}
                   <div className="flex justify-between font-bold text-base border-t border-surface-700 pt-2">
                     <span className="text-white">Total</span>
                     <span className="text-emerald-400">{formatCurrency(grandTotal)}</span>

@@ -72,6 +72,8 @@ export interface Organisation {
    *  Free-form strings (matches TillTenderCount.method), all four enabled by default. */
   enabled_payment_types?: string[]
   charges_vat?: boolean
+  /** Does the delivery charge carry VAT like the goods it travels with? The server's rule, read-only; screens use it to show the same total the server saves. */
+  delivery_vat_follows_goods?: boolean
   /** Share (%) of input VAT that relates to taxable supplies; 100 unless the business also makes exempt supplies. */
   input_vat_share_percent?: string
 }
@@ -248,6 +250,14 @@ export interface Invoice {
   subtotal: string
   discount_amount: string
   tax_amount: string
+  /** Delivery charge, before its VAT. Inside total_amount. */
+  shipping_amount?: string
+  /** VAT on the delivery charge. Inside tax_amount and total_amount. */
+  shipping_tax_amount?: string
+  /** Signed whole-invoice adjustment already spread over the lines (negative = discount). */
+  adjustment_amount?: string
+  /** True when the invoice was raised under the delivery-VAT rule and keeps that treatment when edited. */
+  delivery_vat_applied?: boolean
   total_amount: string
   credit_applied: string
   amount_paid: string

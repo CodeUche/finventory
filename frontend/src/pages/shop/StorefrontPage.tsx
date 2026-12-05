@@ -16,7 +16,7 @@ import {
   AlertTriangle, Check, Loader2, Minus, Plus, ShoppingBag, Store, X,
 } from 'lucide-react'
 import {
-  shopApi, shopError, type ShopInfo, type ShopOrder, type ShopProduct,
+  shopApi, shopError, type ShopInfo, type ShopOrder, type ShopProduct, type ShopQuote,
 } from '@/services/shopApi'
 
 interface Line { product: ShopProduct; qty: number }
@@ -92,15 +92,29 @@ export default function StorefrontPage() {
   const count = lines.reduce((s, l) => s + l.qty, 0)
   const minimum = Number(shop?.minimum_order || 0)
 
-  // Client-side estimate only — the server recomputes this from its own
-  // catalogue and settings, same as every other price on this page.
+  // The delivery fee and the VAT on it come from the server's quote (the same code that prices the
+  // order and the invoice), not from sums done here: the total shown before ordering is the total
+  // of the order. While the first quote is on its way, the goods alone are shown.
   const fixedDeliveryCharge = Number(shop?.fixed_delivery_charge || 0)
   const freeDeliveryThreshold = shop?.free_delivery_threshold != null ? Number(shop.free_delivery_threshold) : null
-  const deliveryFee = form.fulfilment === 'delivery' && fixedDeliveryCharge > 0
-    && (freeDeliveryThreshold === null || subtotal < freeDeliveryThreshold)
-    ? fixedDeliveryCharge : 0
-  const total = subtotal + deliveryFee
-  const vatInCart = lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
+  const [quote, setQuote] = useState<ShopQuote | null>(null)
+  const cartKey = lines.map((l) => `${l.product.id}:${l.qty}`).join(',') + '|' + form.fulfilment
+  useEffect(() => {
+    if (lines.length === 0) { setQuote(null); return }
+    let cancelled = false
+    const t = setTimeout(() => {
+      shopApi.quote(slug, {
+        fulfilment: form.fulfilment,
+        items: lines.map((l) => ({ product: l.product.id, quantity: String(l.qty) })),
+      }).then(({ data }) => { if (!cancelled) setQuote(data) }).catch(() => { if (!cancelled) setQuote(null) })
+    }, 250)
+    return () => { cancelled = true; clearTimeout(t) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, cartKey])
+  const deliveryFee = quote ? Number(quote.delivery_fee) : 0
+  const deliveryVat = quote ? Number(quote.delivery_vat) : 0
+  const total = quote ? Number(quote.total) : subtotal
+  const vatInCart = quote ? Number(quote.vat_included) : lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
 
   const placeOrder = async () => {
     setProblem('')
@@ -167,23 +181,28 @@ export default function StorefrontPage() {
                 <span className="font-mono">{money(shop.currency, i.line_total)}</span>
               </div>
             ))}
-            {/* The only thing that can separate total from subtotal today is
-                the delivery fee — computed server-side in place_order(). */}
-            {Number(placed.total) > Number(placed.subtotal) && (
+            {/* The delivery fee and the VAT on it, both worked out on the server when the order was placed. */}
+            {Number(placed.delivery_fee ?? Number(placed.total) - Number(placed.subtotal)) > 0 && (
               <div className="flex justify-between py-0.5 text-slate-600">
                 <span>Delivery</span>
                 <span className="font-mono">
-                  {money(shop.currency, Number(placed.total) - Number(placed.subtotal))}
+                  {money(shop.currency, Number(placed.delivery_fee ?? Number(placed.total) - Number(placed.subtotal)))}
                 </span>
+              </div>
+            )}
+            {Number(placed.delivery_vat ?? 0) > 0 && (
+              <div className="flex justify-between py-0.5 text-slate-600" data-testid="placed-delivery-vat">
+                <span>VAT on delivery</span>
+                <span className="font-mono">{money(shop.currency, Number(placed.delivery_vat))}</span>
               </div>
             )}
             <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold text-slate-900">
               <span>Total</span>
               <span className="font-mono">{money(shop.currency, placed.total)}</span>
             </div>
-            {placed.items.some((i) => Number(i.vat_amount) > 0) && (
+            {(placed.items.some((i) => Number(i.vat_amount) > 0) || Number(placed.delivery_vat ?? 0) > 0) && (
               <p className="mt-1 text-right text-xs text-slate-400">
-                Includes VAT of {money(shop.currency, placed.items.reduce((s, i) => s + Number(i.vat_amount || 0), 0))}
+                Includes VAT of {money(shop.currency, placed.items.reduce((s, i) => s + Number(i.vat_amount || 0), 0) + Number(placed.delivery_vat ?? 0))}
               </p>
             )}
           </div>
@@ -381,8 +400,14 @@ export default function StorefrontPage() {
                 <div className="mb-1 flex items-baseline justify-between text-sm text-slate-500">
                   <span>Delivery</span>
                   <span className="font-mono">
-                    {deliveryFee > 0 ? money(shop.currency, deliveryFee) : 'Free'}
+                    {quote ? (deliveryFee > 0 ? money(shop.currency, deliveryFee) : 'Free') : '…'}
                   </span>
+                </div>
+              )}
+              {deliveryVat > 0 && (
+                <div className="mb-1 flex items-baseline justify-between text-sm text-slate-500" data-testid="quote-delivery-vat">
+                  <span>VAT on delivery</span>
+                  <span className="font-mono">{money(shop.currency, deliveryVat)}</span>
                 </div>
               )}
               <div className="mb-3 flex items-baseline justify-between">
@@ -411,7 +436,7 @@ export default function StorefrontPage() {
               )}
               <button
                 onClick={placeOrder}
-                disabled={placing || lines.length === 0 || !shop.accepts_orders || (minimum > 0 && subtotal < minimum)}
+                disabled={placing || lines.length === 0 || !shop.accepts_orders || (minimum > 0 && subtotal < minimum) || (form.fulfilment === 'delivery' && fixedDeliveryCharge > 0 && !quote)}
                 className="w-full rounded-xl py-3 font-semibold text-white disabled:opacity-40"
                 style={{ background: accent }}
               >

@@ -137,6 +137,7 @@ class StorefrontService:
         )
 
         subtotal = ZERO
+        basis = []          # [(line value before VAT, VAT rate)] for the delivery VAT, as the invoice will see it
         for product_id, quantity in wanted.items():
             product = products[product_id]
             net_price = Decimal(str(product.selling_price or 0))
@@ -154,6 +155,7 @@ class StorefrontService:
                 net_unit_price=net_price, tax_rate=rate, vat_amount=vat,
             )
             subtotal += line_total
+            basis.append((line_net, rate))
 
         if shop.minimum_order and subtotal < Decimal(str(shop.minimum_order)):
             raise StorefrontError(
@@ -172,10 +174,50 @@ class StorefrontService:
             if threshold is None or subtotal < Decimal(str(threshold)):
                 delivery_fee = charge
 
+        # VAT on the delivery fee follows the goods (apps.sales.delivery_vat), worked out from
+        # the same line values the invoice will use, so the order, the quote the page showed
+        # and the invoice raised from it carry one figure.
+        delivery_vat = StorefrontService._delivery_vat(delivery_fee, basis)
+
         order.subtotal = subtotal
-        order.total = subtotal + delivery_fee
-        order.save(update_fields=["subtotal", "total", "updated_at"])
+        order.delivery_fee = delivery_fee
+        order.delivery_vat = delivery_vat
+        order.total = subtotal + delivery_fee + delivery_vat
+        order.save(update_fields=["subtotal", "delivery_fee", "delivery_vat", "total", "updated_at"])
         return order
+
+    @staticmethod
+    def _delivery_vat(delivery_fee, basis) -> Decimal:
+        """VAT on the delivery fee, by the one rule, when the delivery-follows-goods switch is on."""
+        from apps.sales import delivery_vat, rules
+        if delivery_fee <= ZERO or not rules.delivery_vat_follows_goods():
+            return ZERO
+        return delivery_vat.delivery_vat(delivery_fee, basis)
+
+    @staticmethod
+    def delivery_fee_of(order: StorefrontOrder) -> Decimal:
+        """The delivery charge (before its VAT) an order carries. Orders placed before the fee and its
+        VAT were stored separately kept only total - subtotal, which was the whole fee then."""
+        if order.delivery_fee or order.delivery_vat:
+            return Decimal(str(order.delivery_fee))
+        return max(order.total - order.subtotal, ZERO)
+
+    @staticmethod
+    @transaction.atomic
+    def quote(shop: Storefront, data: dict) -> dict:
+        """What an order would cost, worked out by the SAME code as place_order(), without keeping it.
+
+        The checkout page shows these figures instead of adding its own up, so the total the
+        customer sees before ordering is the total of the order and of the invoice. Nothing is
+        saved: the transaction is rolled back."""
+        order = StorefrontService.place_order(shop, {**data, "customer_name": data.get("customer_name") or "Quote",
+                                                     "customer_phone": data.get("customer_phone") or "0"})
+        out = {
+            "subtotal": order.subtotal, "delivery_fee": order.delivery_fee, "delivery_vat": order.delivery_vat,
+            "total": order.total, "vat_included": sum((i.vat_amount for i in order.items.all()), ZERO),
+        }
+        transaction.set_rollback(True)
+        return out
 
     # ── Merchant side ───────────────────────────────────────────────────────
     @staticmethod
@@ -254,7 +296,7 @@ class StorefrontService:
             # The delivery charge the customer agreed to at checkout. It was
             # left off, so the merchant's invoice silently dropped it: an order
             # shown as 3,000 + 500 delivery was invoiced with no delivery.
-            shipping_amount=max(order.total - order.subtotal, ZERO),
+            shipping_amount=StorefrontService.delivery_fee_of(order),
         )
 
     @staticmethod

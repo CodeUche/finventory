@@ -13,6 +13,13 @@ class OrganisationSerializer(serializers.ModelSerializer):
     managing_firm_name = serializers.SerializerMethodField()
     managing_firm_logo = serializers.SerializerMethodField()
     child_entity_count = serializers.SerializerMethodField()
+    # The one switch the sale screens read (read-only, the same for every organisation): does the
+    # delivery charge carry VAT like the goods it travels with? See apps.sales.rules.
+    delivery_vat_follows_goods = serializers.SerializerMethodField()
+
+    def get_delivery_vat_follows_goods(self, obj) -> bool:
+        from apps.sales import rules
+        return rules.delivery_vat_follows_goods()
 
     def get_child_entity_count(self, obj):
         return obj.child_entities.filter(is_active=True, is_deleted=False).count()
@@ -58,9 +65,9 @@ class OrganisationSerializer(serializers.ModelSerializer):
             "fixed_asset_capitalisation_threshold", "fixed_asset_revaluation_enabled",
             "capital_allowance_nta2025_enabled", "enabled_payment_types", "charges_vat", "input_vat_share_percent",
             "managing_firm_name", "managing_firm_logo",
-            "parent_org", "entity_group_name", "child_entity_count",
+            "parent_org", "entity_group_name", "child_entity_count", "delivery_vat_follows_goods",
         ]
-        read_only_fields = ["id", "slug", "created_at", "updated_at", "managing_firm_name", "managing_firm_logo", "child_entity_count"]
+        read_only_fields = ["id", "slug", "created_at", "updated_at", "managing_firm_name", "managing_firm_logo", "child_entity_count", "delivery_vat_follows_goods"]
         extra_kwargs = {
             # Enforce upload validators so only safe image formats reach the server
             "logo": {"validators": [validate_image_upload], "required": False},

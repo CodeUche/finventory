@@ -482,11 +482,14 @@ class TotalsTests(Base):
             organisation=self.org, sku=f"V{rate}", name="Taxed", product_type="service",
             cost_price=0, selling_price=1000, is_taxable=True, tax_class=vat, **kw)
 
-    def test_shipping_is_added_to_the_total_and_to_revenue(self):
+    def test_shipping_is_added_to_the_total_and_to_delivery_income(self):
+        # the goods here carry no VAT, so the delivery carries none either (it follows the goods)
         inv = self.ok(shipping_amount="300.00", amount_paid="2300.00")
         self.assertEqual((inv.subtotal, inv.shipping_amount, inv.total_amount), (D("2000"), D("300"), D("2300")))
         self.assertEqual(inv.status, "paid")
-        self.assertEqual(self.roles(inv)["revenue"], (D("0"), D("2300")))
+        # delivery has its own income account (Delivery Income, 4090); plain revenue is the goods only
+        self.assertEqual(self.roles(inv)["revenue"], (D("0"), D("2000")))
+        self.assertEqual(self.roles(inv)["other:4090"], (D("0"), D("300")))
         self.assertEqual(self.roles(inv)["cash"], (D("2300"), D("0")))
 
     def test_negative_shipping_rejected(self):

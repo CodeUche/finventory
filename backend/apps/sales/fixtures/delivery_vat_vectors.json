@@ -1,0 +1,5297 @@
+{
+ "note": "Written by apps/sales/test_delivery_vat_parity.py from saved invoices; do not edit by hand.",
+ "vectors": [
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "37.50",
+      "lineTotal": "2150.00",
+      "tax": "150.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "150.00",
+    "total": "2687.50"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "single_rate/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2150.00",
+      "tax": "150.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "150.00",
+    "total": "2650.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "single_rate/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "16.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "160.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1000.00",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "80.00",
+      "deliveryTax": "4.00",
+      "lineTotal": "525.00",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "160.00",
+      "deliveryTax": "12.00",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     }
+    ],
+    "subtotal": "2500.00",
+    "tax": "100.00",
+    "total": "3016.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "500"
+    }
+   ],
+   "name": "mixed_rates/on",
+   "shipping": "400"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1000.00",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "525.00",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     }
+    ],
+    "subtotal": "2500.00",
+    "tax": "100.00",
+    "total": "3000.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "500"
+    }
+   ],
+   "name": "mixed_rates/off",
+   "shipping": "400"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "25.00",
+    "discount": "362.63",
+    "lines": [
+     {
+      "deliveryShare": "286.77",
+      "deliveryTax": "21.51",
+      "lineTotal": "2902.50",
+      "tax": "202.50"
+     },
+     {
+      "deliveryShare": "46.56",
+      "deliveryTax": "3.49",
+      "lineTotal": "471.25",
+      "tax": "32.88"
+     }
+    ],
+    "subtotal": "3501.00",
+    "tax": "235.38",
+    "total": "3732.08"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "250.50"
+    }
+   ],
+   "name": "discount/on",
+   "shipping": "333.33"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "362.63",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2902.50",
+      "tax": "202.50"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "471.25",
+      "tax": "32.88"
+     }
+    ],
+    "subtotal": "3501.00",
+    "tax": "235.38",
+    "total": "3707.08"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "250.50"
+    }
+   ],
+   "name": "discount/off",
+   "shipping": "333.33"
+  },
+  {
+   "adjustment": "-150.33",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "15.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "120.00",
+      "deliveryTax": "9.00",
+      "lineTotal": "1515.54",
+      "tax": "105.74"
+     },
+     {
+      "deliveryShare": "80.00",
+      "deliveryTax": "6.00",
+      "lineTotal": "1010.36",
+      "tax": "70.49"
+     }
+    ],
+    "subtotal": "2500.00",
+    "tax": "176.23",
+    "total": "2740.90"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "750"
+    }
+   ],
+   "name": "adjustment_discount/on",
+   "shipping": "200"
+  },
+  {
+   "adjustment": "-150.33",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1515.54",
+      "tax": "105.74"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1010.36",
+      "tax": "70.49"
+     }
+    ],
+    "subtotal": "2500.00",
+    "tax": "176.23",
+    "total": "2725.90"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "750"
+    }
+   ],
+   "name": "adjustment_discount/off",
+   "shipping": "200"
+  },
+  {
+   "adjustment": "200",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "6.92",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "27.69",
+      "deliveryTax": "0.00",
+      "lineTotal": "346.15",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "92.31",
+      "deliveryTax": "6.92",
+      "lineTotal": "1240.39",
+      "tax": "86.54"
+     }
+    ],
+    "subtotal": "1300.00",
+    "tax": "86.54",
+    "total": "1713.46"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "300"
+    }
+   ],
+   "name": "adjustment_surcharge/on",
+   "shipping": "120"
+  },
+  {
+   "adjustment": "200",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "346.15",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1240.39",
+      "tax": "86.54"
+     }
+    ],
+    "subtotal": "1300.00",
+    "tax": "86.54",
+    "total": "1706.54"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "300"
+    }
+   ],
+   "name": "adjustment_surcharge/off",
+   "shipping": "120"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2000.00",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "0.00",
+    "total": "2500.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "zero_rated/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2000.00",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "0.00",
+    "total": "2500.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "zero_rated/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2000.00",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "0.00",
+    "total": "2500.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "exempt/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2000.00",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2000.00",
+    "tax": "0.00",
+    "total": "2500.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "exempt/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "22.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "144.58",
+      "deliveryTax": "10.84",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     },
+     {
+      "deliveryShare": "155.42",
+      "deliveryTax": "11.66",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     }
+    ],
+    "subtotal": "2075.00",
+    "tax": "150.00",
+    "total": "2472.50"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1075"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "vat_inclusive/on",
+   "shipping": "300"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1075.00",
+      "tax": "75.00"
+     }
+    ],
+    "subtotal": "2075.00",
+    "tax": "150.00",
+    "total": "2450.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1075"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "1000"
+    }
+   ],
+   "name": "vat_inclusive/off",
+   "shipping": "300"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "7.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "33.34",
+      "deliveryTax": "2.50",
+      "lineTotal": "358.33",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "33.34",
+      "deliveryTax": "2.50",
+      "lineTotal": "358.33",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "33.33",
+      "deliveryTax": "2.50",
+      "lineTotal": "358.34",
+      "tax": "25.00"
+     }
+    ],
+    "subtotal": "1000.00",
+    "tax": "75.00",
+    "total": "1182.51"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.34"
+    }
+   ],
+   "name": "rounding_edges/on",
+   "shipping": "100.01"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "358.33",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "358.33",
+      "tax": "25.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "358.34",
+      "tax": "25.00"
+     }
+    ],
+    "subtotal": "1000.00",
+    "tax": "75.00",
+    "total": "1175.01"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "333.34"
+    }
+   ],
+   "name": "rounding_edges/off",
+   "shipping": "100.01"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "10.75",
+      "tax": "0.75"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "21.50",
+      "tax": "1.50"
+     },
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "32.25",
+      "tax": "2.25"
+     }
+    ],
+    "subtotal": "60.00",
+    "tax": "4.50",
+    "total": "64.51"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "10"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "20"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "30"
+    }
+   ],
+   "name": "one_kobo_delivery/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "10.75",
+      "tax": "0.75"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "21.50",
+      "tax": "1.50"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "32.25",
+      "tax": "2.25"
+     }
+    ],
+    "subtotal": "60.00",
+    "tax": "4.50",
+    "total": "64.51"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "10"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "20"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "30"
+    }
+   ],
+   "name": "one_kobo_delivery/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.05",
+    "discount": "39.83",
+    "lines": [
+     {
+      "deliveryShare": "0.50",
+      "deliveryTax": "0.05",
+      "lineTotal": "170.14",
+      "tax": "15.47"
+     }
+    ],
+    "subtotal": "119.50",
+    "tax": "15.47",
+    "total": "170.69"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "119.50"
+    }
+   ],
+   "name": "random_00/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "39.83",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "170.14",
+      "tax": "15.47"
+     }
+    ],
+    "subtotal": "119.50",
+    "tax": "15.47",
+    "total": "170.64"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "119.50"
+    }
+   ],
+   "name": "random_00/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "7.43",
+    "discount": "2811.02",
+    "lines": [
+     {
+      "deliveryShare": "25.70",
+      "deliveryTax": "0.00",
+      "lineTotal": "4310.92",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "74.29",
+      "deliveryTax": "7.43",
+      "lineTotal": "12461.95",
+      "tax": "1132.90"
+     }
+    ],
+    "subtotal": "19583.89",
+    "tax": "1132.90",
+    "total": "16880.29"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "0",
+     "unitPrice": "4310.70"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "3279.46"
+    }
+   ],
+   "name": "random_01/on",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "2811.02",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4310.92",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "12461.95",
+      "tax": "1132.90"
+     }
+    ],
+    "subtotal": "19583.89",
+    "tax": "1132.90",
+    "total": "16872.86"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "0",
+     "unitPrice": "4310.70"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "3279.46"
+    }
+   ],
+   "name": "random_01/off",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.05",
+    "discount": "544.13",
+    "lines": [
+     {
+      "deliveryShare": "0.05",
+      "deliveryTax": "0.01",
+      "lineTotal": "1978.76",
+      "tax": "179.89"
+     },
+     {
+      "deliveryShare": "0.15",
+      "deliveryTax": "0.01",
+      "lineTotal": "6540.81",
+      "tax": "456.34"
+     },
+     {
+      "deliveryShare": "0.15",
+      "deliveryTax": "0.01",
+      "lineTotal": "7064.30",
+      "tax": "492.86"
+     },
+     {
+      "deliveryShare": "0.15",
+      "deliveryTax": "0.02",
+      "lineTotal": "7346.59",
+      "tax": "667.87"
+     }
+    ],
+    "subtotal": "22133.97",
+    "tax": "1796.96",
+    "total": "22931.01"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "2190.48"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "983.58"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "4452.48"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "1998.75"
+    }
+   ],
+   "name": "random_02/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "544.13",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1978.76",
+      "tax": "179.89"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6540.81",
+      "tax": "456.34"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7064.30",
+      "tax": "492.86"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7346.59",
+      "tax": "667.87"
+     }
+    ],
+    "subtotal": "22133.97",
+    "tax": "1796.96",
+    "total": "22930.96"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "2190.48"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "983.58"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "4452.48"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "1998.75"
+    }
+   ],
+   "name": "random_02/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "750.00",
+    "discount": "10288.01",
+    "lines": [
+     {
+      "deliveryShare": "10000.00",
+      "deliveryTax": "750.00",
+      "lineTotal": "22068.27",
+      "tax": "1539.65"
+     }
+    ],
+    "subtotal": "30867.13",
+    "tax": "1539.65",
+    "total": "32818.27"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "4409.59"
+    }
+   ],
+   "name": "random_03/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "10288.01",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "22068.27",
+      "tax": "1539.65"
+     }
+    ],
+    "subtotal": "30867.13",
+    "tax": "1539.65",
+    "total": "32068.27"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "4409.59"
+    }
+   ],
+   "name": "random_03/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "99.99",
+      "deliveryTax": "0.00",
+      "lineTotal": "2140.37",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2140.37",
+    "tax": "0.00",
+    "total": "2240.36"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "2140.37"
+    }
+   ],
+   "name": "random_04/on",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2140.37",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "2140.37",
+    "tax": "0.00",
+    "total": "2240.36"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "0",
+     "unitPrice": "2140.37"
+    }
+   ],
+   "name": "random_04/off",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.08",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.50",
+      "deliveryTax": "0.08",
+      "lineTotal": "4477.84",
+      "tax": "584.07"
+     }
+    ],
+    "subtotal": "3893.78",
+    "tax": "584.07",
+    "total": "4478.42"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "1946.89"
+    }
+   ],
+   "name": "random_05/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4477.84",
+      "tax": "584.07"
+     }
+    ],
+    "subtotal": "3893.78",
+    "tax": "584.07",
+    "total": "4478.34"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "1946.89"
+    }
+   ],
+   "name": "random_05/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1031.89",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "25115.97",
+      "tax": "1752.28"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3932.10",
+      "tax": "187.24"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4695.82",
+      "tax": "223.61"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5197.79",
+      "tax": "247.51"
+     }
+    ],
+    "subtotal": "37562.93",
+    "tax": "2410.64",
+    "total": "38941.68"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "5",
+     "unitPrice": "1242.28"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "5",
+     "unitPrice": "2475.14"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3337.67"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "5",
+     "unitPrice": "2139.92"
+    }
+   ],
+   "name": "random_06/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1031.89",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "25115.97",
+      "tax": "1752.28"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3932.10",
+      "tax": "187.24"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4695.82",
+      "tax": "223.61"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5197.79",
+      "tax": "247.51"
+     }
+    ],
+    "subtotal": "37562.93",
+    "tax": "2410.64",
+    "total": "38941.68"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "5",
+     "unitPrice": "1242.28"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "5",
+     "unitPrice": "2475.14"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3337.67"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "5",
+     "unitPrice": "2139.92"
+    }
+   ],
+   "name": "random_06/off",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.05",
+    "discount": "147.96",
+    "lines": [
+     {
+      "deliveryShare": "0.02",
+      "deliveryTax": "0.00",
+      "lineTotal": "272.71",
+      "tax": "19.03"
+     },
+     {
+      "deliveryShare": "0.25",
+      "deliveryTax": "0.02",
+      "lineTotal": "3154.64",
+      "tax": "220.09"
+     },
+     {
+      "deliveryShare": "0.23",
+      "deliveryTax": "0.03",
+      "lineTotal": "3231.33",
+      "tax": "421.48"
+     }
+    ],
+    "subtotal": "7146.04",
+    "tax": "660.60",
+    "total": "6659.23"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "443.93"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "468.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "855.95"
+    }
+   ],
+   "name": "random_07/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "147.96",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "272.71",
+      "tax": "19.03"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3154.64",
+      "tax": "220.09"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3231.33",
+      "tax": "421.48"
+     }
+    ],
+    "subtotal": "7146.04",
+    "tax": "660.60",
+    "total": "6659.18"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "443.93"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "468.33"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "855.95"
+    }
+   ],
+   "name": "random_07/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "46.85",
+    "discount": "439.14",
+    "lines": [
+     {
+      "deliveryShare": "125.65",
+      "deliveryTax": "9.42",
+      "lineTotal": "1603.24",
+      "tax": "111.85"
+     },
+     {
+      "deliveryShare": "184.11",
+      "deliveryTax": "18.41",
+      "lineTotal": "2583.92",
+      "tax": "234.90"
+     },
+     {
+      "deliveryShare": "190.24",
+      "deliveryTax": "19.02",
+      "lineTotal": "2669.98",
+      "tax": "242.73"
+     }
+    ],
+    "subtotal": "6818.65",
+    "tax": "589.48",
+    "total": "7403.99"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "10",
+     "unitPrice": "1305.01"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "2427.25"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "890.69"
+    }
+   ],
+   "name": "random_08/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "439.14",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1603.24",
+      "tax": "111.85"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2583.92",
+      "tax": "234.90"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2669.98",
+      "tax": "242.73"
+     }
+    ],
+    "subtotal": "6818.65",
+    "tax": "589.48",
+    "total": "7357.14"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "10",
+     "unitPrice": "1305.01"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "2427.25"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "890.69"
+    }
+   ],
+   "name": "random_08/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "3405.50",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1291.30",
+      "tax": "168.43"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "24504.99",
+      "tax": "1709.65"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4412.16",
+      "tax": "575.50"
+     }
+    ],
+    "subtotal": "31735.87",
+    "tax": "2453.58",
+    "total": "30208.45"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "15",
+     "unitPrice": "2205.97"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3427.87"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "15",
+     "unitPrice": "2245.74"
+    }
+   ],
+   "name": "random_09/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "3405.50",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1291.30",
+      "tax": "168.43"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "24504.99",
+      "tax": "1709.65"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4412.16",
+      "tax": "575.50"
+     }
+    ],
+    "subtotal": "31735.87",
+    "tax": "2453.58",
+    "total": "30208.45"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "15",
+     "unitPrice": "2205.97"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3427.87"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "15",
+     "unitPrice": "2245.74"
+    }
+   ],
+   "name": "random_09/off",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "348.03",
+    "discount": "2725.72",
+    "lines": [
+     {
+      "deliveryShare": "7679.80",
+      "deliveryTax": "0.00",
+      "lineTotal": "17763.25",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "2320.20",
+      "deliveryTax": "348.03",
+      "lineTotal": "6171.57",
+      "tax": "804.99"
+     }
+    ],
+    "subtotal": "25732.10",
+    "tax": "804.99",
+    "total": "34282.85"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "4067.00"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "4907.90"
+    }
+   ],
+   "name": "random_10/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "2725.72",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "17763.25",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6171.57",
+      "tax": "804.99"
+     }
+    ],
+    "subtotal": "25732.10",
+    "tax": "804.99",
+    "total": "33934.82"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "4067.00"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "4907.90"
+    }
+   ],
+   "name": "random_10/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "92.59",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "1234.56",
+      "deliveryTax": "92.59",
+      "lineTotal": "2381.34",
+      "tax": "166.14"
+     }
+    ],
+    "subtotal": "2091.75",
+    "tax": "166.14",
+    "total": "3708.49"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "4183.50"
+    }
+   ],
+   "name": "random_11/on",
+   "shipping": "1234.56"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2381.34",
+      "tax": "166.14"
+     }
+    ],
+    "subtotal": "2091.75",
+    "tax": "166.14",
+    "total": "3615.90"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "4183.50"
+    }
+   ],
+   "name": "random_11/off",
+   "shipping": "1234.56"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "692.65",
+    "discount": "5624.23",
+    "lines": [
+     {
+      "deliveryShare": "844.66",
+      "deliveryTax": "0.00",
+      "lineTotal": "4435.38",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "1504.71",
+      "deliveryTax": "0.00",
+      "lineTotal": "7901.35",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "2896.75",
+      "deliveryTax": "217.26",
+      "lineTotal": "16351.81",
+      "tax": "1140.82"
+     },
+     {
+      "deliveryShare": "4753.88",
+      "deliveryTax": "475.39",
+      "lineTotal": "27459.26",
+      "tax": "2496.30"
+     }
+    ],
+    "subtotal": "59134.91",
+    "tax": "3637.12",
+    "total": "66840.45"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "1694.86"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "3634.05"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "4601.04"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "2530.72"
+    }
+   ],
+   "name": "random_12/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "5624.23",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4435.38",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7901.35",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "16351.81",
+      "tax": "1140.82"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "27459.26",
+      "tax": "2496.30"
+     }
+    ],
+    "subtotal": "59134.91",
+    "tax": "3637.12",
+    "total": "66147.80"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "1694.86"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "3634.05"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "4601.04"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "2530.72"
+    }
+   ],
+   "name": "random_12/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "18.81",
+    "discount": "6.40",
+    "lines": [
+     {
+      "deliveryShare": "2.19",
+      "deliveryTax": "0.22",
+      "lineTotal": "4.48",
+      "tax": "0.41"
+     },
+     {
+      "deliveryShare": "247.81",
+      "deliveryTax": "18.59",
+      "lineTotal": "495.41",
+      "tax": "34.56"
+     }
+    ],
+    "subtotal": "1471.32",
+    "tax": "34.97",
+    "total": "768.70"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2904.22"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "38.42"
+    }
+   ],
+   "name": "random_13/on",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6.40",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4.48",
+      "tax": "0.41"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "495.41",
+      "tax": "34.56"
+     }
+    ],
+    "subtotal": "1471.32",
+    "tax": "34.97",
+    "total": "749.89"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2904.22"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "38.42"
+    }
+   ],
+   "name": "random_13/off",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "37.50",
+      "lineTotal": "1295.50",
+      "tax": "90.38"
+     }
+    ],
+    "subtotal": "1130.12",
+    "tax": "90.38",
+    "total": "1833.00"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2260.24"
+    }
+   ],
+   "name": "random_14/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1295.50",
+      "tax": "90.38"
+     }
+    ],
+    "subtotal": "1130.12",
+    "tax": "90.38",
+    "total": "1795.50"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2260.24"
+    }
+   ],
+   "name": "random_14/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "31.61",
+    "discount": "1844.40",
+    "lines": [
+     {
+      "deliveryShare": "84.14",
+      "deliveryTax": "0.00",
+      "lineTotal": "2141.82",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "58.80",
+      "deliveryTax": "4.41",
+      "lineTotal": "1609.12",
+      "tax": "112.26"
+     },
+     {
+      "deliveryShare": "16.68",
+      "deliveryTax": "1.67",
+      "lineTotal": "424.53",
+      "tax": "38.59"
+     },
+     {
+      "deliveryShare": "340.38",
+      "deliveryTax": "25.53",
+      "lineTotal": "9314.07",
+      "tax": "649.82"
+     }
+    ],
+    "subtotal": "15571.86",
+    "tax": "800.67",
+    "total": "14021.15"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "305.26"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "0",
+     "unitPrice": "1760.07"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "896.93"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2670.00"
+    }
+   ],
+   "name": "random_15/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1844.40",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2141.82",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1609.12",
+      "tax": "112.26"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "424.53",
+      "tax": "38.59"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9314.07",
+      "tax": "649.82"
+     }
+    ],
+    "subtotal": "15571.86",
+    "tax": "800.67",
+    "total": "13989.54"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "305.26"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "0",
+     "unitPrice": "1760.07"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "896.93"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2670.00"
+    }
+   ],
+   "name": "random_15/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "3996.54",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7844.83",
+      "tax": "547.31"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5926.09",
+      "tax": "772.97"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6615.44",
+      "tax": "862.88"
+     }
+    ],
+    "subtotal": "22747.05",
+    "tax": "2183.16",
+    "total": "20386.36"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "1232.63"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "3435.41"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2241.38"
+    }
+   ],
+   "name": "random_16/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "3996.54",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7844.83",
+      "tax": "547.31"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5926.09",
+      "tax": "772.97"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6615.44",
+      "tax": "862.88"
+     }
+    ],
+    "subtotal": "22747.05",
+    "tax": "2183.16",
+    "total": "20386.36"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "1232.63"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "3435.41"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2241.38"
+    }
+   ],
+   "name": "random_16/off",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "2.43",
+    "discount": "6684.74",
+    "lines": [
+     {
+      "deliveryShare": "54.24",
+      "deliveryTax": "0.00",
+      "lineTotal": "17958.28",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "22.20",
+      "deliveryTax": "0.00",
+      "lineTotal": "7349.07",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "14.59",
+      "deliveryTax": "1.09",
+      "lineTotal": "5193.00",
+      "tax": "362.30"
+     },
+     {
+      "deliveryShare": "8.96",
+      "deliveryTax": "1.34",
+      "lineTotal": "3411.05",
+      "tax": "444.92"
+     }
+    ],
+    "subtotal": "39665.47",
+    "tax": "807.22",
+    "total": "34013.82"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "2216.19"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "0",
+     "unitPrice": "2839.89"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "7.5",
+     "unitPrice": "4812.45"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "4067.59"
+    }
+   ],
+   "name": "random_17/on",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6684.74",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "17958.28",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7349.07",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5193.00",
+      "tax": "362.30"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3411.05",
+      "tax": "444.92"
+     }
+    ],
+    "subtotal": "39665.47",
+    "tax": "807.22",
+    "total": "34011.39"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "2216.19"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "0",
+     "unitPrice": "2839.89"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "7.5",
+     "unitPrice": "4812.45"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "4067.59"
+    }
+   ],
+   "name": "random_17/off",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "250.00",
+      "deliveryTax": "37.50",
+      "lineTotal": "4612.77",
+      "tax": "601.67"
+     }
+    ],
+    "subtotal": "4011.10",
+    "tax": "601.67",
+    "total": "4900.27"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "2005.55"
+    }
+   ],
+   "name": "random_18/on",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4612.77",
+      "tax": "601.67"
+     }
+    ],
+    "subtotal": "4011.10",
+    "tax": "601.67",
+    "total": "4862.77"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "15",
+     "unitPrice": "2005.55"
+    }
+   ],
+   "name": "random_18/off",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "4043.68",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "22640.21",
+      "tax": "1078.11"
+     },
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "30985.19",
+      "tax": "1475.49"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2609.38",
+      "tax": "340.35"
+     }
+    ],
+    "subtotal": "58727.97",
+    "tax": "2893.95",
+    "total": "56234.79"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "5",
+     "unitPrice": "3399.88"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "2605.68"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "5",
+     "unitPrice": "4431.47"
+    }
+   ],
+   "name": "random_19/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "4043.68",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "22640.21",
+      "tax": "1078.11"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "30985.19",
+      "tax": "1475.49"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2609.38",
+      "tax": "340.35"
+     }
+    ],
+    "subtotal": "58727.97",
+    "tax": "2893.95",
+    "total": "56234.79"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "5",
+     "unitPrice": "3399.88"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "15",
+     "unitPrice": "2605.68"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "5",
+     "unitPrice": "4431.47"
+    }
+   ],
+   "name": "random_19/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "33.36",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "588.32",
+      "tax": "41.05"
+     },
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "13234.29",
+      "tax": "923.32"
+     }
+    ],
+    "subtotal": "13932.65",
+    "tax": "964.37",
+    "total": "13822.62"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "222.43"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3316.34"
+    }
+   ],
+   "name": "random_20/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "33.36",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "588.32",
+      "tax": "41.05"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "13234.29",
+      "tax": "923.32"
+     }
+    ],
+    "subtotal": "13932.65",
+    "tax": "964.37",
+    "total": "13822.62"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "222.43"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3316.34"
+    }
+   ],
+   "name": "random_20/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "7.50",
+    "discount": "350.65",
+    "lines": [
+     {
+      "deliveryShare": "99.99",
+      "deliveryTax": "7.50",
+      "lineTotal": "7162.11",
+      "tax": "499.68"
+     }
+    ],
+    "subtotal": "7013.09",
+    "tax": "499.68",
+    "total": "7269.60"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1001.87"
+    }
+   ],
+   "name": "random_22/on",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "350.65",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7162.11",
+      "tax": "499.68"
+     }
+    ],
+    "subtotal": "7013.09",
+    "tax": "499.68",
+    "total": "7262.10"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1001.87"
+    }
+   ],
+   "name": "random_22/off",
+   "shipping": "99.99"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.03",
+    "discount": "1556.19",
+    "lines": [
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "207.29",
+      "tax": "14.46"
+     },
+     {
+      "deliveryShare": "0.09",
+      "deliveryTax": "0.01",
+      "lineTotal": "3339.36",
+      "tax": "232.98"
+     },
+     {
+      "deliveryShare": "0.40",
+      "deliveryTax": "0.02",
+      "lineTotal": "14350.33",
+      "tax": "683.35"
+     }
+    ],
+    "subtotal": "18447.38",
+    "tax": "930.79",
+    "total": "17897.51"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "4535.52"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "67.36"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "2319.37"
+    }
+   ],
+   "name": "random_23/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1556.19",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "207.29",
+      "tax": "14.46"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3339.36",
+      "tax": "232.98"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "14350.33",
+      "tax": "683.35"
+     }
+    ],
+    "subtotal": "18447.38",
+    "tax": "930.79",
+    "total": "17897.48"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "4535.52"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "67.36"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "2319.37"
+    }
+   ],
+   "name": "random_23/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.53",
+    "discount": "1.55",
+    "lines": [
+     {
+      "deliveryShare": "72.24",
+      "deliveryTax": "5.42",
+      "lineTotal": "1963.15",
+      "tax": "136.96"
+     },
+     {
+      "deliveryShare": "1.17",
+      "deliveryTax": "0.12",
+      "lineTotal": "32.66",
+      "tax": "2.97"
+     },
+     {
+      "deliveryShare": "426.59",
+      "deliveryTax": "31.99",
+      "lineTotal": "11593.18",
+      "tax": "808.83"
+     }
+    ],
+    "subtotal": "12566.78",
+    "tax": "948.76",
+    "total": "14126.52"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1531.48"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "31.06"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "453.84"
+    }
+   ],
+   "name": "random_24/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1.55",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1963.15",
+      "tax": "136.96"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "32.66",
+      "tax": "2.97"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "11593.18",
+      "tax": "808.83"
+     }
+    ],
+    "subtotal": "12566.78",
+    "tax": "948.76",
+    "total": "14088.99"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1531.48"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "31.06"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "453.84"
+    }
+   ],
+   "name": "random_24/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "298.78",
+    "lines": [
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "1833.01",
+      "tax": "127.88"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "614.55",
+      "tax": "29.26"
+     }
+    ],
+    "subtotal": "2767.58",
+    "tax": "157.14",
+    "total": "2447.57"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "1257.92"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "1069.31"
+    }
+   ],
+   "name": "random_25/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "298.78",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1833.01",
+      "tax": "127.88"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "614.55",
+      "tax": "29.26"
+     }
+    ],
+    "subtotal": "2767.58",
+    "tax": "157.14",
+    "total": "2447.57"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "1257.92"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "1069.31"
+    }
+   ],
+   "name": "random_25/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "16.57",
+    "discount": "428.48",
+    "lines": [
+     {
+      "deliveryShare": "47.38",
+      "deliveryTax": "3.55",
+      "lineTotal": "3737.51",
+      "tax": "260.76"
+     },
+     {
+      "deliveryShare": "57.82",
+      "deliveryTax": "5.78",
+      "lineTotal": "4668.02",
+      "tax": "424.37"
+     },
+     {
+      "deliveryShare": "144.80",
+      "deliveryTax": "7.24",
+      "lineTotal": "11158.68",
+      "tax": "531.37"
+     }
+    ],
+    "subtotal": "19776.19",
+    "tax": "1216.50",
+    "total": "19830.78"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "4710.46"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "3735.51"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "964.80"
+    }
+   ],
+   "name": "random_26/on",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "428.48",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3737.51",
+      "tax": "260.76"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4668.02",
+      "tax": "424.37"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "11158.68",
+      "tax": "531.37"
+     }
+    ],
+    "subtotal": "19776.19",
+    "tax": "1216.50",
+    "total": "19814.21"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "4710.46"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "3735.51"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "964.80"
+    }
+   ],
+   "name": "random_26/off",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "17.74",
+    "discount": "175.32",
+    "lines": [
+     {
+      "deliveryShare": "209.91",
+      "deliveryTax": "15.74",
+      "lineTotal": "1071.38",
+      "tax": "74.75"
+     },
+     {
+      "deliveryShare": "40.09",
+      "deliveryTax": "2.00",
+      "lineTotal": "199.85",
+      "tax": "9.52"
+     }
+    ],
+    "subtotal": "2362.28",
+    "tax": "84.27",
+    "total": "1538.97"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "526.01"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "3672.54"
+    }
+   ],
+   "name": "random_27/on",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "175.32",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1071.38",
+      "tax": "74.75"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "199.85",
+      "tax": "9.52"
+     }
+    ],
+    "subtotal": "2362.28",
+    "tax": "84.27",
+    "total": "1521.23"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "526.01"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "3672.54"
+    }
+   ],
+   "name": "random_27/off",
+   "shipping": "250"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "1097.78",
+    "discount": "418.47",
+    "lines": [
+     {
+      "deliveryShare": "4315.99",
+      "deliveryTax": "431.60",
+      "lineTotal": "1657.43",
+      "tax": "150.68"
+     },
+     {
+      "deliveryShare": "3198.37",
+      "deliveryTax": "479.76",
+      "lineTotal": "1284.07",
+      "tax": "167.49"
+     },
+     {
+      "deliveryShare": "2485.64",
+      "deliveryTax": "186.42",
+      "lineTotal": "932.84",
+      "tax": "65.08"
+     }
+    ],
+    "subtotal": "3786.11",
+    "tax": "383.25",
+    "total": "14972.12"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "15",
+     "unitPrice": "2154.20"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2511.07"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "2906.93"
+    }
+   ],
+   "name": "random_28/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "418.47",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1657.43",
+      "tax": "150.68"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1284.07",
+      "tax": "167.49"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "932.84",
+      "tax": "65.08"
+     }
+    ],
+    "subtotal": "3786.11",
+    "tax": "383.25",
+    "total": "13874.34"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "15",
+     "unitPrice": "2154.20"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "2511.07"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "2906.93"
+    }
+   ],
+   "name": "random_28/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "7649.22",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1369.46",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "15256.91",
+      "tax": "1064.44"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1379.99",
+      "tax": "65.71"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1001.05",
+      "tax": "91.00"
+     }
+    ],
+    "subtotal": "26467.47",
+    "tax": "1221.15",
+    "total": "19007.42"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "716.07"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "2611.42"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "1989.06"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3247.87"
+    }
+   ],
+   "name": "random_29/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "123.45",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "7649.22",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1369.46",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "15256.91",
+      "tax": "1064.44"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1379.99",
+      "tax": "65.71"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1001.05",
+      "tax": "91.00"
+     }
+    ],
+    "subtotal": "26467.47",
+    "tax": "1221.15",
+    "total": "19007.42"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "0",
+     "unitPrice": "716.07"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "2611.42"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "0.5",
+     "taxRate": "10",
+     "unitPrice": "1989.06"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "3247.87"
+    }
+   ],
+   "name": "random_29/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "1000.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "10000.00",
+      "deliveryTax": "1000.00",
+      "lineTotal": "1209.82",
+      "tax": "109.98"
+     }
+    ],
+    "subtotal": "1024.84",
+    "tax": "109.98",
+    "total": "12209.82"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "1024.84"
+    }
+   ],
+   "name": "random_30/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1209.82",
+      "tax": "109.98"
+     }
+    ],
+    "subtotal": "1024.84",
+    "tax": "109.98",
+    "total": "11209.82"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "1024.84"
+    }
+   ],
+   "name": "random_30/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "33.37",
+    "discount": "3353.25",
+    "lines": [
+     {
+      "deliveryShare": "6.01",
+      "deliveryTax": "0.60",
+      "lineTotal": "136.71",
+      "tax": "12.43"
+     },
+     {
+      "deliveryShare": "171.17",
+      "deliveryTax": "8.56",
+      "lineTotal": "3714.68",
+      "tax": "176.89"
+     },
+     {
+      "deliveryShare": "322.82",
+      "deliveryTax": "24.21",
+      "lineTotal": "7172.36",
+      "tax": "500.40"
+     }
+    ],
+    "subtotal": "13687.29",
+    "tax": "689.72",
+    "total": "11557.12"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "3537.79"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "3335.82"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "35.51"
+    }
+   ],
+   "name": "random_31/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-0.01",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "3353.25",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "136.71",
+      "tax": "12.43"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3714.68",
+      "tax": "176.89"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7172.36",
+      "tax": "500.40"
+     }
+    ],
+    "subtotal": "13687.29",
+    "tax": "689.72",
+    "total": "11523.75"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "3537.79"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "3335.82"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "35.51"
+    }
+   ],
+   "name": "random_31/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.04",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.50",
+      "deliveryTax": "0.04",
+      "lineTotal": "1463.34",
+      "tax": "102.09"
+     }
+    ],
+    "subtotal": "1463.34",
+    "tax": "102.09",
+    "total": "1463.88"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "731.67"
+    }
+   ],
+   "name": "random_32/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1463.34",
+      "tax": "102.09"
+     }
+    ],
+    "subtotal": "1463.34",
+    "tax": "102.09",
+    "total": "1463.84"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "731.67"
+    }
+   ],
+   "name": "random_32/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "50.00",
+    "discount": "847.01",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "50.00",
+      "lineTotal": "6604.47",
+      "tax": "600.41"
+     }
+    ],
+    "subtotal": "6776.07",
+    "tax": "600.41",
+    "total": "7154.47"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "968.01"
+    }
+   ],
+   "name": "random_33/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "847.01",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6604.47",
+      "tax": "600.41"
+     }
+    ],
+    "subtotal": "6776.07",
+    "tax": "600.41",
+    "total": "7104.47"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "968.01"
+    }
+   ],
+   "name": "random_33/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "500.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "10000.00",
+      "deliveryTax": "500.00",
+      "lineTotal": "14473.54",
+      "tax": "689.22"
+     }
+    ],
+    "subtotal": "13784.32",
+    "tax": "689.22",
+    "total": "24973.54"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "5",
+     "unitPrice": "3446.08"
+    }
+   ],
+   "name": "random_34/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "14473.54",
+      "tax": "689.22"
+     }
+    ],
+    "subtotal": "13784.32",
+    "tax": "689.22",
+    "total": "24473.54"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "5",
+     "unitPrice": "3446.08"
+    }
+   ],
+   "name": "random_34/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "799.20",
+    "discount": "2943.74",
+    "lines": [
+     {
+      "deliveryShare": "1967.86",
+      "deliveryTax": "196.79",
+      "lineTotal": "5553.32",
+      "tax": "504.85"
+     },
+     {
+      "deliveryShare": "3340.58",
+      "deliveryTax": "250.54",
+      "lineTotal": "9212.89",
+      "tax": "642.76"
+     },
+     {
+      "deliveryShare": "4691.56",
+      "deliveryTax": "351.87",
+      "lineTotal": "12036.02",
+      "tax": "839.72"
+     }
+    ],
+    "subtotal": "28598.36",
+    "tax": "1987.33",
+    "total": "37601.43"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "4585.15"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "721.21"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2448.61"
+    }
+   ],
+   "name": "random_35/on",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "2943.74",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5553.32",
+      "tax": "504.85"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9212.89",
+      "tax": "642.76"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "12036.02",
+      "tax": "839.72"
+     }
+    ],
+    "subtotal": "28598.36",
+    "tax": "1987.33",
+    "total": "36802.23"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "4585.15"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "721.21"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2448.61"
+    }
+   ],
+   "name": "random_35/off",
+   "shipping": "10000"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "4057.64",
+    "lines": [
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "29528.12",
+      "tax": "2060.10"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2854.59",
+      "tax": "259.51"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3851.97",
+      "tax": "350.18"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "8954.45",
+      "tax": "624.73"
+     }
+    ],
+    "subtotal": "45952.25",
+    "tax": "3294.52",
+    "total": "45189.14"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "4130.53"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "3085.08"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "3892.42"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "555.84"
+    }
+   ],
+   "name": "random_36/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "4057.64",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "29528.12",
+      "tax": "2060.10"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2854.59",
+      "tax": "259.51"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3851.97",
+      "tax": "350.18"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "8954.45",
+      "tax": "624.73"
+     }
+    ],
+    "subtotal": "45952.25",
+    "tax": "3294.52",
+    "total": "45189.14"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "4130.53"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "7.5",
+     "unitPrice": "3085.08"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "10",
+     "unitPrice": "3892.42"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "10",
+     "unitPrice": "555.84"
+    }
+   ],
+   "name": "random_36/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "952.36",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3162.35",
+      "tax": "150.59"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2209.49",
+      "tax": "154.15"
+     },
+     {
+      "deliveryShare": "0.01",
+      "deliveryTax": "0.00",
+      "lineTotal": "5348.93",
+      "tax": "373.18"
+     }
+    ],
+    "subtotal": "11196.30",
+    "tax": "677.92",
+    "total": "10720.78"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "3345.28"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "2295.02"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "2778.00"
+    }
+   ],
+   "name": "random_37/on",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "952.36",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "3162.35",
+      "tax": "150.59"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2209.49",
+      "tax": "154.15"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "5348.93",
+      "tax": "373.18"
+     }
+    ],
+    "subtotal": "11196.30",
+    "tax": "677.92",
+    "total": "10720.78"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "5",
+     "unitPrice": "3345.28"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "2295.02"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "2778.00"
+    }
+   ],
+   "name": "random_37/off",
+   "shipping": "0.01"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.03",
+    "discount": "224.97",
+    "lines": [
+     {
+      "deliveryShare": "0.50",
+      "deliveryTax": "0.03",
+      "lineTotal": "1653.52",
+      "tax": "78.74"
+     }
+    ],
+    "subtotal": "1799.75",
+    "tax": "78.74",
+    "total": "1654.05"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "3599.50"
+    }
+   ],
+   "name": "random_38/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "224.97",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1653.52",
+      "tax": "78.74"
+     }
+    ],
+    "subtotal": "1799.75",
+    "tax": "78.74",
+    "total": "1654.02"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "0.5",
+     "taxRate": "5",
+     "unitPrice": "3599.50"
+    }
+   ],
+   "name": "random_38/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.04",
+    "discount": "773.42",
+    "lines": [
+     {
+      "deliveryShare": "0.17",
+      "deliveryTax": "0.00",
+      "lineTotal": "8845.94",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.04",
+      "deliveryTax": "0.00",
+      "lineTotal": "2146.67",
+      "tax": "195.15"
+     },
+     {
+      "deliveryShare": "0.29",
+      "deliveryTax": "0.04",
+      "lineTotal": "17045.39",
+      "tax": "2223.31"
+     }
+    ],
+    "subtotal": "27392.96",
+    "tax": "2418.46",
+    "total": "28038.54"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "0",
+     "unitPrice": "3224.99"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "2200.09"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "579.34"
+    }
+   ],
+   "name": "random_39/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "773.42",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "8845.94",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2146.67",
+      "tax": "195.15"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "17045.39",
+      "tax": "2223.31"
+     }
+    ],
+    "subtotal": "27392.96",
+    "tax": "2418.46",
+    "total": "28038.50"
+   },
+   "lines": [
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "0",
+     "unitPrice": "3224.99"
+    },
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "15",
+     "unitPrice": "2200.09"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "579.34"
+    }
+   ],
+   "name": "random_39/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "92.59",
+    "discount": "4251.00",
+    "lines": [
+     {
+      "deliveryShare": "1234.56",
+      "deliveryTax": "92.59",
+      "lineTotal": "9221.65",
+      "tax": "643.37"
+     }
+    ],
+    "subtotal": "12754.28",
+    "tax": "643.37",
+    "total": "10548.80"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1822.04"
+    }
+   ],
+   "name": "random_40/on",
+   "shipping": "1234.56"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "4251.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9221.65",
+      "tax": "643.37"
+     }
+    ],
+    "subtotal": "12754.28",
+    "tax": "643.37",
+    "total": "10456.21"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "7.5",
+     "unitPrice": "1822.04"
+    }
+   ],
+   "name": "random_40/off",
+   "shipping": "1234.56"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "973.30",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6762.56",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "7786.36",
+    "tax": "0.00",
+    "total": "7262.56"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "1946.59"
+    }
+   ],
+   "name": "random_41/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "973.30",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "6762.56",
+      "tax": "0.00"
+     }
+    ],
+    "subtotal": "7786.36",
+    "tax": "0.00",
+    "total": "7262.56"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "0",
+     "unitPrice": "1946.59"
+    }
+   ],
+   "name": "random_41/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.50",
+    "discount": "1253.03",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "37.50",
+      "lineTotal": "9429.01",
+      "tax": "657.84"
+     }
+    ],
+    "subtotal": "10024.20",
+    "tax": "657.84",
+    "total": "9966.51"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2506.05"
+    }
+   ],
+   "name": "random_42/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "1253.03",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9429.01",
+      "tax": "657.84"
+     }
+    ],
+    "subtotal": "10024.20",
+    "tax": "657.84",
+    "total": "9929.01"
+   },
+   "lines": [
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "2506.05"
+    }
+   ],
+   "name": "random_42/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6929.03",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7149.27",
+      "tax": "498.79"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1465.54",
+      "tax": "69.79"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1044.76",
+      "tax": "72.89"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "11849.24",
+      "tax": "826.69"
+     }
+    ],
+    "subtotal": "28541.36",
+    "tax": "1468.16",
+    "total": "21508.81"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "4333.77"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "557.51"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "3945.32"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "3286.22"
+    }
+   ],
+   "name": "random_43/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "-1000",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6929.03",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "7149.27",
+      "tax": "498.79"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1465.54",
+      "tax": "69.79"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "1044.76",
+      "tax": "72.89"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "11849.24",
+      "tax": "826.69"
+     }
+    ],
+    "subtotal": "28541.36",
+    "tax": "1468.16",
+    "total": "21508.81"
+   },
+   "lines": [
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "4333.77"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "3",
+     "taxRate": "5",
+     "unitPrice": "557.51"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": true,
+     "quantity": "2",
+     "taxRate": "7.5",
+     "unitPrice": "3945.32"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": true,
+     "quantity": "0.5",
+     "taxRate": "7.5",
+     "unitPrice": "3286.22"
+    }
+   ],
+   "name": "random_43/off",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.04",
+    "discount": "71.00",
+    "lines": [
+     {
+      "deliveryShare": "0.50",
+      "deliveryTax": "0.04",
+      "lineTotal": "686.88",
+      "tax": "47.92"
+     }
+    ],
+    "subtotal": "709.96",
+    "tax": "47.92",
+    "total": "687.42"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "709.96"
+    }
+   ],
+   "name": "random_44/on",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "71.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "686.88",
+      "tax": "47.92"
+     }
+    ],
+    "subtotal": "709.96",
+    "tax": "47.92",
+    "total": "687.38"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "709.96"
+    }
+   ],
+   "name": "random_44/off",
+   "shipping": "0.5"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "37.50",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "500.00",
+      "deliveryTax": "37.50",
+      "lineTotal": "16313.90",
+      "tax": "1138.18"
+     }
+    ],
+    "subtotal": "15100.72",
+    "tax": "1138.18",
+    "total": "16851.40"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3775.18"
+    }
+   ],
+   "name": "random_45/on",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "75",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "0.00",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "16313.90",
+      "tax": "1138.18"
+     }
+    ],
+    "subtotal": "15100.72",
+    "tax": "1138.18",
+    "total": "16813.90"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3775.18"
+    }
+   ],
+   "name": "random_45/off",
+   "shipping": "500"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6578.21",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "219.02",
+      "tax": "15.28"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "17886.89",
+      "tax": "1626.08"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4018.57",
+      "tax": "280.37"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9386.00",
+      "tax": "654.84"
+     }
+    ],
+    "subtotal": "37138.20",
+    "tax": "2576.57",
+    "total": "31510.48"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "4968.58"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "7.5",
+     "unitPrice": "155.23"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "3934.95"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3274.02"
+    }
+   ],
+   "name": "random_46/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "0",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "6578.21",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "219.02",
+      "tax": "15.28"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "17886.89",
+      "tax": "1626.08"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4018.57",
+      "tax": "280.37"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "9386.00",
+      "tax": "654.84"
+     }
+    ],
+    "subtotal": "37138.20",
+    "tax": "2576.57",
+    "total": "31510.48"
+   },
+   "lines": [
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "4",
+     "taxRate": "10",
+     "unitPrice": "4968.58"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": false,
+     "quantity": "1.5",
+     "taxRate": "7.5",
+     "unitPrice": "155.23"
+    },
+    {
+     "discountPercent": "5",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "3934.95"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "4",
+     "taxRate": "7.5",
+     "unitPrice": "3274.02"
+    }
+   ],
+   "name": "random_46/off",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": true,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "2035.61",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "18067.51",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2051.82",
+      "tax": "143.15"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2589.48",
+      "tax": "180.66"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4196.86",
+      "tax": "381.53"
+     }
+    ],
+    "subtotal": "28811.12",
+    "tax": "705.34",
+    "total": "26905.67"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "0",
+     "unitPrice": "2585.95"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "2284.11"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "3203.65"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "3619.88"
+    }
+   ],
+   "name": "random_47/on",
+   "shipping": "0"
+  },
+  {
+   "adjustment": "-50.50",
+   "deliveryVat": false,
+   "expected": {
+    "deliveryTax": "0.00",
+    "discount": "2035.61",
+    "lines": [
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "18067.51",
+      "tax": "0.00"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2051.82",
+      "tax": "143.15"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "2589.48",
+      "tax": "180.66"
+     },
+     {
+      "deliveryShare": "0.00",
+      "deliveryTax": "0.00",
+      "lineTotal": "4196.86",
+      "tax": "381.53"
+     }
+    ],
+    "subtotal": "28811.12",
+    "tax": "705.34",
+    "total": "26905.67"
+   },
+   "lines": [
+    {
+     "discountPercent": "0",
+     "inclusive": false,
+     "quantity": "7",
+     "taxRate": "0",
+     "unitPrice": "2585.95"
+    },
+    {
+     "discountPercent": "10",
+     "inclusive": true,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "2284.11"
+    },
+    {
+     "discountPercent": "12.5",
+     "inclusive": true,
+     "quantity": "1.5",
+     "taxRate": "10",
+     "unitPrice": "3203.65"
+    },
+    {
+     "discountPercent": "33.33",
+     "inclusive": false,
+     "quantity": "1",
+     "taxRate": "7.5",
+     "unitPrice": "3619.88"
+    }
+   ],
+   "name": "random_47/off",
+   "shipping": "0"
+  }
+ ]
+}

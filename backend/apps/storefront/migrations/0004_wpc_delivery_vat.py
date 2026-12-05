@@ -21,4 +21,13 @@ class Migration(migrations.Migration):
             name='delivery_vat',
             field=apps.core.models.MoneyField(db_default=0, decimal_places=4, default=0, max_digits=15),
         ),
+        # core 0017 made this table's (organisation_id, created_at DESC) index with raw SQL. On PostgreSQL the
+        # two ADD COLUMNs above are in place and that index is untouched (this statement then does nothing).
+        # SQLite rebuilds the whole table to add a column and drops any index its model state does not know
+        # about, so the same statement puts it back there (the test database is SQLite). Additive, idempotent.
+        migrations.RunSQL(
+            sql=("CREATE INDEX IF NOT EXISTS storefront_storefrontorder_org_created_idx "
+                 "ON storefront_storefrontorder (organisation_id, created_at DESC);"),
+            reverse_sql=migrations.RunSQL.noop,
+        ),
     ]

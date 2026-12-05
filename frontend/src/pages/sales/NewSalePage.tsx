@@ -180,7 +180,12 @@ export default function NewSalePage() {
   const deliveryNum = parseFloat(stripCommas(delivery)) || 0
   // Every figure comes from one breakdown that follows the server step by step: the adjustment is spread
   // over the lines before VAT, so VAT, Item discounts and the total all move with it.
-  const breakdown = saleBreakdown(filled.map(toSaleLine), deliveryNum, adjustmentNum)
+  // Does the delivery charge carry VAT like the goods it travels with? The server decides (it is a rule
+  // of the books, not a screen option); the organisation record the app already holds tells us. An older
+  // cached record without the field means the server's default, which is on.
+  const deliveryVatOn = organisation?.delivery_vat_follows_goods !== false
+  const breakdown = saleBreakdown(filled.map(toSaleLine), deliveryNum, adjustmentNum, deliveryVatOn)
+  const deliveryTax = breakdown.deliveryTax
   const amounts = breakdown.lines
   const subtotal = breakdown.subtotal
   const discountTotal = breakdown.discount
@@ -572,6 +577,9 @@ export default function NewSalePage() {
           tax: made.tax_amount ?? (taxTotal + taxIncluded),
           // VAT already inside VAT-inclusive prices: shown as information, not added.
           taxIncluded,
+          // The delivery charge and the VAT on it, printed as their own rows (tax above holds both VATs).
+          delivery: parseFloat(made.shipping_amount) || deliveryNum || undefined,
+          deliveryTax: parseFloat(made.shipping_tax_amount) || deliveryTax || undefined,
           total: made.total_amount ?? grandTotal,
           payments: !payNow ? [] : [{ method: paymentMethod, amount: made.amount_paid ?? grandTotal }],
           amountTendered: tendered || undefined,
@@ -1003,6 +1011,12 @@ export default function NewSalePage() {
               </label>
               <AmountInput id="ns-delivery" className="input w-[120px]" placeholder="0.00" value={delivery} disabled={locked} onChange={setDelivery} />
             </div>
+            {deliveryTax > 0 && (
+              <div className="ds-sum-row text-slate-400">
+                <span>VAT on delivery</span>
+                <span className="text-white" data-testid="delivery-vat">+ {formatCurrency(deliveryTax)}</span>
+              </div>
+            )}
             <div className="ds-sum-row border-t border-surface-700 pt-3">
               <span className="font-medium">Grand total</span>
               <span className="ds-grand" data-testid="grand-total">{formatCurrency(grandTotal)}</span>

@@ -8,7 +8,6 @@ Rule since the tax review: VAT is due at the EARLIEST of invoice, receipt or del
 (NTA 2025 s.146(1)); the old "delivery" setting is gone. An invoice stamped "delivery" before
 that is "older": its ledger entries are left alone and the worksheet flags it.
 """
-import unittest
 from datetime import date, datetime, timedelta, timezone as dt_tz
 from decimal import Decimal
 from unittest.mock import patch
@@ -198,7 +197,9 @@ class DeliveryChargeTests(VatBase):
         self.assertEqual(v["invoice_vat_mismatches"], [])
         self.assertEqual(-self.gl("vat"), D("187.50"))
 
+    @override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=False)
     def test_with_the_switch_off_delivery_carries_no_vat(self):
+        """The switch ships ON now; turned off it is the old behaviour."""
         inv = self.ok(items=[self.line()], shipping_amount="500", amount_paid="0", payment_method="credit")
         self.assertEqual(inv.tax_amount, D("150"))
         self.assertEqual(self.vat_result()["output_vat"], D("150"))
@@ -293,28 +294,28 @@ class TurnoverAndRefundEdgeTests(VatBase):
 
 
 class DeliveryChargeReturnTests(VatBase):
-    """BLOCKER for ever switching SALES_DELIVERY_VAT_FOLLOWS_GOODS on (it stays OFF): a return only hands
-    back the VAT of the goods lines (SaleReturnItem.tax_refund), never the VAT on the delivery charge, and
-    the delivery charge itself is in no turnover line. Fixing it means changing how returns refund and post
-    (the return model, its journal and the e-invoice credit note), which is not a small change."""
+    """The launch gate for switching SALES_DELIVERY_VAT_FOLLOWS_GOODS on (it is on): a return of goods keeps the
+    delivery charge and its VAT (delivery was done); the "Refund the delivery charge too?" choice hands back the
+    delivery income and the VAT on it as well. The VAT figure and the ledger agree either way. The accountant's
+    worked examples are in test_delivery_vat.py."""
 
-    def full_return(self):
+    def full_return(self, **extra):
         inv = self.ok(items=[self.line()], shipping_amount="500", amount_paid="2687.50")   # 2,000 + 500 + 187.50
         self.assertEqual(inv.tax_amount, D("187.50"))
         item = inv.items.get()
         res = self.api.post(f"{URL}{inv.id}/process_return/", {
-            "items": [{"sale_item_id": str(item.id), "quantity_returned": "2"}]}, format="json")
+            "items": [{"sale_item_id": str(item.id), "quantity_returned": "2"}], **extra}, format="json")
         self.assertIn(res.status_code, (200, 201), getattr(res, "data", None))
 
-    @override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=True)
     def test_after_a_full_return_the_vat_figure_and_the_ledger_agree_even_though_delivery_vat_stays(self):
         self.full_return()
         v = self.vat_result()
         self.assertEqual(-self.gl("vat"), v["output_vat"])
-        self.assertEqual(v["output_vat"], D("37.50"))          # goods VAT 150 came back, delivery VAT 37.50 did not
+        self.assertEqual(v["output_vat"], D("37.50"))          # goods VAT 150 came back, the delivery VAT 37.50 stays
 
-    @unittest.expectedFailure
-    @override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=True)
-    def test_a_full_return_should_hand_back_the_delivery_vat_too(self):
-        self.full_return()
-        self.assertEqual(self.vat_result()["output_vat"], D("0"))
+    def test_a_full_return_with_the_delivery_refunded_hands_back_the_delivery_vat_too(self):
+        """This was the expected-failure test (a return could not give the delivery VAT back). It passes now."""
+        self.full_return(refund_delivery=True)
+        v = self.vat_result()
+        self.assertEqual(v["output_vat"], D("0"))
+        self.assertEqual(-self.gl("vat"), D("0"))

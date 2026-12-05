@@ -182,6 +182,9 @@ export async function buildInvoicePDF(
   const subtotalNum    = parseFloat(inv.subtotal ?? inv.total_amount ?? '0')
   const discountNum    = parseFloat(inv.discount_amount ?? '0')
   const taxNum         = parseFloat(inv.tax_amount ?? '0')
+  // The delivery charge and the VAT on it (the VAT is inside tax_amount): their own rows, so the figures add up to the total
+  const shippingNum    = parseFloat(inv.shipping_amount ?? '0') || 0
+  const shipTaxNum     = parseFloat(inv.shipping_tax_amount ?? '0') || 0
   const totalNum       = parseFloat(inv.total_amount ?? '0')
   const creditApplied  = parseFloat((inv as any).credit_applied ?? '0')
   const amtPaidNum     = parseFloat(inv.amount_paid ?? '0')
@@ -195,8 +198,10 @@ export async function buildInvoicePDF(
   const totalRows: Array<{ label: string; value: string; bold?: boolean; color?: [number,number,number] }> = []
   totalRows.push({ label: 'Subtotal', value: pdfMoney(subtotalNum) })
   if (discountNum > 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(discountNum)}`, color: COLORS.AMBER })
-  if (taxNum > 0)      totalRows.push({ label: 'Tax / VAT', value: pdfMoney(taxNum) })
-  if (discountNum > 0 || taxNum > 0 || creditApplied > 0)
+  if (taxNum - shipTaxNum > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(taxNum - shipTaxNum) })
+  if (shippingNum > 0) totalRows.push({ label: 'Delivery', value: pdfMoney(shippingNum) })
+  if (shipTaxNum > 0)  totalRows.push({ label: 'VAT on delivery', value: pdfMoney(shipTaxNum) })
+  if (discountNum > 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)
     totalRows.push({ label: 'Store Credit Applied', value: `- ${pdfMoney(creditApplied)}`, color: COLORS.GREEN })

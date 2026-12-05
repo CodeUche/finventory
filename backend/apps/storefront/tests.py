@@ -588,10 +588,13 @@ class VatInclusivePricingTests(StorefrontTestBase):
         self.shop.save(update_fields=["fixed_delivery_charge"])
         order = self._order_for(product, 1, fulfilment="delivery", delivery_address="12 Allen Ave")
         self.assertEqual(order.subtotal, Decimal("3000.00"))
-        self.assertEqual(order.total, Decimal("3500.00"))
+        # delivery 500 follows the goods: + 37.50 VAT (7.5%), shown and invoiced as one figure
+        self.assertEqual((order.delivery_fee, order.delivery_vat), (Decimal("500.00"), Decimal("37.50")))
+        self.assertEqual(order.total, Decimal("3537.50"))
         self.client.post(f"/api/v1/storefront/orders/{order.id}/accept/")
         order.refresh_from_db()
-        self.assertEqual(Decimal(str(order.invoice.total_amount)), Decimal("3500.00"))
+        self.assertEqual(Decimal(str(order.invoice.total_amount)), Decimal("3537.50"))
+        self.assertEqual(Decimal(str(order.invoice.shipping_tax_amount)), Decimal("37.50"))
 
     def test_free_delivery_threshold_is_judged_on_the_price_paid(self):
         product = self._taxable("VATP", "2790.70")   # 3,000.00 with VAT
