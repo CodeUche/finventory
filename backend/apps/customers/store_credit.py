@@ -68,16 +68,15 @@ def _next_receipt_number(organisation) -> str:
     backstop)."""
     from apps.tenancy.models import Organisation
     Organisation.objects.select_for_update().get(pk=organisation.pk)
-    last = (
-        StoreCreditMovement.all_objects.filter(organisation=organisation, receipt_number__startswith="SC-")
-        .order_by("-receipt_number").values_list("receipt_number", flat=True).first()
-    )
-    seq = 1
-    if last:
+    # The biggest number so far, compared as a NUMBER: as text "SC-9999" sorts after "SC-10000".
+    highest = 0
+    for number in StoreCreditMovement.all_objects.filter(
+            organisation=organisation, receipt_number__startswith="SC-").values_list("receipt_number", flat=True):
         try:
-            seq = int(last.split("-")[-1]) + 1
+            highest = max(highest, int(number.split("-")[-1]))
         except (ValueError, IndexError):
-            seq = StoreCreditMovement.all_objects.filter(organisation=organisation).count() + 1
+            continue
+    seq = highest + 1
     return f"SC-{seq:04d}"
 
 
@@ -233,7 +232,8 @@ def credit_from_return(organisation, invoice, sale_return, amount, actor, entry_
     return movement
 
 
-def cash_out_to_payable(organisation, customer, amount, actor, request_id="", entry_date=None) -> StoreCreditMovement:
+def cash_out_to_payable(organisation, customer, amount, actor, request_id="", entry_date=None,
+                        method="", till_session=None) -> StoreCreditMovement:
     """Unused credit leaves the balance: DR 2050  CR 2060 (the payout comes next)."""
     from apps.accounting.foundation_accounts import customer_refunds_payable_account
     from apps.sales import ledger
@@ -241,7 +241,7 @@ def cash_out_to_payable(organisation, customer, amount, actor, request_id="", en
     amount = round_money(Decimal(str(amount)))
     movement = _move(
         organisation, customer.pk, StoreCreditMovement.Kind.CASH_OUT, -amount, actor=actor,
-        entry_date=entry_date, source_ref=str(request_id),
+        entry_date=entry_date, source_ref=str(request_id), method=method, till_session=till_session,
     )
     _post(
         organisation, f"Store credit cash-out - {customer.name}", entry_date or timezone.localdate(),

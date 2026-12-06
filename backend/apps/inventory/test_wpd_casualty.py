@@ -170,11 +170,11 @@ class CasualtyControlTests(CasualtyBase):
             self.assertEqual(res.status_code, 403, role)
         self.assertEqual(StockMovement.objects.filter(organisation=self.org, movement_type="adjustment_out").count(), 0)
 
-    def test_a_manager_may_approve_their_own_casualty_write_off(self):
+    def test_a_manager_cannot_approve_their_own_casualty_write_off(self):
+        # Security F6: it waits for a different owner or admin (see test_security_043_writeoff.py).
         res = self.adjust(client=self.staff_client("manager"))
-        self.assertEqual(res.status_code, 201, res.data)
-        m = StockMovement.objects.get(id=res.data["id"])
-        self.assertEqual(m.approved_by_id, m.created_by_id)
+        self.assertEqual(res.status_code, 202, res.data)
+        self.assertEqual(StockMovement.objects.filter(organisation=self.org, movement_type="adjustment_out").count(), 0)
 
     def test_another_organisations_product_is_not_found(self):
         other = _user("cas_other@example.com")

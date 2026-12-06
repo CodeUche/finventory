@@ -10,6 +10,7 @@ from .views import (
     ProductViewSet,
     StockItemViewSet,
     StockMovementViewSet,
+    StockWriteOffRequestViewSet,
     WarehouseViewSet,
 )
 
@@ -22,6 +23,7 @@ router.register("product-images", ProductImageViewSet, basename="product-image")
 router.register("combo-components", ComboComponentViewSet, basename="combo-component")
 router.register("stock", StockItemViewSet, basename="stock-item")
 router.register("movements", StockMovementViewSet, basename="stock-movement")
+router.register("writeoff-requests", StockWriteOffRequestViewSet, basename="writeoff-request")
 router.register('modifier-groups', ModifierGroupViewSet, basename='modifier-group')
 router.register('modifier-options', ModifierOptionViewSet, basename='modifier-option')
 

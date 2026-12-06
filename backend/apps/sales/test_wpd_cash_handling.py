@@ -168,7 +168,7 @@ class WhtOnSalesAccountantExampleTests(CashBase):
 
     def test_entered_amount_that_differs_warns_but_is_kept(self):
         inv = self.credit_invoice()
-        res = self.pay_with(inv, "2150.00", wht_rate_percent="10", wht_amount="215.00")
+        res = self.pay_with(inv, "2150.00", wht_rate_percent="10", wht_amount="215.00", wht_certificate_reference="CN-T1")
         self.assertEqual(res.status_code, 201, res.data)
         self.assertIn("wht_warning", res.data)
         self.assertIn("200.00", res.data["wht_warning"])
@@ -327,12 +327,12 @@ class WhtOnVoidTests(CashBase):
 
     def test_summary_gives_gross_tax_and_cash_to_refund(self):
         inv = self.credit_invoice()
-        self.pay_with(inv, "500.00", wht_amount="50.00")
+        self.pay_with(inv, "500.00", wht_amount="50.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
         s = withholding.withholding_summary(inv)
         self.assertEqual((s["gross"], s["wht"], s["cash"]), (D("500"), D("50"), D("450")))
 
     def test_void_reverses_the_receipt_including_wht_receivable_and_marks_the_record(self):
-        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
+        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
         self.assertEqual(self.gl("wht"), D("100"))
         res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
@@ -342,13 +342,13 @@ class WhtOnVoidTests(CashBase):
         self.assert_all_balanced()
 
     def test_delete_marks_the_record_reversed(self):
-        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
+        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
         self.assertEqual(self.api.post(f"{URL}{inv.id}/delete_invoice/").status_code, 204)
         self.assertEqual(SaleWithholding.objects.get(invoice=inv).status, "reversed")
         self.assertEqual(self.gl("wht"), Z)
 
     def test_void_is_refused_once_the_certificate_was_used(self):
-        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
+        inv = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
         withholding.mark_supported(SaleWithholding.objects.get(invoice=inv), self.user, "CN-1")
         res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(res.status_code, 422)
@@ -357,8 +357,8 @@ class WhtOnVoidTests(CashBase):
         self.assertNotEqual(inv.status, "voided")
 
     def test_another_invoices_withholding_is_not_touched(self):
-        a = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00")
-        b = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="70.00")
+        a = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="100.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
+        b = self.sale(amount_paid="1000.00", payment_method="bank_transfer", wht_amount="70.00", wht_rate_percent="10", wht_certificate_reference="CN-T1")
         self.api.post(f"{URL}{a.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         self.assertEqual(SaleWithholding.objects.get(invoice=b).status, "outstanding")
         self.assertEqual(self.gl("wht"), D("70"))

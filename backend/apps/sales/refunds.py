@@ -363,11 +363,11 @@ def submit_credit_cash_out(customer, actor, amount, method, reason_code, reason_
     balance = sc.balance_of(customer.pk, organisation)
     if amount > balance:
         raise RefundError(f"The customer only has {balance} of store credit.", 422)
+    expire_stale(organisation)          # first, so an old unanswered request makes room for a new one
     if RefundRequest.objects.filter(
             customer=customer, kind=RefundRequest.Kind.CREDIT_CASH_OUT, status=RefundRequest.Status.PENDING,
             expires_at__gt=timezone.now()).exists():
         raise RefundError("A cash-out for this customer is already waiting for approval.", 409)
-    expire_stale(organisation)
     reason_code, reason_note = clean_reason(reason_code, reason_note, money_taken=True)
     req = _create_request(
         organisation, RefundRequest.Kind.CREDIT_CASH_OUT, actor, reason_code, reason_note, customer=customer,
@@ -547,6 +547,12 @@ def mark_refund_done(payout_id, actor, organisation, done_on, provider_reference
         raise RefundError("Enter the date the money went back.", 400)
     if done_on > timezone.localdate():
         raise RefundError("The date cannot be in the future.", 400)
+    # The person who approved the refund cannot also be the one who says it was paid (the owner
+    # may, and it is flagged in the audit trail).
+    approver = payout.request.decided_by_id if payout.request_id and payout.request else None
+    self_confirmed = approver is not None and approver == actor.id
+    if self_confirmed and not may_self_approve(actor, organisation):
+        raise RefundError("You approved this refund, so someone else must confirm that it was paid.", 403)
     old = payout.status
     _post_payout(payout, actor, entry_date=done_on)
     payout.status = RefundPayout.Status.REFUNDED
@@ -558,7 +564,8 @@ def mark_refund_done(payout_id, actor, organisation, done_on, provider_reference
     audit(organisation, RefundAuditEntry.Event.REFUND_DONE, req=payout.request, invoice=payout.invoice, actor=actor,
           old_status=old, new_status="refunded", amount=payout.amount, method=payout.method,
           provider_reference=reference, document_number=payout.document_number,
-          details={"done_on": done_on.isoformat()})
+          self_approved=True if self_confirmed else None,
+          details={"done_on": done_on.isoformat(), **({"self_confirmed": True} if self_confirmed else {})})
     return payout
 
 
@@ -680,16 +687,13 @@ def execute_credit_cash_out(customer, actor, amount, method, refund_request=None
 
     organisation = customer.organisation
     amount = round_money(Decimal(str(amount)))
-    movement = sc.cash_out_to_payable(organisation, customer, amount, actor,
-                                      request_id=refund_request.id if refund_request else "")
+    till = None
     if method == "cash":
         from .services import SaleService
-        movement.till_session = SaleService._open_till_for(organisation, actor)
-        movement.method = "cash"
-        movement.save(update_fields=["till_session", "method", "updated_at"])
-    else:
-        movement.method = method
-        movement.save(update_fields=["method", "updated_at"])
+        till = SaleService._open_till_for(organisation, actor)
+    # method and till are written WITH the movement: the store-credit ledger is add-only (F5)
+    sc.cash_out_to_payable(organisation, customer, amount, actor,
+                           request_id=refund_request.id if refund_request else "", method=method, till_session=till)
     payouts = create_payouts(
         organisation, actor=actor, customer=customer, req=refund_request, document_number=customer.code,
         reason_code=refund_request.reason_code if refund_request else "",

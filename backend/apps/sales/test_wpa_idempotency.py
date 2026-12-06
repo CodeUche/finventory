@@ -16,6 +16,13 @@ from apps.sales.test_wpa_refunds import REASON, WpaBase
 from apps.tenancy.services import OrganisationService
 
 
+
+def _h(raw):
+    """The stored key ends with the SHA-256 of what the client sent (F10)."""
+    import hashlib
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 class SameTransactionTests(WpaBase):
     def post_key(self, key, **over):
         self.api.raise_request_exception = False
@@ -28,7 +35,7 @@ class SameTransactionTests(WpaBase):
             res = self.post_key("crash-1")
         self.assertNotEqual(res.status_code, 201)
         self.assertEqual(Invoice.objects.filter(organisation=self.org).count(), 0)
-        self.assertEqual(IdempotencyRecord.objects.filter(key__contains="crash-1").count(), 0)
+        self.assertEqual(IdempotencyRecord.objects.filter(key__endswith=_h("crash-1")).count(), 0)
         ok = self.post_key("crash-1")
         self.assertEqual(ok.status_code, 201)
         self.assertEqual(Invoice.objects.filter(organisation=self.org).count(), 1)
@@ -49,7 +56,7 @@ class SameTransactionTests(WpaBase):
 
     def test_the_key_row_belongs_to_the_organisation_and_is_unique_per_key(self):
         self.post_key("sale-2")
-        rec = IdempotencyRecord.objects.get(key__contains="sale-2")
+        rec = IdempotencyRecord.objects.get(key__endswith=_h("sale-2"))
         self.assertEqual(rec.organisation_id, self.org.id)
         with self.assertRaises(IntegrityError), transaction.atomic():
             IdempotencyRecord.objects.create(
@@ -59,7 +66,7 @@ class SameTransactionTests(WpaBase):
     def test_a_failed_request_frees_the_key_for_a_corrected_retry(self):
         bad = self.post_key("sale-3", items=[])
         self.assertEqual(bad.status_code, 400)
-        self.assertEqual(IdempotencyRecord.objects.filter(key__contains="sale-3").count(), 0)
+        self.assertEqual(IdempotencyRecord.objects.filter(key__endswith=_h("sale-3")).count(), 0)
         self.assertEqual(self.post_key("sale-3").status_code, 201)
 
     def test_the_same_key_in_another_organisation_is_independent(self):
@@ -71,7 +78,7 @@ class SameTransactionTests(WpaBase):
 
     def test_an_expired_record_is_replaced(self):
         self.post_key("old")
-        IdempotencyRecord.objects.filter(key__contains="old").update(expires_at=timezone.now() - timezone.timedelta(hours=1))
+        IdempotencyRecord.objects.filter(key__endswith=_h("old")).update(expires_at=timezone.now() - timezone.timedelta(hours=1))
         self.assertEqual(self.post_key("old").status_code, 201)
         self.assertEqual(Invoice.objects.filter(organisation=self.org).count(), 2)
 

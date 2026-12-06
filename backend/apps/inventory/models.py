@@ -450,6 +450,15 @@ class StockItem(TenantAwareModel):
         return self.quantity_on_hand <= self.product.reorder_level
 
 
+def writeoff_attachment_path(instance, filename):
+    """stock_writeoff_docs/<organisation id>/<random name>.<ext>: one folder per business, and the
+    customer's own file name (which can be anything) is never used on disk."""
+    import os
+    import uuid
+    ext = os.path.splitext(filename or "")[1].lower()[:10]
+    return f"stock_writeoff_docs/{instance.organisation_id}/{uuid.uuid4().hex}{ext}"
+
+
 class StockMovement(TenantAwareModel):
     """
     Immutable ledger entry recording every stock change.
@@ -505,7 +514,7 @@ class StockMovement(TenantAwareModel):
     reason_code = models.CharField(max_length=30, blank=True, default="", db_default="")
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
-    attachment = models.FileField(upload_to="stock_writeoff_docs/", null=True, blank=True)
+    attachment = models.FileField(upload_to=writeoff_attachment_path, null=True, blank=True)
 
     class Meta(TenantAwareModel.Meta):
         indexes = [
@@ -593,6 +602,39 @@ class ProductImage(TenantAwareModel):
                 next_image.save(update_fields=["is_main"])
             else:
                 Product.objects.filter(pk=product.pk).update(image=None)
+
+
+class StockWriteOffRequest(TenantAwareModel):
+    """A casualty write-off (fire, theft, flood) waiting for a SECOND person to approve it.
+
+    A manager can raise one but cannot approve their own. The stock only moves, and the loss only
+    reaches the ledger, when a different owner or admin approves (an owner may approve their own,
+    which is flagged). Nothing about the stock changes while it is pending."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for approval"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="+")
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.CharField(max_length=500)
+    reason_code = models.CharField(max_length=30)
+    attachment = models.FileField(upload_to=writeoff_attachment_path, null=True, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=300, blank=True, default="")
+    movement = models.ForeignKey(
+        "inventory.StockMovement", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta(TenantAwareModel.Meta):
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["organisation", "status", "created_at"])]
 
 
 # Product modifiers live in their own module for clarity; re-exported so Django

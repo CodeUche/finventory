@@ -127,6 +127,12 @@ def propose(invoice, amount, wht_rate_id=None, rate_percent=None, payment_type=N
     }
 
 
+def withholding_tolerance(proposed):
+    """How far above the system's own figure the customer's amount may be without extra proof:
+    the larger of NGN 1 or 1 percent of the proposal."""
+    return max(Decimal("1.00"), round_money(Decimal(str(proposed)) * Decimal("0.01")))
+
+
 def make_spec(wht_rate_id=None, rate_percent=None, amount=None, certificate_reference="",
               certificate_date=None, payer_tin="", notes="", payment_type=None, payee_type=None):
     """Tidy the optional WHT fields of a request into one dict (or None)."""
@@ -158,6 +164,9 @@ def create_for_payment(payment, invoice, spec):
             calc["rate_percent"], calc["wht_rate_id"], calc["base_amount"], calc["proposed_amount"])
     else:
         pct, rate_id, base, proposed = Z, None, ex_vat_base(invoice, gross), Z
+    if entered not in (None, "") and not rate_given:
+        # An amount with no rate or kind of payment cannot be checked against anything.
+        raise ValueError("Choose the kind of payment, or type the rate, when you enter the tax withheld.")
     amount = round_money(Decimal(str(entered))) if entered not in (None, "") else proposed
     if amount < Z:
         raise ValueError("The tax withheld cannot be negative.")
@@ -167,6 +176,22 @@ def create_for_payment(payment, invoice, spec):
         raise ValueError("The tax withheld cannot be more than the payment itself.")
     if payment.method == "credit_applied":
         raise ValueError("Store credit is not a cash payment: no tax is withheld from it.")
+
+    # More than the system's own figure (plus a small tolerance) is the one way this field could be
+    # used to overstate a tax credit, so it takes a manager and the customer's credit note reference.
+    actor = getattr(payment, "received_by", None)
+    above = amount - proposed > withholding_tolerance(proposed)
+    certificate = (spec.get("certificate_reference") or "").strip()
+    if above:
+        from apps.core.permissions import has_minimum_role
+        if actor is None or not has_minimum_role(actor, invoice.organisation, "manager"):
+            raise ValueError(
+                f"The tax withheld ({amount:,.2f}) is more than {pct}% of the amount before VAT "
+                f"({proposed:,.2f}). Only a manager can record a higher figure.")
+        if not certificate:
+            raise ValueError(
+                f"The tax withheld ({amount:,.2f}) is more than {pct}% of the amount before VAT "
+                f"({proposed:,.2f}). Enter the reference on the customer's credit note to record it.")
 
     warning = ""
     if rate_given and abs(amount - proposed) > CENT:
@@ -184,6 +209,13 @@ def create_for_payment(payment, invoice, spec):
     )
     payment.wht_amount = amount
     payment.save(update_fields=["wht_amount"])
+    _audit(actor, invoice.organisation, row, "recorded", {
+        "amount": {"old": None, "new": str(amount)},
+        "rate_percent": {"old": None, "new": str(pct)},
+        "proposed_amount": {"old": None, "new": str(proposed)},
+        "above_proposal": {"old": None, "new": bool(above)},
+        "certificate_reference": {"old": None, "new": certificate[:100]},
+    })
     return row, warning
 
 

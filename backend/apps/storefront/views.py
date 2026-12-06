@@ -25,7 +25,7 @@ from .serializers import (
     MerchantOrderSerializer, PlaceOrderSerializer, PublicOrderSerializer,
     PublicProductSerializer, PublicStorefrontSerializer, QuoteSerializer, StorefrontSerializer,
 )
-from .services import StorefrontError, StorefrontService
+from .services import StorefrontBadInput, StorefrontError, StorefrontService
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,11 @@ class StorefrontBrowseThrottle(AnonRateThrottle):
 class StorefrontOrderThrottle(AnonRateThrottle):
     """Tight — placing an order writes to the database."""
     scope = "storefront_order"
+
+
+class StorefrontQuoteThrottle(AnonRateThrottle):
+    """Its own, tighter limit: a price check is cheap now but is still free work for a stranger."""
+    scope = "storefront_quote"
 
 
 def _not_found():
@@ -106,6 +111,8 @@ def public_place_order(request, slug):
     serializer.is_valid(raise_exception=True)
     try:
         order = StorefrontService.place_order(shop, serializer.validated_data)
+    except StorefrontBadInput as exc:
+        return Response({"error": str(exc)}, status=400)
     except StorefrontError as exc:
         return Response({"error": str(exc)}, status=422)
 
@@ -115,12 +122,12 @@ def public_place_order(request, slug):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-@throttle_classes([StorefrontBrowseThrottle])
+@throttle_classes([StorefrontQuoteThrottle])
 def public_quote(request, slug):
     """POST /shop/<slug>/quote/ — what this cart would cost, worked out by the same code as an order.
 
     The checkout shows these figures rather than adding its own up, so the total the customer sees
-    before ordering is the order's total and the invoice's. Nothing is saved."""
+    before ordering is the order's total and the invoice's. Nothing is saved, and nothing is even written: it is a pure calculation."""
     try:
         shop = StorefrontService.resolve(slug)
     except StorefrontError:
@@ -129,6 +136,8 @@ def public_quote(request, slug):
     serializer.is_valid(raise_exception=True)
     try:
         q = StorefrontService.quote(shop, serializer.validated_data)
+    except StorefrontBadInput as exc:
+        return Response({"error": str(exc)}, status=400)
     except StorefrontError as exc:
         return Response({"error": str(exc)}, status=422)
     return Response({k: str(v) for k, v in q.items()})
