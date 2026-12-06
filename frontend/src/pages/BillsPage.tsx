@@ -13,6 +13,7 @@ import { billApi, supplierApi, taxApi, whtScheduleApi, bypassNextGets } from '@/
 import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { NOT_CLAIMABLE_REASONS, NO_VAT_REASONS, supplierVatWarning } from '@/lib/purchaseTax'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas, apiErrorMessage } from '@/lib/utils'
+import VatExcessReasonField, { isVatExcessRefusal, vatExcessReasonOk } from '@/components/VatExcessReasonField'
 import { EXPENSE_CATEGORIES } from '@/lib/categories'
 import AmountInput from '@/components/AmountInput'
 import type { Bill } from '@/types'
@@ -36,7 +37,7 @@ const STATUS_BADGE: Record<string, string> = {
 }
 
 // vat_claimable: '' = let Audity decide (from the supplier's VAT status), 'yes', or 'no' (not claimable: the VAT is added to this line's cost)
-interface BillLineForm { description: string; quantity: string; unit_cost: string; category_label: string; capitalise: boolean; vat_claimable: '' | 'yes' | 'no'; vat_reason: string }
+interface BillLineForm { description: string; quantity: string; unit_cost: string; category_label: string; capitalise: boolean; vat_claimable: '' | 'yes' | 'no'; vat_reason: string; vat_excess_reason?: string }
 const BLANK_LINE: BillLineForm = { description: '', quantity: '1', unit_cost: '', category_label: '', capitalise: false, vat_claimable: '', vat_reason: '' }
 
 
@@ -202,7 +203,7 @@ export default function BillsPage() {
     setForm(BLANK_BILL)
     setLines([{ ...BLANK_LINE }])
     setShowMoreOptions(false)
-    setShowModal(true)
+    setNeedVatReason(false); setShowModal(true)
   }
 
   // Deep-link from Dashboard Quick Actions: /bills?new=1 opens the New Bill modal.
@@ -245,7 +246,7 @@ export default function BillsPage() {
     }))
     setLines(existingItems.length > 0 ? existingItems : [{ ...BLANK_LINE }])
     setShowMoreOptions(true)
-    setShowModal(true)
+    setNeedVatReason(false); setShowModal(true)
   }
 
   // The VAT of one line: the bill's tax % on the line, none for lines with no VAT; plus the answer to "VAT claimable?".
@@ -256,15 +257,22 @@ export default function BillsPage() {
       const net = (parseFloat(l.quantity) || 1) * (parseFloat(stripCommas(l.unit_cost)) || 0)
       out.vat_amount = NO_VAT_REASONS.includes(l.vat_reason) ? 0 : Math.round(net * resolvedTaxPercent) / 100
     }
+    if (l.vat_excess_reason?.trim()) out.vat_excess_reason = l.vat_excess_reason.trim()
     if (l.vat_claimable === 'no') { out.vat_claimable = false; out.vat_reason = l.vat_reason || 'other' }
     else if (l.vat_claimable === 'yes') { out.vat_claimable = true }
     return out
   }
 
+  // true after the server said a line's VAT is above the standard rate: each line then asks why
+  const [needVatReason, setNeedVatReason] = useState(false)
+
   const handleSave = async () => {
     if (!form.supplier) { toast.error('Select a vendor'); return }
     if (form.supplier === 'other' && !form.customVendor.trim()) { toast.error('Enter vendor name'); return }
     if (lines.some((l) => !l.description || !l.unit_cost)) { toast.error('Fill all line items'); return }
+    if (needVatReason && lines.some((l) => !vatExcessReasonOk(l.vat_excess_reason ?? ''))) {
+      toast.error('Say why the VAT is higher than the standard rate (at least 5 characters)'); return
+    }
     setSaving(true)
     try {
       const payload = {
@@ -303,6 +311,7 @@ export default function BillsPage() {
     } catch (err: unknown) {
       const apiErr = (err as { response?: { data?: { error?: { message?: string } | string } } })?.response?.data?.error
       const msg = typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? (editingBillId ? 'Failed to update bill' : 'Failed to create bill'))
+      if (isVatExcessRefusal(msg)) setNeedVatReason(true)     // each line now asks why; the server's words stay in the toast
       toast.error(msg)
     }
     finally { setSaving(false) }
@@ -750,6 +759,10 @@ export default function BillsPage() {
                           </div>
                         )}
                       </div>
+                    )}
+                    {needVatReason && resolvedTaxPercent > 0 && (
+                      <VatExcessReasonField className="mt-1.5" id={`bill-vat-why-${i}`} value={line.vat_excess_reason ?? ''}
+                        onChange={(v) => updateLine(i, 'vat_excess_reason', v)} />
                     )}
                     <label className="mt-1.5 flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
                       <input type="checkbox" className="accent-brand-500" checked={line.capitalise} disabled={!!editingSourcePoNumber} onChange={() => toggleCapitalise(i)} />

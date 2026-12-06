@@ -1419,6 +1419,13 @@ export const inventoryApi = {
   updateWarehouse: (id: string, data: object) => api.patch(`/inventory/warehouses/${id}/`, data),
   deleteWarehouse: (id: string) => api.delete(`/inventory/warehouses/${id}/`),
   adjustStock: (data: object) => api.post('/inventory/movements/adjust/', data),
+  /** Casualty write-offs waiting for a second person (owner/admin approves; the asker cannot). */
+  writeoffRequests: (params?: object) => api.get('/inventory/writeoff-requests/', { params }),
+  approveWriteoff: (id: string) => api.post(`/inventory/writeoff-requests/${id}/approve/`, {}),
+  rejectWriteoff: (id: string, note: string) => api.post(`/inventory/writeoff-requests/${id}/reject/`, { note }),
+  /** The supporting report of a request or of a finished write-off, as a file. */
+  writeoffRequestAttachment: (id: string) => api.get(`/inventory/writeoff-requests/${id}/attachment/`, { responseType: 'blob' }),
+  movementAttachment: (id: string) => api.get(`/inventory/movements/${id}/attachment/`, { responseType: 'blob' }),
   /** GL-correct opening balance for one product at one warehouse (Debit Inventory / Credit Take-On Suspense). */
   setProductOpeningBalance: (productId: string, data: object) =>
     api.post(`/inventory/products/${productId}/set-opening-balance/`, data),

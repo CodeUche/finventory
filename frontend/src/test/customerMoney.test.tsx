@@ -266,3 +266,19 @@ describe('refund wording while the provider has not paid yet', () => {
     expect(toast.success).toHaveBeenCalledWith('Refund recorded, pending at provider')
   })
 })
+
+
+describe('Mark refund done: the approver cannot confirm their own refund', () => {
+  it('shows the server message and does not say it worked', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+    toast.success.mockClear(); toast.error.mockClear()
+    salesApi.markRefundDone.mockRejectedValue({ response: { status: 403, data: { error: 'You approved this refund, so someone else must confirm that it was paid.' } } })
+    const payout = { id: 'p1', amount: '500', method: 'card', status: 'pending' as const, status_label: 'Refund pending at provider' }
+    render(<InvoiceRefundPanel invoice={{ id: 'inv1', status: 'voided', refund_payouts: [payout] }} canDecide isOwner={false} userId="m" canEdit onChanged={() => {}} />)
+    fireEvent.click(screen.getByText('Mark refund done'))
+    fireEvent.change(screen.getByLabelText('Provider or bank reference'), { target: { value: 'PSK-9' } })
+    fireEvent.click(screen.getByText('Mark done'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('You approved this refund, so someone else must confirm that it was paid.'))
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+})

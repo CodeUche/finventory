@@ -248,6 +248,8 @@ export default function SalesPage() {
   const [tenderedAmount, setTenderedAmount] = useState('')
   // 0.4.3: tax the customer withheld (online only) and the cheque number
   const [whtSpec, setWhtSpec] = useState<WhtSpec | null>(null)
+  // the server's own words when it refuses the tax withheld on a receipt (too high, needs a manager or a credit note reference)
+  const [whtRefusal, setWhtRefusal] = useState('')
   const [chequeNumber, setChequeNumber] = useState('')
   const [pdfPreview, setPdfPreview] = useState<PdfPreview | null>(null)
   const [exportingDelivery, setExportingDelivery] = useState(false)
@@ -315,7 +317,7 @@ export default function SalesPage() {
     setSelected(inv)
     setPayAmount(normalizeAmountStr(inv.amount_due))
     setTenderedAmount('')
-    setWhtSpec(null); setChequeNumber('')
+    setWhtSpec(null); setWhtRefusal(''); setChequeNumber('')
     try {
       const { data } = await salesApi.invoice(inv.id)
       setDetail(data)
@@ -357,8 +359,12 @@ export default function SalesPage() {
       payKey.current = newIdempotencyKey()
       toast.success('Payment recorded')
       if (res?.data?.wht_warning) toast(res.data.wht_warning, { icon: '⚠️', duration: 9000 })
-      setTenderedAmount(''); setWhtSpec(null); setChequeNumber(''); closeDetail(); load()
-    } catch { toast.error('Payment failed') }
+      setTenderedAmount(''); setWhtSpec(null); setWhtRefusal(''); setChequeNumber(''); closeDetail(); load()
+    } catch (e: unknown) {
+      const msg = apiErrorMessage(e, 'Payment failed')
+      toast.error(msg)
+      if (whtSpec) setWhtRefusal(msg)
+    }
     finally { setActing(false) }
   }
 
@@ -1089,7 +1095,7 @@ export default function SalesPage() {
                   )}
 
                   {payMethod !== 'credit_applied' && selected && (
-                    <ReceiptWithholdingFields invoiceId={selected.id} amount={payAmount} onChange={setWhtSpec} />
+                    <ReceiptWithholdingFields invoiceId={selected.id} amount={payAmount} onChange={(spec) => { setWhtSpec(spec); setWhtRefusal('') }} refusal={whtRefusal} />
                   )}
 
                   {/* Let the customer pay themselves — one-time account, card, or transfer. */}

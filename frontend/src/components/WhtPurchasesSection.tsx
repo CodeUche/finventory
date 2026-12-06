@@ -14,6 +14,14 @@ import AmountInput from '@/components/AmountInput'
  *   3. The tax withheld so far: pay it over (by the 21st) and note the credit note given to the supplier.
  */
 
+/** The no-TIN multiplier must be a number from 1 to 3 (the server refuses anything else). Null when fine. */
+export function noTinMultiplierError(v: string): string | null {
+  const t = (v ?? '').trim()
+  if (!/^\d+(\.\d+)?$/.test(t)) return 'Type a number from 1 to 3.'
+  const n = Number(t)
+  return n >= 1 && n <= 3 ? null : 'The multiplier must be from 1 to 3.'
+}
+
 interface Rate { id: string; payment_type: string; label: string; company_rate: string; individual_rate: string; effective_from: string; is_active: boolean; notes: string }
 interface Settings { small_vendor_threshold: string; no_tin_multiplier: string; remit_by_day: number }
 interface Deduction {
@@ -157,8 +165,14 @@ export default function WhtPurchasesSection() {
           </div>
           <div>
             <label className="text-xs text-slate-400 mb-1 block">Rate multiplier when the supplier has no valid TIN</label>
-            <input className="input" inputMode="decimal" value={settings.no_tin_multiplier} onChange={(e) => setSettings({ ...settings, no_tin_multiplier: e.target.value })} />
-            <button className="btn-ghost text-xs mt-1" onClick={() => saveSettings({ no_tin_multiplier: settings.no_tin_multiplier })}>Save</button>
+            <input className="input" inputMode="decimal" min={1} max={3} aria-label="No-TIN rate multiplier"
+              aria-invalid={!!noTinMultiplierError(settings.no_tin_multiplier) || undefined}
+              value={settings.no_tin_multiplier} onChange={(e) => setSettings({ ...settings, no_tin_multiplier: e.target.value.replace(/[^0-9.]/g, '') })} />
+            {noTinMultiplierError(settings.no_tin_multiplier) && (
+              <p className="text-xs mt-1" role="alert" style={{ color: 'var(--ds-bad)' }}>{noTinMultiplierError(settings.no_tin_multiplier)}</p>
+            )}
+            <button className="btn-ghost text-xs mt-1 disabled:opacity-50" disabled={!!noTinMultiplierError(settings.no_tin_multiplier)}
+              onClick={() => saveSettings({ no_tin_multiplier: settings.no_tin_multiplier })}>Save</button>
           </div>
           <div>
             <label className="text-xs text-slate-400 mb-1 block">Pay over by this day of the next month</label>

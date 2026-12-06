@@ -8,9 +8,11 @@ import Pagination from '@/components/Pagination'
 import { AlertTriangle, Boxes, Plus, RefreshCw, ArrowLeftRight, Pencil, Trash2, Loader2, CheckSquare, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { inventoryApi, cashApi, bypassNextGets } from '@/services/api'
-import { stripCommas } from '@/lib/utils'
+import { stripCommas, apiErrorMessage } from '@/lib/utils'
 import AmountInput from '@/components/AmountInput'
 import SortSelect from '@/components/SortSelect'
+import WriteOffRequests, { isWriteoffPending, WRITEOFF_WAITING_TEXT } from '@/components/inventory/WriteOffRequests'
+import { useAuthStore } from '@/store/authStore'
 import type { Product, StockItem, StockReasonOption, Warehouse } from '@/types'
 
 interface TransferForm {
@@ -36,6 +38,10 @@ interface NewProductMini {
 }
 
 export default function StockPage() {
+  const { user, memberRole } = useAuthStore()
+  const canDecideWriteoffs = memberRole === 'owner' || memberRole === 'admin' || user?.is_superuser === true
+  const canSeeWriteoffs = canDecideWriteoffs || memberRole === 'manager'
+  const [writeoffTick, setWriteoffTick] = useState(0)
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [items, setItems] = useState<StockItem[]>([])
@@ -247,14 +253,20 @@ export default function StockPage() {
             reason: adjustForm.reason,
             ...(reasonCode ? { reason_code: reasonCode } : {}),
           })
+      if (casualty && isWriteoffPending(res)) {
+        // A manager or admin raised it: nothing has moved yet.
+        toast.success(`Saved. ${WRITEOFF_WAITING_TEXT} before the stock is taken off.`, { duration: 8000 })
+        setWriteoffTick((n) => n + 1)
+        setShowAdjust(false)
+        return
+      }
       toast.success(casualty ? 'Loss recorded. It shows on its own line in your Profit & Loss.' : 'Stock updated')
       const warning = res?.data?.shrinkage_warning?.message
       if (warning) toast(warning, { icon: '⚠️', duration: 10000 })
       setShowAdjust(false)
       load()
     } catch (err: any) {
-      const msg = err?.response?.data?.error || 'Failed to adjust stock'
-      toast.error(msg)
+      toast.error(apiErrorMessage(err, 'Failed to adjust stock'))
     } finally {
       setSaving(false)
     }
@@ -407,6 +419,10 @@ export default function StockPage() {
           </button>
         </div>
       </div>
+
+      {canSeeWriteoffs && (
+        <WriteOffRequests canDecide={canDecideWriteoffs} userEmail={user?.email} refreshKey={writeoffTick} onChanged={load} />
+      )}
 
       {/* Search + filter + sort bar */}
       <div className="flex flex-wrap items-center gap-3">
