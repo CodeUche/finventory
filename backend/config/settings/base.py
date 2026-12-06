@@ -479,6 +479,9 @@ CORS_ALLOW_HEADERS = [
     "x-offline-retry",
     # Sent when a settlement CSV is uploaded, so the server knows the file name.
     "x-file-name",
+    # Sent on every money-moving call (void, refund, payment, sale, top-up) so a
+    # retry is safe. If it is not listed the browser refuses before the call leaves.
+    "idempotency-key",
 ]
 
 # Trusted origins for CSRF — mirrors CORS list so packaged apps can POST
