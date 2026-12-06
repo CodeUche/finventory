@@ -62,3 +62,27 @@ export function payoutText(p: Pick<RefundPayout, 'status' | 'method' | 'status_l
   if (p.status === 'failed') return 'Refund failed: still owed to the customer'
   return p.status_label
 }
+
+/** Words for a refund that is recorded but not yet confirmed as paid by the provider or bank. */
+export const REFUND_PENDING_AT_PROVIDER = 'Refund recorded, pending at provider'
+
+/**
+ * What to tell the person after a refund went through. "Refund done" is only true when
+ * nothing is still waiting at a provider or bank. Pass the invoice's refund lines when known.
+ */
+export function refundDoneText(payouts: Pick<RefundPayout, 'status'>[] | null | undefined, done = 'Refund done'): string {
+  return (payouts ?? []).some((p) => p.status === 'pending') ? REFUND_PENDING_AT_PROVIDER : done
+}
+
+/**
+ * Why an invoice cannot be voided, in plain words, or null when the void button makes sense.
+ * Same rule as the server: a paid invoice that has gone out to the customer needs a return.
+ */
+export function voidBlockedHint(inv: { status: string; is_deferred?: boolean; fulfilled_at?: string | null } | null | undefined): string | null {
+  if (!inv) return null
+  const notDeliveredYet = !!inv.is_deferred && !inv.fulfilled_at
+  if (inv.status === 'paid' && !notDeliveredYet) {
+    return 'A fully paid invoice that was delivered cannot be voided. Use "Process Return / Credit Note" to give the money or goods back.'
+  }
+  return null
+}

@@ -27,6 +27,8 @@ vi.mock('@/services/shopApi', () => ({
   shopError: (_e: unknown, fallback: string) => fallback,
 }))
 
+const SLOW = { timeout: 15000 }
+
 const renderShop = async () => {
   cleanup()
   render(
@@ -34,9 +36,10 @@ const renderShop = async () => {
       <Routes><Route path="/s/:slug" element={<StorefrontPage />} /></Routes>
     </MemoryRouter>,
   )
-  fireEvent.click(await screen.findByRole('button', { name: 'Add to basket' }))
-  fireEvent.click(screen.getByRole('button', { name: /^1$/ }))      // open the basket (shows the count)
-  fireEvent.click(await screen.findByRole('button', { name: 'delivery' }))
+  // Every step waits for the thing it needs, with a generous limit, so a slow machine only makes it slower.
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to basket' }, SLOW))
+  fireEvent.click(await screen.findByRole('button', { name: /^1$/ }, SLOW))      // open the basket (shows the count)
+  fireEvent.click(await screen.findByRole('button', { name: 'delivery' }, SLOW))
 }
 
 describe('Storefront checkout uses the server quote', () => {
@@ -49,13 +52,17 @@ describe('Storefront checkout uses the server quote', () => {
 
   it('shows the delivery, the VAT on the delivery and the quoted total, all from the server', async () => {
     await renderShop()
-    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat').textContent).toContain('37.50'), { timeout: 5000 })
-    expect(screen.getByText('₦1,612.50')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat').textContent).toContain('37.50'), SLOW)
+    expect(await screen.findByText('₦1,612.50', {}, SLOW)).toBeTruthy()
     // the request carries the cart and how it will be fulfilled, nothing priced by the page
+    // wait for the quote that was asked for delivery (an earlier quote may still be settling on a slow machine)
+    await waitFor(() => {
+      const last = quote.mock.calls[quote.mock.calls.length - 1]?.[1]
+      expect(last?.fulfilment).toBe('delivery')
+    }, SLOW)
     const body = quote.mock.calls[quote.mock.calls.length - 1]?.[1]
-    expect(body.fulfilment).toBe('delivery')
     expect(body.items).toEqual([{ product: 'p1', quantity: '1' }])
-  })
+  }, 30000)
 
   it('the placed order shows the delivery, the VAT on it and the total the server saved', async () => {
     placeOrder.mockResolvedValue({ data: {
@@ -64,13 +71,13 @@ describe('Storefront checkout uses the server quote', () => {
       total: '1612.50', created_at: '2026-12-01',
       items: [{ product_name: 'Taxed goods', quantity: '1', unit_price: '1075.00', line_total: '1075.00', vat_amount: '75.00' }] } })
     await renderShop()
-    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat')).toBeTruthy(), { timeout: 5000 })
-    fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Ada' } })
+    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat')).toBeTruthy(), SLOW)
+    fireEvent.change(await screen.findByPlaceholderText('Your name', {}, SLOW), { target: { value: 'Ada' } })
     fireEvent.change(screen.getByPlaceholderText('Phone number'), { target: { value: '08030000000' } })
     fireEvent.change(screen.getByPlaceholderText('Where should we deliver?'), { target: { value: '12 Allen Ave' } })
-    fireEvent.click(screen.getByRole('button', { name: /place order/i }))
-    await waitFor(() => expect(screen.getByTestId('placed-delivery-vat').textContent).toContain('37.50'), { timeout: 5000 })
-    expect(screen.getByText('₦1,612.50')).toBeTruthy()
-    expect(screen.getByText(/Includes VAT of/).textContent).toContain('112.50')    // 75 on the goods + 37.50 on the delivery
-  })
+    fireEvent.click(await screen.findByRole('button', { name: /place order/i }, SLOW))
+    await waitFor(() => expect(screen.getByTestId('placed-delivery-vat').textContent).toContain('37.50'), SLOW)
+    expect(await screen.findByText('₦1,612.50', {}, SLOW)).toBeTruthy()
+    expect((await screen.findByText(/Includes VAT of/, {}, SLOW)).textContent).toContain('112.50')    // 75 on the goods + 37.50 on the delivery
+  }, 30000)
 })

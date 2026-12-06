@@ -229,7 +229,8 @@ def flatten_for_export(data: Any):
         # ReportService.profit_and_loss; name it for what it is.
         revenue_labels = {
             "gross_sales": "Net Sales", "sales_excl_vat": "Sales (excl. VAT)",
-            "returns": "Less: Sales Returns", "tax_collected": "VAT Collected (owed, not income)",
+            "returns": "Less: Sales Returns", "delivery_income": "Of which delivery income (included in Net Sales)",
+            "tax_collected": "VAT Collected (owed, not income)",
             "discounts": "Discounts Given",
         }
         for k, v in (pnl.get("revenue") or {}).items():

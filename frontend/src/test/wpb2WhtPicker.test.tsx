@@ -91,3 +91,40 @@ describe('Receipt withholding: payment type from the rate schedule', () => {
     expect(await screen.findByRole('option', { name: /Old list row/ })).toBeTruthy()
   })
 })
+
+describe('Receipt withholding: when the server refuses the amount', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.rates.mockResolvedValue({ data: { results: [] } })
+    mocks.whtPaymentTypes.mockResolvedValue({ data: { results: TYPES } })
+    mocks.whtProposal.mockResolvedValue({ data: PROPOSAL })
+  })
+
+  it('always sends the payment type or the rate together with the amount', async () => {
+    const onChange = await openPanel()
+    // an amount with no rate chosen is never sent on its own
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } })
+    expect(screen.getByTestId('wht-needs-rate')).toBeTruthy()
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ wht_amount: '50' }))
+    fireEvent.change(screen.getByLabelText('Tax rate'), { target: { value: 'type:goods' } })
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ wht_payment_type: 'goods', wht_amount: expect.any(String) })), { timeout: 3000 })
+  })
+
+  it('shows the server message and takes the person to the credit note box', async () => {
+    const msg = "The tax withheld (900.00) is more than 2% of the amount before VAT (40.00). Enter the reference on the customer's credit note to record it."
+    render(<ReceiptWithholdingFields invoiceId="inv1" amount="2150" onChange={vi.fn()} refusal={msg} />)
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect((await screen.findByTestId('wht-refusal')).textContent).toBe(msg)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Credit note number')))
+    expect((screen.getByLabelText('Credit note number') as HTMLInputElement).placeholder).toMatch(/needed/)
+  })
+
+  it('a manager-only refusal shows the message without pushing the credit note box', async () => {
+    render(<ReceiptWithholdingFields invoiceId="inv1" amount="2150" onChange={vi.fn()}
+      refusal="Only a manager can record a higher figure." />)
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect((await screen.findByTestId('wht-refusal')).textContent).toMatch(/Only a manager/)
+    expect((screen.getByLabelText('Credit note number') as HTMLInputElement).placeholder).not.toMatch(/needed/)
+  })
+})

@@ -39,7 +39,7 @@ export default function CommandPalette() {
     }
     return out
     // canSeeItem is rebuilt every render; the list only needs to change when who is signed in changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [canSeeItem])
 
   const results = useMemo(() => {

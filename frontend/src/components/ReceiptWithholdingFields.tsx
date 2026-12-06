@@ -56,13 +56,18 @@ function useIsOnline() {
   return online
 }
 
+/** True when the server's refusal is about the credit note reference (a figure above the proposal). */
+export const needsCreditNoteRef = (message: string) => /credit note/i.test(message)
+
 export default function ReceiptWithholdingFields({
-  invoiceId, amount, onChange,
+  invoiceId, amount, onChange, refusal = '',
 }: {
   invoiceId: string
   /** The payment amount (the full amount settled against the invoice), digits and a decimal point. */
   amount: string
   onChange: (spec: WhtSpec | null) => void
+  /** The server's own message when it refused the payment because of the tax withheld (shown here, not lost in a toast). */
+  refusal?: string
 }) {
   const online = useIsOnline()
   const [open, setOpen] = useState(false)
@@ -78,6 +83,10 @@ export default function ReceiptWithholdingFields({
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [error, setError] = useState('')
   const seq = useRef(0)
+  const certRef = useRef<HTMLInputElement>(null)
+  const askCert = !!refusal && needsCreditNoteRef(refusal)
+  // When the server wants the customer's credit note reference, take the person straight to that box.
+  useEffect(() => { if (askCert && open) certRef.current?.focus() }, [askCert, refusal, open])
 
   useEffect(() => {
     if (!open || rates.length) return
@@ -142,7 +151,7 @@ export default function ReceiptWithholdingFields({
       ...(tin ? { wht_payer_tin: tin } : {}),
       ...(cert ? { wht_certificate_reference: cert } : {}),
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [open, entered, rateId, percent, paymentType, payeeUsed, tin, cert])
 
   if (!online) {
@@ -214,6 +223,11 @@ export default function ReceiptWithholdingFields({
               onChange={(v) => { setEntered(v); setEnteredTouched(true) }} />
           </div>
 
+          {entered && !(rateId || percent || paymentType) && (
+            <p className="text-xs" role="note" data-testid="wht-needs-rate" style={{ color: 'var(--ds-warn)' }}>
+              Choose the tax rate (or the kind of payment). Until you do, no tax withheld is recorded with this payment.
+            </p>
+          )}
           {proposal && (
             <p className="text-xs" style={{ color: 'var(--ds-muted)' }}>
               Tax is worked out on {formatCurrency(proposal.base_amount)} (the amount before VAT).
@@ -230,10 +244,17 @@ export default function ReceiptWithholdingFields({
           )}
           {error && <p className="text-xs" style={{ color: 'var(--ds-bad)' }} role="alert">{error}</p>}
 
+          {refusal && (
+            <p className="text-xs rounded px-2 py-1.5" role="alert" data-testid="wht-refusal"
+              style={{ color: 'var(--ds-bad)', background: 'color-mix(in srgb, var(--ds-bad) 12%, transparent)' }}>
+              {refusal}
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <input className="input text-sm" placeholder="Customer's TIN (optional)" value={tin}
               onChange={(e) => setTin(e.target.value)} aria-label="Customer's TIN" />
-            <input className="input text-sm" placeholder="Credit note number (if you have it)" value={cert}
+            <input ref={certRef} className="input text-sm" aria-invalid={askCert || undefined}
+              placeholder={askCert ? "Customer's credit note reference (needed)" : 'Credit note number (if you have it)'} value={cert}
               onChange={(e) => setCert(e.target.value)} aria-label="Credit note number" />
           </div>
           <p className="text-xs" style={{ color: 'var(--ds-muted)' }}>

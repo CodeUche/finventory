@@ -104,7 +104,7 @@ export default function BudgetGridEditor({ budget, accounts, onClose, onSaved }:
   // but is deliberately NOT a dependency, so a parent re-render that hands
   // down a new (same-content) accounts array reference never wipes out
   // in-progress unsaved edits in this grid.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   useEffect(() => { setRows(withPrepopulatedAccountRows(rowsFromBudget(budget), accounts)) }, [budget.id])
 
   const updateRow = (key: string, patch: Partial<GridRow>) =>

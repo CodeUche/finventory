@@ -2,6 +2,7 @@ import DateInput from '@/components/DateInput'
 import { useEffect, useState } from 'react'
 import { useDataRefresh } from '@/hooks/useDataRefresh'
 import { confirmDialog } from '@/lib/dialog'
+import { apiErrorMessage } from '@/lib/utils'
 import {
   FileText, Plus, Send, CheckCircle, Trash2, Loader2,
   X, AlertCircle,
@@ -263,8 +264,8 @@ export default function PartnerInvoicesPage() {
       await partnerApi.voidInvoice(inv.id)
       toast.success('Invoice voided')
       load()
-    } catch {
-      toast.error('Failed to void invoice')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to void invoice'))
     } finally {
       setActionLoading(null)
     }

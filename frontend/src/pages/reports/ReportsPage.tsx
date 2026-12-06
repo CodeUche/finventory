@@ -20,6 +20,7 @@
  * All charts use Recharts (already in project).  Zero new dependencies.
  */
 
+import { pnlSalesRows } from '@/lib/pnlRows'
 import { useChartKit } from '@/lib/chartKit'
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -583,11 +584,7 @@ export default function ReportsPage() {
 
   // ── P&L table rows ────────────────────────────────────────────────────────────
   const pnlRows: (string | number)[][] = pnl ? [
-    ['Sales (excl. VAT)',  formatCurrency(pnl.revenue.sales_excl_vat ?? pnl.revenue.gross_sales)],
-    ['Less: Returns',      formatCurrency(pnl.revenue.returns ?? '0')],
-    ['Net Sales',          formatCurrency(pnl.revenue.gross_sales)],
-    ['VAT Collected (owed, not income)', formatCurrency(pnl.revenue.tax_collected)],
-    ['Discounts Given',    formatCurrency(pnl.revenue.discounts)],
+    ...pnlSalesRows(pnl.revenue),
     ...(pnl.cost_of_sales_breakdown ? [
       ['Cost of goods sold',                         formatCurrency(pnl.cost_of_sales_breakdown.cost_of_goods_sold)],
       ['   Inventory shrinkage and adjustments',     formatCurrency(pnl.cost_of_sales_breakdown.inventory_shrinkage_and_adjustments)],

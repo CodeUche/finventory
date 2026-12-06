@@ -3,11 +3,11 @@ import toast from 'react-hot-toast'
 import { Clock, Banknote } from 'lucide-react'
 import { salesApi } from '@/services/api'
 import { confirmDialog, promptDialog } from '@/lib/dialog'
-import { formatCurrency, formatDate, stripCommas } from '@/lib/utils'
+import { formatCurrency, formatDate, stripCommas, apiErrorMessage } from '@/lib/utils'
 import AmountInput from '@/components/AmountInput'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { useIsOnline, OFFLINE_MONEY_MESSAGE } from '@/hooks/useIsOnline'
-import { methodWords, payoutText, type PendingRefundRequest, type RefundPayout } from '@/lib/refundReasons'
+import { methodWords, payoutText, refundDoneText, type PendingRefundRequest, type RefundPayout } from '@/lib/refundReasons'
 import RefundReasonDialog from './RefundReasonDialog'
 import RefundDoneDialog from './RefundDoneDialog'
 
@@ -27,10 +27,8 @@ interface Props {
   onChanged: () => void
 }
 
-const apiError = (e: any, fallback: string) => {
-  const m = e?.response?.data?.error
-  return typeof m === 'string' ? m : fallback
-}
+// The server's own words (error or detail) win over our generic text.
+const apiError = (e: unknown, fallback: string) => apiErrorMessage(e, fallback)
 
 /** Pending approval, refund states ("Refund pending at provider"), and the partial deposit refund. */
 export default function InvoiceRefundPanel({ invoice, canDecide, isOwner, userId, canEdit, onChanged }: Props) {
@@ -53,9 +51,9 @@ export default function InvoiceRefundPanel({ invoice, canDecide, isOwner, userId
     return () => { alive = false }
   }, [invoice.id, invoice.status, eligible, online, payouts.length])
 
-  const run = async (work: () => Promise<unknown>, ok: string, fallback: string) => {
+  const run = async (work: () => Promise<unknown>, ok: string | (() => Promise<string>), fallback: string) => {
     setBusy(true)
-    try { await work(); toast.success(ok); onChanged() }
+    try { await work(); toast.success(typeof ok === 'function' ? await ok() : ok); onChanged() }
     catch (e) { toast.error(apiError(e, fallback)) }
     finally { setBusy(false) }
   }
@@ -66,7 +64,17 @@ export default function InvoiceRefundPanel({ invoice, canDecide, isOwner, userId
       ? `Approve this void? ${formatCurrency(req.amount)} will be owed back to the customer.`
       : `Approve giving back ${formatCurrency(req.amount)}?`
     if (!(await confirmDialog(question, { confirmText: 'Approve', danger: false }))) return
-    await run(() => salesApi.approveRefund(req.id, key.current), 'Approved and carried out', 'Could not approve this request')
+    await run(
+      () => salesApi.approveRefund(req.id, key.current),
+      // An approved gateway refund is only recorded until a person confirms the provider paid it back.
+      async () => {
+        try {
+          const { data } = await salesApi.invoice(invoice.id)
+          return refundDoneText(data?.refund_payouts, 'Approved and carried out')
+        } catch { return 'Approved and carried out' }
+      },
+      'Could not approve this request',
+    )
   }
   const reject = async () => {
     if (!req) return
@@ -189,7 +197,7 @@ export default function InvoiceRefundPanel({ invoice, canDecide, isOwner, userId
             setBusy(true)
             try {
               const { data } = await salesApi.refundDeposit(invoice.id, { amount: stripCommas(amount), method, ...reason }, key.current)
-              toast.success(data?.outcome === 'requested' ? 'Sent to your manager for approval.' : 'Refund done')
+              toast.success(data?.outcome === 'requested' ? 'Sent to your manager for approval.' : refundDoneText(data?.refund_payouts))
               setShowRefund(false); onChanged()
             } catch (e) { toast.error(apiError(e, 'Could not refund this money')) }
             finally { setBusy(false) }

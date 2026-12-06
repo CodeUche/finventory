@@ -13,7 +13,8 @@ import ExportButton from '@/components/ExportButton'
 import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { salesApi, urlToDataUrl, bypassNextGets } from '@/services/api'
-import { formatCurrency, formatDate, getStatusColor, normalizeAmountStr, stripCommas } from '@/lib/utils'
+import { formatCurrency, formatDate, getStatusColor, normalizeAmountStr, stripCommas, apiErrorMessage } from '@/lib/utils'
+import { voidBlockedHint, refundDoneText } from '@/lib/refundReasons'
 import AmountInput from '@/components/AmountInput'
 import ReceiptWithholdingFields, { type WhtSpec } from '@/components/ReceiptWithholdingFields'
 import InvoicePaymentsList from '@/components/InvoicePaymentsList'
@@ -247,6 +248,8 @@ export default function SalesPage() {
   const [tenderedAmount, setTenderedAmount] = useState('')
   // 0.4.3: tax the customer withheld (online only) and the cheque number
   const [whtSpec, setWhtSpec] = useState<WhtSpec | null>(null)
+  // the server's own words when it refuses the tax withheld on a receipt (too high, needs a manager or a credit note reference)
+  const [whtRefusal, setWhtRefusal] = useState('')
   const [chequeNumber, setChequeNumber] = useState('')
   const [pdfPreview, setPdfPreview] = useState<PdfPreview | null>(null)
   const [exportingDelivery, setExportingDelivery] = useState(false)
@@ -314,7 +317,7 @@ export default function SalesPage() {
     setSelected(inv)
     setPayAmount(normalizeAmountStr(inv.amount_due))
     setTenderedAmount('')
-    setWhtSpec(null); setChequeNumber('')
+    setWhtSpec(null); setWhtRefusal(''); setChequeNumber('')
     try {
       const { data } = await salesApi.invoice(inv.id)
       setDetail(data)
@@ -322,6 +325,17 @@ export default function SalesPage() {
   }
 
   const closeDetail = () => { setSelected(null); setDetail(null) }
+
+  // After a refund or void the server cache for this invoice and the list is stale: skip it, then
+  // reload both the open drawer and the list so neither shows the old amounts.
+  const refreshAfterMoney = async (id: string) => {
+    bypassNextGets(3000)
+    try {
+      const { data } = await salesApi.invoice(id)
+      setSelected(data); setDetail(data)
+    } catch { /* the list reload below still runs; the drawer keeps what it had */ }
+    load()
+  }
 
   const handlePay = async () => {
     if (!selected) return
@@ -345,8 +359,12 @@ export default function SalesPage() {
       payKey.current = newIdempotencyKey()
       toast.success('Payment recorded')
       if (res?.data?.wht_warning) toast(res.data.wht_warning, { icon: '⚠️', duration: 9000 })
-      setTenderedAmount(''); setWhtSpec(null); setChequeNumber(''); closeDetail(); load()
-    } catch { toast.error('Payment failed') }
+      setTenderedAmount(''); setWhtSpec(null); setWhtRefusal(''); setChequeNumber(''); closeDetail(); load()
+    } catch (e: unknown) {
+      const msg = apiErrorMessage(e, 'Payment failed')
+      toast.error(msg)
+      if (whtSpec) setWhtRefusal(msg)
+    }
     finally { setActing(false) }
   }
 
@@ -357,9 +375,8 @@ export default function SalesPage() {
       const { data } = await salesApi.voidPreview(selected.id)
       voidKey.current = newIdempotencyKey()
       setVoidInfo(data)
-    } catch (e: any) {
-      const m = e?.response?.data?.error
-      toast.error(typeof m === 'string' ? m : 'Could not check this invoice')
+    } catch (e: unknown) {
+      toast.error(apiErrorMessage(e, 'Could not check this invoice'))
     }
   }
 
@@ -368,11 +385,12 @@ export default function SalesPage() {
     setActing(true)
     try {
       const { data } = await salesApi.void(selected.id, reason, voidKey.current)
-      toast.success(data?.outcome === 'requested' ? 'Sent to your manager for approval.' : 'Invoice voided')
-      setVoidInfo(null); closeDetail(); load()
-    } catch (e: any) {
-      const m = e?.response?.data?.error
-      toast.error(typeof m === 'string' ? m : 'Failed to void invoice')
+      toast.success(data?.outcome === 'requested'
+        ? 'Sent to your manager for approval.'
+        : refundDoneText(data?.refund_payouts, 'Invoice voided'))
+      setVoidInfo(null); closeDetail(); bypassNextGets(3000); load()
+    } catch (e: unknown) {
+      toast.error(apiErrorMessage(e, 'Failed to void invoice'))
     } finally { setActing(false) }
   }
 
@@ -811,7 +829,7 @@ export default function SalesPage() {
                     <td className="px-5 py-3.5 text-red-400">{formatCurrency(inv.amount_due)}</td>
                     <td className="px-5 py-3.5">
                       <span className={getStatusColor(inv.status)}>{inv.status.replace('_', ' ')}</span>
-                      {inv.is_deferred && !inv.fulfilled_at && (
+                      {inv.is_deferred && !inv.fulfilled_at && inv.status !== 'voided' && (
                         <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-500/20 text-amber-300" title="Stock not yet deducted / GL not posted">
                           Pending Fulfillment
                         </span>
@@ -970,7 +988,7 @@ export default function SalesPage() {
                 <div>
                   <p className="text-xs text-slate-500 mb-1">Status</p>
                   <span className={getStatusColor(inv?.status ?? '')}>{inv?.status.replace('_', ' ')}</span>
-                  {inv?.is_deferred && !inv?.fulfilled_at && (
+                  {inv?.is_deferred && !inv?.fulfilled_at && inv?.status !== 'voided' && (
                     <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-500/20 text-amber-300">
                       Pending Fulfillment
                     </span>
@@ -1077,7 +1095,7 @@ export default function SalesPage() {
                   )}
 
                   {payMethod !== 'credit_applied' && selected && (
-                    <ReceiptWithholdingFields invoiceId={selected.id} amount={payAmount} onChange={setWhtSpec} />
+                    <ReceiptWithholdingFields invoiceId={selected.id} amount={payAmount} onChange={(spec) => { setWhtSpec(spec); setWhtRefusal('') }} refusal={whtRefusal} />
                   )}
 
                   {/* Let the customer pay themselves — one-time account, card, or transfer. */}
@@ -1109,7 +1127,7 @@ export default function SalesPage() {
                   isOwner={isOwner}
                   userId={user?.id}
                   canEdit={canEditSales || isOwnerOrAdmin}
-                  onChanged={() => { if (selected) openDetail(selected); load() }}
+                  onChanged={() => { if (selected) refreshAfterMoney(selected.id) }}
                 />
               </div>
             )}
@@ -1153,14 +1171,18 @@ export default function SalesPage() {
                     <CalendarClock size={14} /> Extend Due Date
                   </button>
                 )}
-                <button
-                  onClick={openVoid}
-                  disabled={acting || !online || !!inv?.pending_refund_request}
-                  title={!online ? OFFLINE_MONEY_MESSAGE : inv?.pending_refund_request ? 'A request is already waiting for approval' : undefined}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-500/30 text-red-400 hover:bg-red-500/10 text-sm font-medium transition-colors"
-                >
-                  <Ban size={14} /> Void Invoice
-                </button>
+                {voidBlockedHint(inv) ? (
+                  <p data-testid="void-blocked-hint" className="text-xs text-slate-400 text-center">{voidBlockedHint(inv)}</p>
+                ) : (
+                  <button
+                    onClick={openVoid}
+                    disabled={acting || !online || !!inv?.pending_refund_request}
+                    title={!online ? OFFLINE_MONEY_MESSAGE : inv?.pending_refund_request ? 'A request is already waiting for approval' : undefined}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-500/30 text-red-400 hover:bg-red-500/10 text-sm font-medium transition-colors"
+                  >
+                    <Ban size={14} /> Void Invoice
+                  </button>
+                )}
                 {!online && <p className="text-xs text-amber-400 text-center">Connect to the internet to void.</p>}
                 {isOwnerOrAdmin && (inv?.status === 'draft' || inv?.status === 'proforma') && (
                   <button

@@ -137,6 +137,29 @@ describe('warmOfflineCache', () => {
     expect(calls).not.toContain('tax.classes')
   })
 
+  it('does not ask for owner/admin-only lists (locations, tax settings) for a manager or accountant', async () => {
+    setSession({
+      memberRole: 'manager',
+      modulePermissions: { sales: 'write', tax: 'view' } as any,
+    })
+    await warmOfflineCache(ORG)
+    expect(calls).toContain('sales.invoices')
+    expect(calls).toContain('tax.classes')
+    expect(calls).not.toContain('locations.list')
+    expect(calls).not.toContain('tax.configs')
+  })
+
+  it('still warms locations and tax settings for an owner and an admin', async () => {
+    for (const role of ['owner', 'admin'] as const) {
+      calls.length = 0
+      __resetWarmStateForTests()
+      setSession({ memberRole: role })
+      await warmOfflineCache(ORG)
+      expect(calls).toContain('locations.list')
+      expect(calls).toContain('tax.configs')
+    }
+  })
+
   it('skips modules the plan excludes, even for owners', async () => {
     setSession({ planModules: ['sales', 'inventory', 'customers'] })
     await warmOfflineCache(ORG)

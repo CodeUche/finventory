@@ -107,3 +107,59 @@ describe('Withholding tax section', () => {
     expect(remit.mock.calls[0][0]).toMatchObject({ deduction_ids: ['d1'], reference: 'NRS-77' })
   })
 })
+
+describe('VAT above the standard rate: the reason box', () => {
+  const refusal = { response: { status: 400, data: { error: 'The VAT on a line (150.00) is more than the standard rate allows (75.00). Check the figure, or say why it is higher.' } } }
+
+  it('shows no reason box until the server asks, then asks per line and sends the reason', async () => {
+    render(<ReceivedNotInvoicedPanel />)
+    await waitFor(() => expect(screen.getByText('PO-1')).toBeTruthy())
+    fireEvent.click(screen.getByText('Record invoice'))
+    await waitFor(() => expect(screen.getByText('Widget')).toBeTruthy())
+    expect(screen.queryByTestId('vat-excess-reason')).toBeNull()
+    const line = screen.getByTestId('inv-line-it1')
+    fireEvent.change(line.querySelectorAll('input[inputmode="decimal"]')[2], { target: { value: '150.00' } })   // VAT cell
+
+    recordInvoice.mockRejectedValueOnce(refusal)
+    fireEvent.click(screen.getAllByText('Record invoice').pop() as HTMLElement)
+    await waitFor(() => expect(screen.getByTestId('vat-excess-reason')).toBeTruthy())
+
+    // too short: not sent, the person is told
+    const box = screen.getByLabelText('Why is the VAT higher than the standard rate?')
+    fireEvent.change(box, { target: { value: 'abc' } })
+    expect(screen.getByText(/at least 5 characters/)).toBeTruthy()
+    recordInvoice.mockClear()
+    fireEvent.click(screen.getAllByText('Record invoice').pop() as HTMLElement)
+    expect(recordInvoice).not.toHaveBeenCalled()
+
+    fireEvent.change(box, { target: { value: 'Extra import levy' } })
+    recordInvoice.mockResolvedValueOnce({ data: {} })
+    fireEvent.click(screen.getAllByText('Record invoice').pop() as HTMLElement)
+    await waitFor(() => expect(recordInvoice).toHaveBeenCalled())
+    expect(recordInvoice.mock.calls[0][1].lines[0]).toMatchObject({ vat_amount: '150.00', vat_excess_reason: 'Extra import levy' })
+  })
+})
+
+describe('No-TIN multiplier is limited to 1 to 3', () => {
+  it('the rule', async () => {
+    const { noTinMultiplierError } = await import('@/components/WhtPurchasesSection')
+    expect(noTinMultiplierError('1')).toBeNull()
+    expect(noTinMultiplierError('2.5')).toBeNull()
+    expect(noTinMultiplierError('3')).toBeNull()
+    expect(noTinMultiplierError('0.5')).toMatch(/1 to 3/)
+    expect(noTinMultiplierError('4')).toMatch(/1 to 3/)
+    expect(noTinMultiplierError('10')).toMatch(/1 to 3/)
+    expect(noTinMultiplierError('')).toMatch(/number/)
+  })
+
+  it('the screen blocks Save for a value out of range and allows it again in range', async () => {
+    render(<WhtPurchasesSection />)
+    const box = await screen.findByLabelText('No-TIN rate multiplier')
+    const save = () => (box.parentElement as HTMLElement).querySelector('button') as HTMLButtonElement
+    fireEvent.change(box, { target: { value: '5' } })
+    expect(save().disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/1 to 3/)
+    fireEvent.change(box, { target: { value: '3' } })
+    expect(save().disabled).toBe(false)
+  })
+})

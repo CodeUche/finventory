@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2, X, Package } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { purchaseApi, bypassNextGets } from '@/services/api'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, apiErrorMessage } from '@/lib/utils'
+import VatExcessReasonField, { isVatExcessRefusal, vatExcessReasonOk } from '@/components/VatExcessReasonField'
 import DateInput from '@/components/DateInput'
 import { FieldTooltip } from '@/components/FieldTooltip'
 
@@ -33,7 +34,7 @@ interface ProposalLine {
   default_reason_text: string
 }
 
-interface LineEdit { include: boolean; quantity: string; unit_cost: string; vat_amount: string; claimable: '' | 'yes' | 'no' }
+interface LineEdit { include: boolean; quantity: string; unit_cost: string; vat_amount: string; claimable: '' | 'yes' | 'no'; vat_excess_reason?: string }
 
 const today = () => new Date().toISOString().split('T')[0]
 const inThirtyDays = () => new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]
@@ -95,6 +96,8 @@ function RecordInvoiceModal({ row, onClose, onDone }: { row: Row; onClose: () =>
   const [due, setDue] = useState(inThirtyDays())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // set when the server says the VAT is above the standard rate: then each line asks why
+  const [needReason, setNeedReason] = useState(false)
 
   useEffect(() => {
     purchaseApi.invoiceProposal(row.purchase_order_id).then((r) => {
@@ -109,6 +112,9 @@ function RecordInvoiceModal({ row, onClose, onDone }: { row: Row; onClose: () =>
   const save = async () => {
     const chosen = lines.filter((l) => edits[l.po_item_id]?.include)
     if (chosen.length === 0) { toast.error('Choose at least one line'); return }
+    if (needReason && chosen.some((l) => parseFloat(edits[l.po_item_id]?.vat_amount || '0') > 0 && !vatExcessReasonOk(edits[l.po_item_id]?.vat_excess_reason ?? ''))) {
+      toast.error('Say why the VAT is higher than the standard rate (at least 5 characters)'); return
+    }
     setSaving(true)
     try {
       await purchaseApi.recordInvoice(row.purchase_order_id, {
@@ -121,6 +127,7 @@ function RecordInvoiceModal({ row, onClose, onDone }: { row: Row; onClose: () =>
             quantity: e.quantity,
             ...(priceChanged ? { unit_cost: e.unit_cost } : {}),
             vat_amount: e.vat_amount || '0',
+            ...(e.vat_excess_reason?.trim() ? { vat_excess_reason: e.vat_excess_reason.trim() } : {}),
             ...(e.claimable === 'no' ? { vat_claimable: false, vat_reason: 'other' } : e.claimable === 'yes' ? { vat_claimable: true } : {}),
           }
         }),
@@ -128,8 +135,9 @@ function RecordInvoiceModal({ row, onClose, onDone }: { row: Row; onClose: () =>
       toast.success('Supplier invoice recorded')
       onDone()
     } catch (err: unknown) {
-      const d = (err as { response?: { data?: { error?: string } } })?.response?.data
-      toast.error(typeof d?.error === 'string' ? d.error : 'Could not record the invoice')
+      const msg = apiErrorMessage(err, 'Could not record the invoice')
+      if (isVatExcessRefusal(msg)) setNeedReason(true)     // the reason box appears; the server's words stay on screen
+      toast.error(msg)
     } finally { setSaving(false) }
   }
 
@@ -178,6 +186,10 @@ function RecordInvoiceModal({ row, onClose, onDone }: { row: Row; onClose: () =>
                     <option value="yes">Yes</option>
                     <option value="no">No, add it to the cost</option>
                   </select>
+                  {needReason && e.include && (
+                    <VatExcessReasonField className="col-span-full" id={`vat-why-${l.po_item_id}`}
+                      value={e.vat_excess_reason ?? ''} onChange={(v) => setEdit(l.po_item_id, { vat_excess_reason: v })} />
+                  )}
                 </div>
               )
             })}

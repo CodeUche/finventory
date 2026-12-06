@@ -12,6 +12,7 @@ const salesApi = vi.hoisted(() => ({
   markRefundDone: vi.fn(),
   markRefundFailed: vi.fn(),
   refundDeposit: vi.fn(),
+  invoice: vi.fn(),
 }))
 const customerApi = vi.hoisted(() => ({
   storeCredit: vi.fn(),
@@ -248,5 +249,36 @@ describe('receipt and keys', () => {
     expect(isNeverQueued('/sales/invoices/abc/refund_deposit/')).toBe(true)
     expect(isNeverQueued('/bills/abc/void/')).toBe(false)
     expect(isNeverQueued('/sales/invoices/')).toBe(false)
+  })
+})
+
+
+describe('refund wording while the provider has not paid yet', () => {
+  it('an approved gateway refund says it is recorded and pending, not done', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn> }
+    toast.success.mockClear()
+    salesApi.approveRefund.mockResolvedValue({ data: {} })
+    salesApi.invoice.mockResolvedValue({ data: { refund_payouts: [{ id: 'p1', status: 'pending' }] } })
+    const onChanged = vi.fn()
+    render(<InvoiceRefundPanel invoice={{ ...baseInvoice, pending_refund_request: { ...pendingReq, kind: 'deposit_refund' } }} canDecide isOwner userId="own-1" canEdit onChanged={onChanged} />)
+    fireEvent.click(screen.getByText('Approve'))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(toast.success).toHaveBeenCalledWith('Refund recorded, pending at provider')
+  })
+})
+
+
+describe('Mark refund done: the approver cannot confirm their own refund', () => {
+  it('shows the server message and does not say it worked', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+    toast.success.mockClear(); toast.error.mockClear()
+    salesApi.markRefundDone.mockRejectedValue({ response: { status: 403, data: { error: 'You approved this refund, so someone else must confirm that it was paid.' } } })
+    const payout = { id: 'p1', amount: '500', method: 'card', status: 'pending' as const, status_label: 'Refund pending at provider' }
+    render(<InvoiceRefundPanel invoice={{ id: 'inv1', status: 'voided', refund_payouts: [payout] }} canDecide isOwner={false} userId="m" canEdit onChanged={() => {}} />)
+    fireEvent.click(screen.getByText('Mark refund done'))
+    fireEvent.change(screen.getByLabelText('Provider or bank reference'), { target: { value: 'PSK-9' } })
+    fireEvent.click(screen.getByText('Mark done'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('You approved this refund, so someone else must confirm that it was paid.'))
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

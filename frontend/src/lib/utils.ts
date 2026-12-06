@@ -125,5 +125,9 @@ export function apiErrorMessage(err: any, fallback: string): string {
     return "You're offline — this action needs a live connection. Try again once you're back online."
   }
   const apiErr = err.response?.data?.error
-  return typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? fallback)
+  if (typeof apiErr === 'string') return apiErr
+  if (typeof apiErr?.message === 'string') return apiErr.message
+  // DRF's own refusals (403/404/throttle) use `detail` rather than `error`
+  const detail = err.response?.data?.detail
+  return typeof detail === 'string' ? detail : fallback
 }

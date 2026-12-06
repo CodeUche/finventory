@@ -82,7 +82,7 @@ type Mode = 'sale' | 'invoice' | 'proforma'
 export default function NewSalePage() {
   const navigate = useNavigate()
   const { refetch: refetchAlerts } = useNotifications()
-  const { user, organisation } = useAuthStore()
+  const { user, organisation, memberRole } = useAuthStore()
   const receiptDefaults = useReceiptDefaults()
   const currentUserName = user ? `${user.first_name} ${user.last_name}`.trim() || user.email : ''
 
@@ -117,10 +117,13 @@ export default function NewSalePage() {
       const def = list.find((w) => w.is_default) ?? list[0]
       if (def) setSelectedWarehouse(def.id)
     }).catch(() => {})
-    locationApi.list({ is_active: true }).then(({ data }) => {
-      setLocations(data.results ?? data)
-    }).catch(() => {})
-  }, [])
+    // Branch list is owner/admin only on the server: a manager or accountant would just get a 403.
+    if (user?.is_superuser || memberRole === 'owner' || memberRole === 'admin') {
+      locationApi.list({ is_active: true }).then(({ data }) => {
+        setLocations(data.results ?? data)
+      }).catch(() => {})
+    }
+  }, [memberRole, user?.is_superuser])
 
   // ── VAT classes ────────────────────────────────────────────────────────────
   // Rates are empty when the business does not charge VAT, matching the server.

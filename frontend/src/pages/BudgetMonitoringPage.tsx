@@ -38,7 +38,7 @@ export default function BudgetMonitoringPage() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { load() }, [budgetType, statusFilter]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [budgetType, statusFilter])  
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir(sortDir === 'asc' ? 'desc' : 'asc')

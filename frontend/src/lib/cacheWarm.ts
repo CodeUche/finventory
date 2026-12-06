@@ -48,12 +48,20 @@ interface WarmSignal { aborted: boolean }
 interface WarmTask {
   /** Module gate — null means "always needed" (org/team basics). */
   module: ModuleKey | null
+  /** The server only answers an owner or admin (a manager or accountant would get a 403), so only they ask. */
+  adminOnly?: boolean
   run: (signal: WarmSignal) => Promise<void>
 }
 
 // ── Permission / plan gating ─────────────────────────────────────────────────
 // Mirrors useModuleAccess (owner/admin/superuser bypass module permissions)
 // and the Sidebar's plan gate (planModules applies to everyone but superusers).
+function canWarmTask(task: WarmTask): boolean {
+  const s = useAuthStore.getState()
+  if (task.adminOnly && !s.user?.is_superuser && s.memberRole !== 'owner' && s.memberRole !== 'admin') return false
+  return canWarmModule(task.module)
+}
+
 function canWarmModule(module: ModuleKey | null): boolean {
   const s = useAuthStore.getState()
   if (module === null) return true
@@ -87,8 +95,8 @@ const SILENT = { silentErrors: true } as const
 
 // ── Warm plan (priority order: the selling path first) ───────────────────────
 function buildWarmPlan(): WarmTask[] {
-  const one = (module: ModuleKey | null, call: () => Promise<unknown>): WarmTask =>
-    ({ module, run: async () => { await call() } })
+  const one = (module: ModuleKey | null, call: () => Promise<unknown>, adminOnly = false): WarmTask =>
+    ({ module, adminOnly, run: async () => { await call() } })
   const paged = (module: ModuleKey | null, call: (params?: object) => Promise<{ data: unknown }>): WarmTask =>
     ({ module, run: (signal) => fetchAllPages(call, signal) })
 
@@ -104,7 +112,7 @@ function buildWarmPlan(): WarmTask[] {
     one('quotes', () => quoteApi.list(undefined, SILENT)),
     // Background warm: a member who may not read these must not see an error toast.
     one('sales', () => creditApi.list(undefined, SILENT)),
-    one('sales', () => locationApi.list(undefined, SILENT)),
+    one('sales', () => locationApi.list(undefined, SILENT), true),
     // ── The rest — bookkeeping and administration ──
     one('recurring', () => recurringApi.list(SILENT)),
     one('sales', () => invoiceFolderApi.list(undefined, SILENT)),
@@ -123,7 +131,7 @@ function buildWarmPlan(): WarmTask[] {
     one('payroll', () => payrollApi.employees(undefined, SILENT)),
     one('payroll', () => payrollApi.runs(undefined, SILENT)),
     one('tax', () => taxApi.classes(SILENT)),
-    one('tax', () => taxApi.configs(SILENT)),
+    one('tax', () => taxApi.configs(SILENT), true),
     one('tax', () => taxApi.obligations(undefined, SILENT)),
     one('tax', () => taxApi.vatTransactions(undefined, SILENT)),
     one('tax', () => whtApi.rates(SILENT)),
@@ -179,7 +187,7 @@ export async function warmOfflineCache(orgId: string): Promise<void> {
   const unsubscribe = useAuthStore.subscribe(() => { if (!stillSameSession()) signal.aborted = true })
 
   try {
-    const queue = buildWarmPlan().filter((t) => canWarmModule(t.module))
+    const queue = buildWarmPlan().filter(canWarmTask)
     const worker = async () => {
       while (queue.length > 0 && !signal.aborted && navigator.onLine && stillSameSession()) {
         const task = queue.shift()!
