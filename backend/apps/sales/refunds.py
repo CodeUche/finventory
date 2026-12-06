@@ -687,16 +687,13 @@ def execute_credit_cash_out(customer, actor, amount, method, refund_request=None
 
     organisation = customer.organisation
     amount = round_money(Decimal(str(amount)))
-    movement = sc.cash_out_to_payable(organisation, customer, amount, actor,
-                                      request_id=refund_request.id if refund_request else "")
+    till = None
     if method == "cash":
         from .services import SaleService
-        movement.till_session = SaleService._open_till_for(organisation, actor)
-        movement.method = "cash"
-        movement.save(update_fields=["till_session", "method", "updated_at"])
-    else:
-        movement.method = method
-        movement.save(update_fields=["method", "updated_at"])
+        till = SaleService._open_till_for(organisation, actor)
+    # method and till are written WITH the movement: the store-credit ledger is add-only (F5)
+    sc.cash_out_to_payable(organisation, customer, amount, actor,
+                           request_id=refund_request.id if refund_request else "", method=method, till_session=till)
     payouts = create_payouts(
         organisation, actor=actor, customer=customer, req=refund_request, document_number=customer.code,
         reason_code=refund_request.reason_code if refund_request else "",

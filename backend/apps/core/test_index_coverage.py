@@ -61,6 +61,7 @@ EXCLUDED = {
     "einvoicing_firssubmission": "reached through the invoice it belongs to",
     "einvoicing_sandboxtestrun": "developer tooling, not a customer screen",
     "subscriptions_paymenthistory": "looked up by reference, never listed by date",
+    "inventory_stockwriteoffrequest": "a short approval queue; listed by status and company (own index on those)",
     "tenancy_partneraccessrequest": "looked up by partner and company equality",
     "tenancy_partnerclientlink": "looked up by partner and company equality",
 }
