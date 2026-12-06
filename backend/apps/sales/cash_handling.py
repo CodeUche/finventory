@@ -153,7 +153,8 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
     from .cash_models import SaleWithholding
     from .models import Invoice, SalePayment
 
-    payment = SalePayment.objects.select_for_update().select_related(
+    # of=("self",): bank_deposit is a nullable join, and Postgres refuses FOR UPDATE on the nullable side
+    payment = SalePayment.objects.select_for_update(of=("self",)).select_related(
         "invoice", "bank_deposit").get(pk=payment.pk, organisation_id=payment.organisation_id)
     org = payment.organisation
     if payment.method != "cheque" or payment.cheque_status not in ("undeposited", "deposited"):
