@@ -186,12 +186,12 @@ def create_for_payment(payment, invoice, spec):
         from apps.core.permissions import has_minimum_role
         if actor is None or not has_minimum_role(actor, invoice.organisation, "manager"):
             raise ValueError(
-                f"The tax withheld ({amount:,.2f}) is more than {pct}% of the amount before VAT "
-                f"({proposed:,.2f}). Only a manager can record a higher figure.")
+                f"The tax withheld ({amount:,.2f}) is more than the expected "
+                f"{proposed:,.2f} ({pct}% of {base:,.2f} before VAT). Only a manager can record a higher figure.")
         if not certificate:
             raise ValueError(
-                f"The tax withheld ({amount:,.2f}) is more than {pct}% of the amount before VAT "
-                f"({proposed:,.2f}). Enter the reference on the customer's credit note to record it.")
+                f"The tax withheld ({amount:,.2f}) is more than the expected "
+                f"{proposed:,.2f} ({pct}% of {base:,.2f} before VAT). Enter the reference on the customer's credit note to record it.")
 
     warning = ""
     if rate_given and abs(amount - proposed) > CENT:

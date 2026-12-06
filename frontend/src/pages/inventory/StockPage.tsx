@@ -754,7 +754,7 @@ export default function StockPage() {
               {reasonOptions.find((o) => o.code === reasonCode)?.casualty && (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-400">
-                    A manager must approve this. It takes the stock off your books as a loss and needs the police,
+                    An owner or another admin must approve this. It takes the stock off your books as a loss and needs the police,
                     fire or insurance report (a PDF or a clear photo).
                   </p>
                   <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,application/pdf,image/*"

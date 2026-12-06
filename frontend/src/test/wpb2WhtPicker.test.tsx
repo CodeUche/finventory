@@ -112,7 +112,7 @@ describe('Receipt withholding: when the server refuses the amount', () => {
   })
 
   it('shows the server message and takes the person to the credit note box', async () => {
-    const msg = "The tax withheld (900.00) is more than 2% of the amount before VAT (40.00). Enter the reference on the customer's credit note to record it."
+    const msg = "The tax withheld (900.00) is more than the expected 40.00 (2% of 2,000.00 before VAT). Enter the reference on the customer's credit note to record it."
     render(<ReceiptWithholdingFields invoiceId="inv1" amount="2150" onChange={vi.fn()} refusal={msg} />)
     fireEvent.click(screen.getByRole('checkbox'))
     expect((await screen.findByTestId('wht-refusal')).textContent).toBe(msg)
