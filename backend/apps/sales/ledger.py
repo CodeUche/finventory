@@ -38,7 +38,10 @@ logger = logging.getLogger(__name__)
 Z = Decimal("0")
 
 SALE_SOURCES = ("sale", "sale_deferred")
-PAYMENT_SOURCES = ("sale_receipt", "sale_deposit", "sale_refund", "credit_payment", "gateway_payment")
+# "deposit_refund" is what a part-refund of money held actually posts (a "sale_refund" entry
+# is never posted by anything). It must count here so a later void reverses it with the rest.
+PAYMENT_SOURCES = ("sale_receipt", "sale_deposit", "sale_refund", "deposit_refund", "credit_payment",
+                   "gateway_payment")
 
 
 # ── accounts ────────────────────────────────────────────────────────────────
@@ -485,11 +488,19 @@ def void_invoice_entry(invoice, actor):
 
     tender_ids = _tender_account_ids(invoice.organisation)
     cash_handling.assert_reversal_allowed(invoice)
+    from apps.accounting.foundation_accounts import customer_refunds_payable_account
+    payable_id = customer_refunds_payable_account(invoice.organisation).id
     lines = []
     owed_back = Z
     for entry in invoice_entries(invoice, live_only=True):
         for ln in entry.lines.select_related("account").all():
             debit, credit = Decimal(str(ln.credit)), Decimal(str(ln.debit))   # mirrored
+            if entry.source_type == "deposit_refund" and ln.account_id == payable_id and debit > Z:
+                # A part-refund already put this much in 2060 (and is paid, or waiting to be paid,
+                # by its own payout). Take it off what the void still owes, so the customer is not
+                # paid the same money twice.
+                owed_back -= debit
+                continue
             if ln.account_id in tender_ids and credit > Z:
                 owed_back += credit                                          # cash that came in goes to 2060
                 continue

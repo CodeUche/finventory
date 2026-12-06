@@ -705,3 +705,217 @@ class RefundFollowsWhereTheMoneySits(WpaBase):
         self.assertEqual(self.net(self.clearing()), D("0"))
         self.assertEqual(self.p2060(), D("0"))
         self.assert_all_balanced()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+class VoidAfterPartialRefund(WpaBase):
+    """Accountant finding 1: a void after a part-refund must pay back only what is still held."""
+
+    def body(self, amount, method="cash"):
+        return {"amount": amount, "method": method, **REASON}
+
+    def test_void_after_a_cash_part_refund_pays_back_only_the_rest(self):
+        inv = self.deferred_1075("500.00", "cash")
+        res = self.api.post(f"{URL}{inv.id}/refund_deposit/", self.body("200.00"), format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.gl("cash"), D("300"))
+        res = self.void(inv, self.api)
+        self.assertEqual(res.status_code, 200, res.data)
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, "voided")
+        paid_on_void = RefundPayout.objects.get(invoice=inv, request__kind="void") if False else \
+            [p for p in inv.refund_payouts.all() if p.amount != D("200")]
+        self.assertEqual([p.amount for p in paid_on_void], [D("300")])
+        self.assertEqual(self.gl("cash"), D("0"))
+        self.assertEqual(self.gl("ar"), D("0"))
+        self.assertEqual(self.p2060(), D("0"))
+        self.assertEqual(self.gl("deposits"), D("0"))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.outstanding_balance, D("0"))
+        # the customer got back 500 in total, not 700
+        total_back = -sum((p.amount for p in inv.payments.filter(amount__lt=0)), D("0"))
+        self.assertEqual(total_back, D("500"))
+        self.assert_all_balanced()
+
+    def test_void_after_a_pending_card_part_refund_owes_exactly_the_original_payment(self):
+        inv = self.deferred_1075("500.00", "bank_transfer")
+        self.assertEqual(self.api.post(f"{URL}{inv.id}/refund_deposit/", self.body("200.00", "bank_transfer"),
+                                       format="json").status_code, 200)
+        self.assertEqual(self.p2060(), D("200"))
+        self.assertEqual(self.void(inv, self.api).status_code, 200)
+        self.assertEqual(self.p2060(), D("500"))                       # 200 + 300 still owed, 500 in all
+        self.assertEqual(sum((p.amount for p in inv.refund_payouts.filter(status="pending")), D("0")), D("500"))
+        for payout in inv.refund_payouts.all():
+            self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                            {"done_on": date.today().isoformat(), "provider_reference": f"R-{payout.id}"[:30]},
+                            format="json")
+        self.assertEqual(self.p2060(), D("0"))
+        self.assertEqual(self.gl("bank"), D("0"))
+        self.assertEqual(self.gl("ar"), D("0"))
+        self.assertEqual(self.gl("deposits"), D("0"))
+        self.assert_all_balanced()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+class ReturnRefundFollowsTheMoney(WpaBase):
+    """Accountant finding 2 (a return that refunds card money) and finding 3 (who may pay it out)."""
+
+    def clearing(self):
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        return gateway_clearing_account(self.org)
+
+    def card_sale(self):
+        from apps.sales.services import SaleService
+        inv = self.sale(amount_paid="0", payment_method="credit")
+        SaleService.record_payment_from_gateway(inv, D("2150"), "PSK-CARD", channel="card", provider="paystack")
+        inv.refresh_from_db()
+        return inv
+
+    def ret(self, inv, api=None, method="bank"):
+        item = inv.items.first()
+        return (api or self.api).post(f"{URL}{inv.id}/process_return/", {
+            "items": [{"sale_item_id": str(item.id), "quantity_returned": "1"}],
+            "reason": "defective", "refund_method": method}, format="json")
+
+    def test_card_return_credits_2060_not_bank_and_waits_for_the_provider(self):
+        inv = self.card_sale()
+        self.assertEqual(self.net(self.clearing()), D("2150"))
+        res = self.ret(inv, self.m_api)
+        self.assertEqual(res.status_code, 201, res.data)
+        payout = inv.refund_payouts.get()
+        self.assertEqual((payout.status, payout.amount, payout.source_payment_id), ("pending", D("1075"), inv.payments.get(amount__gt=0).id))
+        self.assertEqual(self.gl("bank"), D("0"))                         # never credited straight to Bank
+        self.assertEqual(self.p2060(), D("1075"))                         # owed to the customer
+        self.assertEqual(self.net(self.clearing()), D("2150"))            # still held until the provider pays it back
+        note = JournalEntry.objects.get(organisation=self.org, source_type="sale_return")
+        self.assertEqual(self.dr_cr(note, self.payable()), (D("0"), D("1075")))
+        # the provider pays back: DR 2060, CR Gateway clearing
+        res = self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                              {"done_on": date.today().isoformat(), "provider_reference": "PSK-RET1"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.p2060(), D("0"))
+        self.assertEqual(self.net(self.clearing()), D("1075"))
+        self.assertEqual(self.gl("bank"), D("0"))
+        self.assert_all_balanced()
+
+    def test_settlement_after_a_confirmed_card_return_is_not_a_gateway_fee(self):
+        from apps.payments.gateway_settlement import settle
+        from apps.accounting.foundation_accounts import gateway_fees_account
+        inv = self.card_sale()
+        self.ret(inv, self.m_api)
+        payout = inv.refund_payouts.get()
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-RET2"}, format="json")
+        pay = inv.payments.get(amount__gt=0)
+        settle(self.org, [pay.id], D("1075"), self.user, provider="paystack", reference="SETTLE-RET")
+        self.assertEqual(self.net(gateway_fees_account(self.org)), D("0"))
+        self.assertEqual(self.net(self.clearing()), D("0"))
+        self.assertEqual(self.gl("bank"), D("1075"))
+
+    def test_settlement_before_the_refund_is_confirmed_pays_it_out_of_bank(self):
+        from apps.payments.gateway_settlement import settle
+        from apps.accounting.foundation_accounts import gateway_fees_account
+        inv = self.card_sale()
+        self.ret(inv, self.m_api)
+        payout = inv.refund_payouts.get()
+        settle(self.org, [inv.payments.get(amount__gt=0).id], D("2150"), self.user, provider="paystack", reference="S-2")
+        self.assertEqual(self.net(gateway_fees_account(self.org)), D("0"))
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-RET3"}, format="json")
+        self.assertEqual(self.gl("bank"), D("1075"))
+        self.assertEqual(self.net(self.clearing()), D("0"))
+        self.assertEqual(self.p2060(), D("0"))
+
+    def test_cash_return_still_pays_out_of_the_till_at_once(self):
+        inv = self.sale()                                                  # 2,150 cash
+        res = self.ret(inv, self.m_api, "cash")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(self.gl("cash"), D("1075"))
+        self.assertFalse(inv.refund_payouts.exists())
+
+    # ── finding 3: who may pay money out through a return ──────────────────
+    def test_a_cashier_cannot_pay_cash_or_bank_out_through_a_return(self):
+        inv = self.sale()
+        res = self.ret(inv, self.c_api, "cash")
+        self.assertEqual(res.status_code, 403, res.data)
+        self.assertEqual(res.data["error"], "Ask a manager to approve this refund.")
+        self.assertEqual(self.gl("cash"), D("2150"))                       # nothing moved
+        self.assertFalse(inv.returns.exists())
+        res = self.ret(inv, self.c_api, "bank")
+        self.assertEqual(res.status_code, 403, res.data)
+
+    def test_a_cashier_may_credit_the_customer_account_without_approval(self):
+        inv = self.sale()
+        res = self.ret(inv, self.c_api, "account")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(self.gl("cash"), D("2150"))
+
+    def test_manager_and_owner_can_pay_out_and_it_is_audited(self):
+        inv = self.sale()
+        self.assertEqual(self.ret(inv, self.m_api, "cash").status_code, 201)
+        row = RefundAuditEntry.objects.get(invoice=inv, new_status="return_refund")
+        self.assertEqual((row.amount, row.self_approved), (D("1075"), False))
+        inv2 = self.sale()
+        self.assertEqual(self.ret(inv2, self.api, "cash").status_code, 201)       # the owner
+        row = RefundAuditEntry.objects.get(invoice=inv2, new_status="return_refund")
+        self.assertTrue(row.self_approved)                                         # flagged like a self-approved void
+
+
+class GatewayClearingCheckIsNotFooled(WpaBase):
+    """Accountant finding 4: refunds must not make the Gateway clearing control check cry wolf."""
+
+    def check(self):
+        from apps.accounting.control_checks import run_checks
+        return next(r for r in run_checks(self.org) if r["key"] == "gateway_clearing")
+
+    def gateway_invoice(self):
+        from apps.sales.services import SaleService
+        inv = self.deferred_1075("0", "cash", amount_paid="0")
+        SaleService.record_payment_from_gateway(inv, D("500"), "PSK-9", channel="card", provider="paystack")
+        inv.refresh_from_db()
+        return inv
+
+    def test_voided_card_invoice_with_the_refund_pending_is_not_a_variance(self):
+        inv = self.gateway_invoice()
+        self.assertTrue(self.check()["ok"])
+        self.assertEqual(self.void(inv, self.api).status_code, 200)
+        self.assertEqual(inv.refund_payouts.get().status, "pending")
+        r = self.check()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["control"], r["subledger"]), (D("500"), D("500")))
+
+    def test_voided_card_invoice_once_the_refund_is_paid(self):
+        inv = self.gateway_invoice()
+        self.void(inv, self.api)
+        payout = inv.refund_payouts.get()
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-V1"}, format="json")
+        r = self.check()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["control"], r["subledger"]), (D("0"), D("0")))
+
+    def test_refund_paid_from_clearing_on_a_live_invoice_is_not_a_variance(self):
+        inv = self.gateway_invoice()
+        res = self.api.post(f"{URL}{inv.id}/refund_deposit/",
+                            {"amount": "200.00", "method": "card", **REASON}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        payout = inv.refund_payouts.get()
+        self.assertTrue(self.check()["ok"])                                        # still pending: money held
+        self.m_api.post(f"{PAYOUT_URL}{payout.id}/mark_done/",
+                        {"done_on": date.today().isoformat(), "provider_reference": "PSK-L1"}, format="json")
+        r = self.check()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["control"], r["subledger"]), (D("300"), D("300")))
+
+    def test_a_stray_posting_is_still_caught(self):
+        from apps.accounting.models import JournalEntry as JE
+        from apps.accounting.services import AccountingService
+        self.gateway_invoice()
+        AccountingService.post_journal_entry(
+            self.org, "stray", date.today(), [(self.clearing_acct(), D("10"), D("0")), (self.acct("bank"), D("0"), D("10"))],
+            self.user, source_type="manual_journal", source_ref="stray-gw")
+        self.assertFalse(self.check()["ok"])
+
+    def clearing_acct(self):
+        from apps.accounting.foundation_accounts import gateway_clearing_account
+        return gateway_clearing_account(self.org)

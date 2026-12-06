@@ -24,6 +24,20 @@ logger = logging.getLogger(__name__)
 Z = Decimal("0")
 
 
+def refunded_from_clearing(organisation, payment_ids) -> dict:
+    """{payment id: amount} already paid back to the customer out of Gateway clearing (a confirmed refund
+    of an unsettled card payment). The provider will pay us only what is left, so the settlement
+    expects the receipt LESS this, and the difference is never mistaken for a gateway fee."""
+    from apps.sales.models import RefundPayout
+    out = {}
+    rows = RefundPayout.objects.filter(
+        organisation=organisation, status=RefundPayout.Status.REFUNDED, source_payment_id__in=list(payment_ids),
+    ).values_list("source_payment_id", "liability_amount")
+    for pid, amount in rows:
+        out[pid] = out.get(pid, Z) + Decimal(str(amount))
+    return out
+
+
 def unsettled_payments(organisation, provider=None):
     """Gateway receipts still sitting in Gateway clearing."""
     from apps.sales.models import SalePayment
@@ -54,7 +68,9 @@ def settle(organisation, payment_ids, net_amount, actor, provider="", reference=
             raise ValueError(f"The payment on {p.invoice.invoice_number} did not come through the payment gateway.")
         if hasattr(p, "gateway_settlement_item"):
             raise ValueError(f"The payment on {p.invoice.invoice_number} has already been settled.")
-    gross = sum((Decimal(str(p.cash_received)) for p in pays), Z)
+    refunded = refunded_from_clearing(organisation, [p.id for p in pays])
+    expected = {p.id: Decimal(str(p.cash_received)) - refunded.get(p.id, Z) for p in pays}
+    gross = sum(expected.values(), Z)
     net = round_money(Decimal(str(net_amount)))
     if net < Z:
         raise ValueError("The amount paid into the bank cannot be negative.")
@@ -95,7 +111,7 @@ def settle(organisation, payment_ids, net_amount, actor, provider="", reference=
         source_type="gateway_settlement", source_ref=str(settlement.id))
     for p in pays:
         GatewaySettlementItem.objects.create(
-            organisation=organisation, settlement=settlement, payment=p, amount=p.cash_received)
+            organisation=organisation, settlement=settlement, payment=p, amount=expected[p.id])
     try:
         from apps.core.models import AuditLog
         AuditLog.log(

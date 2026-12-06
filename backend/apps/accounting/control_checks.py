@@ -223,5 +223,11 @@ def _check_gateway(organisation):
     acct = _role_account(organisation, "gateway_clearing_account")
     if acct is None:
         return None
-    sub = sum((p.cash_received for p in unsettled_payments(organisation).exclude(invoice__status="voided")), Z)
+    # Every unsettled card receipt counts, even on a voided invoice: its money stays in clearing until the
+    # refund is confirmed as paid ("pending at provider"). Refunds already paid back out of clearing
+    # come off, whether the invoice is live or voided.
+    from apps.payments.gateway_settlement import refunded_from_clearing
+    pays = list(unsettled_payments(organisation))
+    refunded = refunded_from_clearing(organisation, [p.id for p in pays])
+    sub = sum((p.cash_received for p in pays), Z) - sum(refunded.values(), Z)
     return {"control": _balance(acct), "subledger": sub, "detail": "Card payments the provider has not paid out yet."}

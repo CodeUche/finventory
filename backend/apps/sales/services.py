@@ -1292,8 +1292,16 @@ class SaleService:
         payout_rows = []
         remaining = owed_back
         taken = sorted(invoice.payments.filter(amount__gt=0), key=lambda pay: pay.method != "cash")
+        # money already given back by a part-refund: it must not be paid out a second time
+        already_back = {}
+        for neg in invoice.payments.filter(amount__lt=0):
+            already_back[neg.method] = already_back.get(neg.method, Decimal("0")) - Decimal(str(neg.amount))
         for p in taken:
             cash_in = p.cash_received          # never hand back tax the customer withheld
+            used = min(cash_in, already_back.get(p.method, Decimal("0")))
+            if used > 0:
+                already_back[p.method] -= used
+                cash_in -= used
             if cash_in <= 0:
                 continue
             refund_row = SalePayment.objects.create(
@@ -1530,6 +1538,16 @@ class SaleService:
         return min(Decimal(str(total_refund)), paid_net), ("cash" if refund_method == "cash" else "bank_transfer")
 
     @staticmethod
+    def _return_source_payment(invoice):
+        """The payment a bank-style return refund should follow: card money that came through the
+        gateway (unsettled or settled) or a cheque not banked yet. None for ordinary bank / POS money,
+        which is refunded straight out of Bank as before."""
+        from django.db.models import Q
+        return invoice.payments.filter(amount__gt=0).filter(
+            Q(via_gateway=True) | Q(method="cheque", cheque_status="undeposited")
+        ).order_by("received_at").first()
+
+    @staticmethod
     @transaction.atomic
     def process_return(
         organisation,
@@ -1715,6 +1733,16 @@ class SaleService:
             payout, payout_tender = Decimal("0"), None
         else:
             payout, payout_tender = SaleService._refund_payout(invoice, refundable_cash, refund_method)
+        # Control: a return that pays cash or bank money out needs a manager, admin or the owner
+        # to perform it. A cashier is refused (credit to the customer's account needs no approval).
+        if payout > 0 and processed_by is not None and not _refunds.is_manager_or_above(processed_by, organisation):
+            raise _refunds.RefundError("Ask a manager to approve this refund.", 403)
+        # Card money still in Gateway clearing (or a cheque not banked) is paid back out of THAT
+        # account, through 2060, and waits for "Mark refund done". Cash stays immediate.
+        return_source = (
+            SaleService._return_source_payment(invoice) if (payout > 0 and payout_tender == "bank_transfer") else None
+        )
+        refund_row = None
         sc_part = credit_share + sc_extra
         ar_part = total_refund - payout
         if sc_extra > 0:
@@ -1727,8 +1755,9 @@ class SaleService:
         SaleReturn.objects.filter(pk=sale_return.pk).update(
             refund_method=(refund_method or "")[:20], store_credit_amount=sc_part)
         if payout > 0:
-            SalePayment.objects.create(
-                organisation=organisation, invoice=invoice, amount=-payout, method=payout_tender,
+            refund_row = SalePayment.objects.create(
+                organisation=organisation, invoice=invoice, amount=-payout,
+                method=return_source.method if return_source else payout_tender,
                 reference=sale_return.return_number, notes=f"Refund for {sale_return.return_number}",
                 received_by=processed_by,
                 till_session=SaleService._open_till_for(organisation, processed_by) if payout_tender == "cash" else None,
@@ -1770,7 +1799,10 @@ class SaleService:
                 lines.append((_ledger.delivery_account(organisation), delivery_refund, zero))
             if ar_part > zero:
                 lines.append((ar_acct, zero, ar_part))            # CR AR / customer
-            if payout > zero:                                     # CR Cash / Bank actually paid out
+            if payout > zero and return_source is not None:       # owed back: paid out when the provider confirms
+                from apps.accounting.foundation_accounts import customer_refunds_payable_account
+                lines.append((customer_refunds_payable_account(organisation), zero, payout))
+            elif payout > zero:                                   # CR Cash / Bank actually paid out
                 lines.append((AccountingService.tender_asset_account(organisation, payout_tender), zero, payout))
             # Reverse COGS/Inventory for the restocked portion, so the GL Inventory
             # balance stays in step with the physical stock InventoryService already restored
@@ -1798,6 +1830,24 @@ class SaleService:
             # of it does, and the caller sees why.
             logger.error("Credit note GL journal failed for %s: %s", sale_return.return_number, exc)
             raise
+
+        if payout > 0:
+            from .models import RefundAuditEntry
+            if return_source is not None:
+                _refunds.create_payouts(
+                    organisation, actor=processed_by, invoice=invoice, document_number=sale_return.return_number,
+                    rows=[{"method": return_source.method, "amount": payout, "liability": payout,
+                           "payment": refund_row, "source_payment": return_source}],
+                    reason_code="",
+                )
+            # who paid money out of a return, and whether they approved their own action
+            _refunds.audit(
+                organisation, RefundAuditEntry.Event.EXECUTED, invoice=invoice, actor=processed_by,
+                new_status="return_refund", amount=payout, method=payout_tender or "",
+                reason_note=(reason or "")[:500], document_number=sale_return.return_number,
+                self_approved=bool(processed_by is not None and _refunds.may_self_approve(processed_by, organisation)),
+                details={"return": sale_return.return_number, "pending_at_provider": return_source is not None},
+            )
 
         # Step 2 of a return that gives store credit: DR AR  CR 2050, plus the customer's ledger line.
         if sc_part > 0:
