@@ -55,8 +55,12 @@ describe('Storefront checkout uses the server quote', () => {
     await waitFor(() => expect(screen.getByTestId('quote-delivery-vat').textContent).toContain('37.50'), SLOW)
     expect(await screen.findByText('₦1,612.50', {}, SLOW)).toBeTruthy()
     // the request carries the cart and how it will be fulfilled, nothing priced by the page
+    // wait for the quote that was asked for delivery (an earlier quote may still be settling on a slow machine)
+    await waitFor(() => {
+      const last = quote.mock.calls[quote.mock.calls.length - 1]?.[1]
+      expect(last?.fulfilment).toBe('delivery')
+    }, SLOW)
     const body = quote.mock.calls[quote.mock.calls.length - 1]?.[1]
-    expect(body.fulfilment).toBe('delivery')
     expect(body.items).toEqual([{ product: 'p1', quantity: '1' }])
   }, 30000)
 
