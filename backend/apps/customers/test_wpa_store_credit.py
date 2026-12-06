@@ -23,6 +23,21 @@ from apps.tenancy.services import OrganisationService
 CUST = "/api/v1/customers/"
 
 
+
+def force_update(queryset, **fields):
+    """Change ledger rows the way only a database administrator could, to fake damage the control
+    check must catch. On PostgreSQL the add-only trigger is switched off for this one statement."""
+    from django.db import connection
+    if connection.vendor != "postgresql":
+        return queryset.update(**fields)
+    with connection.cursor() as cur:
+        cur.execute("SET LOCAL session_replication_role = replica")
+        try:
+            return queryset.update(**fields)
+        finally:
+            cur.execute("SET LOCAL session_replication_role = DEFAULT")
+
+
 class ScBase(WpaBase):
     def topup(self, amount="5000", method="cash", api=None, customer=None, **extra):
         c = customer or self.customer
@@ -435,7 +450,7 @@ class ControlCheckAndOpeningTests(ScBase):
 
     def test_a_gap_against_the_ledger_is_flagged_and_shows_in_gl_health(self):
         self.topup("5000")
-        StoreCreditMovement.objects.filter(customer=self.customer).update(amount=D("4900"))
+        force_update(StoreCreditMovement.objects.filter(customer=self.customer), amount=D("4900"))
         health, by_key = self.checks()
         self.assertFalse(by_key["customer_deposits"]["ok"])
         self.assertEqual(D(by_key["customer_deposits"]["variance"]), D("100"))
@@ -454,7 +469,7 @@ class ControlCheckAndOpeningTests(ScBase):
         self.topup("5000")
         check_store_credit_balances.apply()
         self.assertFalse(Notification.objects.filter(title__startswith="Customer deposits").exists())
-        StoreCreditMovement.objects.filter(customer=self.customer).update(amount=D("4000"))
+        force_update(StoreCreditMovement.objects.filter(customer=self.customer), amount=D("4000"))
         check_store_credit_balances.apply()
         self.assertTrue(Notification.objects.filter(recipient=self.user, title__startswith="Customer deposits").exists())
 

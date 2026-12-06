@@ -179,11 +179,11 @@ class WorksheetAgreesWithLedgerTests(Base):
     def test_apportionment_share_is_worksheet_only_and_still_reconciles(self):
         self.org.input_vat_share_percent = D("80")
         self.org.save(update_fields=["input_vat_share_percent"])
-        self.bill([{"description": "Goods", "quantity": D("1"), "unit_cost": D("1000"), "vat_amount": D("100")}],
+        self.bill([{"description": "Goods", "quantity": D("1"), "unit_cost": D("1000"), "vat_amount": D("75")}],
                   status="approved")
         v = compute_vat(self.org, *self._period())
-        self.assertEqual(v["input_vat_recoverable"], D("80.00"))
-        self.assertEqual(v["input_vat_not_apportioned"], D("20.00"))
+        self.assertEqual(v["input_vat_recoverable"], D("60.00"))
+        self.assertEqual(v["input_vat_not_apportioned"], D("15.00"))
         self.assertEqual(v["reconciliation"]["input_difference"], ZERO)
 
     def test_notes_and_flags(self):

@@ -582,6 +582,12 @@ class RefundRequest(TenantAwareModel):
                 condition=models.Q(status="pending", invoice__isnull=False, is_deleted=False),
                 name="uniq_open_refund_request_per_invoice_kind",
             ),
+            # and one open store-credit cash-out per customer (the code checks too; this is the backstop)
+            models.UniqueConstraint(
+                fields=["customer"],
+                condition=models.Q(kind="credit_cash_out", status="pending", customer__isnull=False, is_deleted=False),
+                name="uniq_open_cash_out_per_customer",
+            ),
         ]
 
     def __str__(self):

@@ -346,7 +346,13 @@ THROTTLE_EXEMPT_EMAILS = frozenset(
     if e.strip()
 )
 
+# How many proxies sit in front of the app (the AWS load balancer = 1). DRF's throttles use it to
+# pick the caller's address from the RIGHT end of X-Forwarded-For, which only our own proxy writes.
+# Without it a caller could send a made-up header and get a fresh rate-limit bucket every request.
+NUM_PROXIES = config("NUM_PROXIES", default=1, cast=int)
+
 REST_FRAMEWORK = {
+    "NUM_PROXIES": NUM_PROXIES,
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "apps.authentication.backends.VersionedJWTAuthentication",
     ],
@@ -400,6 +406,7 @@ REST_FRAMEWORK = {
         # ── Business endpoints ─────────────────────────────────────────────
         "storefront_browse": "120/minute",  # browsing a public shop
         "storefront_order": "10/minute",    # placing an order writes to the DB
+        "storefront_quote": "20/minute",    # the checkout price check (no writes, but still free work)
         "bank_resolve": "20/minute",   # BankResolveRateThrottle — Paystack proxy
         "invitation": "10/hour",       # InvitationRateThrottle — team management
         "webhook": "300/minute",       # WebhookRateThrottle — Paystack inbound events
@@ -570,6 +577,11 @@ CELERY_BEAT_SCHEDULE = {
     "check-store-credit-daily": {
         "task": "customers.check_store_credit_balances",
         "schedule": crontab(hour=0, minute=30),
+    },
+    # Delete saved answers to retried requests (idempotency records) that expired, daily at 00:40
+    "purge-expired-idempotency-records-daily": {
+        "task": "core.purge_expired_idempotency_records",
+        "schedule": crontab(hour=0, minute=40),
     },
     # Generate recurring invoices daily at 00:10
     "generate-recurring-invoices-daily": {

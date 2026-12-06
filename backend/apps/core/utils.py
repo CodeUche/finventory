@@ -52,9 +52,31 @@ def safe_divide(numerator: Any, denominator: Any, default: Any = Decimal("0")) -
 
 
 def get_client_ip(request) -> str:
-    """Extract the real client IP, respecting X-Forwarded-For (behind proxies)."""
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        # Take the first IP (client IP), ignore proxy chain
-        return x_forwarded_for.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+    """The caller's address behind our proxies.
+
+    X-Forwarded-For is a list the CALLER can start with anything; only the entries our own
+    proxies add (at the right-hand end) can be trusted. settings.NUM_PROXIES says how many of
+    those there are (1 = the load balancer), and we take the address that many places from the
+    right. With 0 proxies the header is ignored. Same rule DRF's throttles use."""
+    from django.conf import settings
+    remote = request.META.get("REMOTE_ADDR", "")
+    xff = request.META.get("HTTP_X_FORWARDED_FOR")
+    num = getattr(settings, "NUM_PROXIES", 1)
+    if not xff or not num:
+        return remote
+    addrs = [a.strip() for a in xff.split(",") if a.strip()]
+    if not addrs:
+        return remote
+    return addrs[-min(num, len(addrs))]
+
+
+def clean_uuid_param(value, field="id"):
+    """A query-string or body id as a canonical UUID string, or a 400 saying which field is wrong.
+    A text id reaching the database as a UUID would be a 500."""
+    import uuid
+
+    from rest_framework.exceptions import ValidationError
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, AttributeError, TypeError):
+        raise ValidationError({field: "That is not a valid id."})

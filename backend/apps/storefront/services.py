@@ -31,6 +31,10 @@ class StorefrontError(Exception):
     """A problem the customer should see, phrased for them."""
 
 
+class StorefrontBadInput(StorefrontError):
+    """The cart itself is not something we can price (a 400, not a 422)."""
+
+
 class StorefrontService:
     @staticmethod
     def resolve(slug: str) -> Storefront:
@@ -99,18 +103,8 @@ class StorefrontService:
         if not shop.accepts_orders:
             raise StorefrontError("This shop is not taking orders right now.")
 
-        wanted = {line["product_id"]: line["quantity"] for line in data["items"]}
-        products = {
-            str(p.id): p for p in Product.objects.filter(
-                organisation=shop.organisation, id__in=list(wanted), is_active=True,
-                is_published=True,
-            )
-        }
-        # Anything not in the published catalogue is refused outright rather
-        # than silently dropped, so the customer's total is never a surprise.
-        missing = [pid for pid in wanted if pid not in products]
-        if missing:
-            raise StorefrontError("Some items are no longer available. Please refresh and try again.")
+        products = StorefrontService._load_products(shop, data)
+        fulfilment_wanted = data.get("fulfilment", StorefrontOrder.Fulfilment.PICKUP)
 
         table = None
         if data.get("table_code"):
@@ -121,13 +115,16 @@ class StorefrontService:
             ).first()
             if table is None:
                 raise StorefrontError("That table code is not recognised.")
+        fulfilment = StorefrontOrder.Fulfilment.TABLE if table else fulfilment_wanted
+
+        # The figures come from ONE function shared with quote(), so they cannot drift apart.
+        priced = StorefrontService._price_cart(shop, data["items"], products, fulfilment)
 
         order = StorefrontOrder.objects.create(
             organisation=shop.organisation,
             storefront=shop,
             reference=StorefrontService._reference(),
-            fulfilment=(StorefrontOrder.Fulfilment.TABLE if table
-                        else data.get("fulfilment", StorefrontOrder.Fulfilment.PICKUP)),
+            fulfilment=fulfilment,
             customer_name=data["customer_name"].strip(),
             customer_phone=data["customer_phone"].strip(),
             customer_email=(data.get("customer_email") or "").strip(),
@@ -135,26 +132,71 @@ class StorefrontService:
             note=(data.get("note") or "").strip(),
             table=table,
         )
+        for line in priced["lines"]:
+            StorefrontOrderItem.objects.create(
+                organisation=shop.organisation, order=order, product=line["product"],
+                product_name=line["product"].name, quantity=line["quantity"],
+                unit_price=line["unit_price"], line_total=line["line_total"],
+                net_unit_price=line["net_price"], tax_rate=line["rate"], vat_amount=line["vat"],
+            )
+
+        order.subtotal = priced["subtotal"]
+        order.delivery_fee = priced["delivery_fee"]
+        order.delivery_vat = priced["delivery_vat"]
+        order.total = priced["total"]
+        order.save(update_fields=["subtotal", "delivery_fee", "delivery_vat", "total", "updated_at"])
+        return order
+
+    @staticmethod
+    def _load_products(shop: Storefront, data: dict) -> dict:
+        """The published products the cart names, read from this shop's own catalogue only."""
+        from apps.inventory.models import Product
+
+        if not shop.accepts_orders:
+            raise StorefrontError("This shop is not taking orders right now.")
+        wanted = {line["product_id"] for line in data["items"]}
+        products = {
+            str(p.id): p for p in Product.objects.filter(
+                organisation=shop.organisation, id__in=list(wanted), is_active=True,
+                is_published=True,
+            ).select_related("tax_class")
+        }
+        # Anything not in the published catalogue is refused outright rather
+        # than silently dropped, so the customer's total is never a surprise.
+        if any(pid not in products for pid in wanted):
+            raise StorefrontError("Some items are no longer available. Please refresh and try again.")
+        return products
+
+    @staticmethod
+    def _price_cart(shop: Storefront, items: list, products: dict, fulfilment) -> dict:
+        """The money for a cart. Pure: reads, never writes. place_order() saves what this returns
+        and quote() returns it, so the price check and the order are one calculation."""
+        wanted = {}
+        for line in items:                      # a product named twice is one line (last quantity wins, as before)
+            wanted[line["product_id"]] = line["quantity"]
 
         subtotal = ZERO
         basis = []          # [(line value before VAT, VAT rate)] for the delivery VAT, as the invoice will see it
+        lines = []
+        vat_included = ZERO
         for product_id, quantity in wanted.items():
             product = products[product_id]
             net_price = Decimal(str(product.selling_price or 0))
             rate = SaleService.default_tax_rate(product)
             line_net = round_money(Decimal(str(quantity)) * net_price)
+            if net_price > 0 and line_net <= 0:
+                raise StorefrontBadInput("That quantity is too small to price. Please order a little more.")
             # What the customer pays, VAT included, worked out by the SAME
             # function the invoice uses, so the shop and the invoice cannot
             # disagree (NTA 2025 values the price paid as including the VAT).
             vat, line_total = SaleService.apply_tax(product, line_net, rate)
-            StorefrontOrderItem.objects.create(
-                organisation=shop.organisation, order=order, product=product,
-                product_name=product.name, quantity=quantity,
-                unit_price=round_money(line_total / Decimal(str(quantity)), 4) if quantity else line_total,
-                line_total=line_total,
-                net_unit_price=net_price, tax_rate=rate, vat_amount=vat,
-            )
+            lines.append({
+                "product": product, "quantity": quantity, "net_price": net_price, "rate": rate,
+                "vat": vat, "line_total": line_total,
+                "unit_price": round_money(line_total / Decimal(str(quantity)), 4) if quantity else line_total,
+            })
             subtotal += line_total
+            vat_included += vat
             basis.append((line_net, rate))
 
         if shop.minimum_order and subtotal < Decimal(str(shop.minimum_order)):
@@ -165,10 +207,10 @@ class StorefrontService:
         # Delivery fee: a flat charge, waived once the free-delivery threshold
         # is met (if the merchant set one). Never applies to pickup or table
         # service — only an actual delivery has anything to charge for.
-        # order.fulfilment already accounts for a table code overriding the
+        # fulfilment already accounts for a table code overriding the
         # requested fulfilment (see above).
         delivery_fee = ZERO
-        if order.fulfilment == StorefrontOrder.Fulfilment.DELIVERY and shop.fixed_delivery_charge:
+        if fulfilment == StorefrontOrder.Fulfilment.DELIVERY and shop.fixed_delivery_charge:
             charge = Decimal(str(shop.fixed_delivery_charge))
             threshold = shop.free_delivery_threshold
             if threshold is None or subtotal < Decimal(str(threshold)):
@@ -179,12 +221,11 @@ class StorefrontService:
         # and the invoice raised from it carry one figure.
         delivery_vat = StorefrontService._delivery_vat(delivery_fee, basis)
 
-        order.subtotal = subtotal
-        order.delivery_fee = delivery_fee
-        order.delivery_vat = delivery_vat
-        order.total = subtotal + delivery_fee + delivery_vat
-        order.save(update_fields=["subtotal", "delivery_fee", "delivery_vat", "total", "updated_at"])
-        return order
+        total = subtotal + delivery_fee + delivery_vat
+        return {
+            "lines": lines, "subtotal": subtotal, "delivery_fee": delivery_fee,
+            "delivery_vat": delivery_vat, "total": total, "vat_included": vat_included,
+        }
 
     @staticmethod
     def _delivery_vat(delivery_fee, basis) -> Decimal:
@@ -203,21 +244,17 @@ class StorefrontService:
         return max(order.total - order.subtotal, ZERO)
 
     @staticmethod
-    @transaction.atomic
     def quote(shop: Storefront, data: dict) -> dict:
-        """What an order would cost, worked out by the SAME code as place_order(), without keeping it.
+        """What an order would cost, worked out by the SAME function place_order() uses.
 
-        The checkout page shows these figures instead of adding its own up, so the total the
-        customer sees before ordering is the total of the order and of the invoice. Nothing is
-        saved: the transaction is rolled back."""
-        order = StorefrontService.place_order(shop, {**data, "customer_name": data.get("customer_name") or "Quote",
-                                                     "customer_phone": data.get("customer_phone") or "0"})
-        out = {
-            "subtotal": order.subtotal, "delivery_fee": order.delivery_fee, "delivery_vat": order.delivery_vat,
-            "total": order.total, "vat_included": sum((i.vat_amount for i in order.items.all()), ZERO),
-        }
-        transaction.set_rollback(True)
-        return out
+        Pure: no database writes at all (it used to place a whole order and roll it back, which
+        made every price check a write on the open internet). The checkout page shows these
+        figures instead of adding its own up, so the total the customer sees before ordering is
+        the total of the order and of the invoice."""
+        products = StorefrontService._load_products(shop, data)
+        priced = StorefrontService._price_cart(
+            shop, data["items"], products, data.get("fulfilment", StorefrontOrder.Fulfilment.PICKUP))
+        return {k: priced[k] for k in ("subtotal", "delivery_fee", "delivery_vat", "total", "vat_included")}
 
     # ── Merchant side ───────────────────────────────────────────────────────
     @staticmethod

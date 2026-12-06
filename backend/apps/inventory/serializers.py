@@ -443,7 +443,33 @@ class StockAdjustmentSerializer(serializers.Serializer):
             raise serializers.ValidationError("The file is too large (10 MB at most).")
         if not f.name.lower().endswith(ATTACHMENT_EXTENSIONS):
             raise serializers.ValidationError("Attach a PDF or a photo (PNG, JPG).")
+        # The shared upload check: real PDF/image bytes, not just a file name that says so.
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from apps.core.validators import validate_file_upload
+        try:
+            validate_file_upload(f)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
         return f
+
+
+class StockWriteOffRequestSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+    requested_by_email = serializers.CharField(source="requested_by.email", read_only=True, default="")
+    decided_by_email = serializers.CharField(source="decided_by.email", read_only=True, default="")
+    has_attachment = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import StockWriteOffRequest as _M
+        model = _M
+        fields = ["id", "status", "product", "product_name", "warehouse", "warehouse_name", "quantity", "reason",
+                  "reason_code", "requested_by_email", "decided_by_email", "decided_at", "decision_note",
+                  "movement", "has_attachment", "created_at"]
+        read_only_fields = fields
+
+    def get_has_attachment(self, obj) -> bool:
+        return bool(obj.attachment)
 
 
 class StockTransferSerializer(serializers.Serializer):

@@ -36,9 +36,12 @@ def _dec(value, field, required=False):
             raise ValidationError({field: "This field is required."})
         return None
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
     except (InvalidOperation, ValueError):
         raise ValidationError({field: "Enter a number."})
+    if not number.is_finite():          # NaN and Infinity are not amounts
+        raise ValidationError({field: "Enter a number."})
+    return number
 
 
 def settlement_row(s):

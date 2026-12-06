@@ -57,6 +57,10 @@ class BillService:
                     defaults={'is_income': False},
                 )
                 cat_id = cat.id
+            if item.get('vat_amount') is not None and item.get('vat_typed', True):
+                from apps.tax.input_vat import check_typed_vat
+                check_typed_vat(organisation, item['vat_amount'], line, item.get('vat_excess_reason', ''),
+                                user=getattr(bill, 'created_by', None), where='bill', object_id=bill.id)
             BillItem.objects.create(
                 organisation=organisation,
                 bill=bill,

@@ -256,6 +256,17 @@ class InventoryService:
         )
 
     @staticmethod
+    def check_casualty_input(quantity, reason, attachment):
+        """The rules a casualty write-off must meet before anyone is asked to approve it."""
+        from . import stock_reasons
+        if quantity >= 0:
+            raise ValueError("A fire, theft or flood loss takes stock away: enter a negative quantity.")
+        if len((reason or "").strip()) < stock_reasons.CASUALTY_NOTE_MIN_CHARS:
+            raise ValueError("Write a short note saying what happened (at least 10 characters).")
+        if attachment is None:
+            raise ValueError("Attach the police, fire or insurance report (a clear photo is fine).")
+
+    @staticmethod
     @transaction.atomic
     def adjust_stock(organisation, product, warehouse, quantity, reason, created_by,
                      reason_code="", approved_by=None, attachment=None):
@@ -271,12 +282,7 @@ class InventoryService:
         if reason_code and reason_code not in stock_reasons.ALL_REASONS:
             raise ValueError("Pick one of the listed reasons.")
         if stock_reasons.is_casualty(reason_code):
-            if quantity >= 0:
-                raise ValueError("A fire, theft or flood loss takes stock away: enter a negative quantity.")
-            if len((reason or "").strip()) < stock_reasons.CASUALTY_NOTE_MIN_CHARS:
-                raise ValueError("Write a short note saying what happened (at least 10 characters).")
-            if attachment is None:
-                raise ValueError("Attach the police, fire or insurance report (a clear photo is fine).")
+            InventoryService.check_casualty_input(quantity, reason, attachment)
             if approved_by is None:
                 raise ValueError("A casualty write-off needs a manager's approval.")
         movement_type = (

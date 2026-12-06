@@ -30,6 +30,7 @@ from rest_framework.response import Response
 from apps.accounting.exceptions import GLAccountNotConfigured, PeriodLockedError
 from apps.core.mixins import TenantFilterMixin
 from apps.core.permissions import IsAccountant, IsManager, IsStaff, requires_module
+from apps.core.utils import clean_uuid_param
 
 from . import cash_handling, rules, withholding
 from .cash_models import BankDeposit, SaleWithholding
@@ -49,9 +50,12 @@ def _dec(value, field, required=False):
             raise ValidationError({field: "This field is required."})
         return None
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
     except (InvalidOperation, ValueError):
         raise ValidationError({field: "Enter a number."})
+    if not number.is_finite():          # NaN and Infinity are not amounts
+        raise ValidationError({field: "Enter a number."})
+    return number
 
 
 def _date(value, field):
@@ -65,6 +69,8 @@ def _date(value, field):
 
 def _refuse(exc):
     """A refusal we wrote is shown to the person; anything else gets a generic line."""
+    if isinstance(exc, ValidationError):         # a bad request field: let DRF answer 400 for it
+        raise exc
     if isinstance(exc, (ValueError, DjangoValidationError, PeriodLockedError, GLAccountNotConfigured)):
         msg = exc.messages[0] if isinstance(exc, DjangoValidationError) else str(exc)
         return Response({"error": msg}, status=422)
@@ -132,8 +138,9 @@ class WithholdingViewSet(TenantFilterMixin, viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="proposal")
     def proposal(self, request):
         org = self._get_organisation()
-        invoice = Invoice.objects.filter(organisation=org, id=request.query_params.get("invoice")).first() \
-            if request.query_params.get("invoice") else None
+        invoice_id = request.query_params.get("invoice")
+        invoice = Invoice.objects.filter(organisation=org, id=clean_uuid_param(invoice_id, "invoice")).first() \
+            if invoice_id else None
         if invoice is None:
             return Response({"error": "Invoice not found."}, status=404)
         amount = _dec(request.query_params.get("amount"), "amount", required=True)

@@ -10,7 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.mixins import TenantFilterMixin
-from apps.core.permissions import IsManager, IsManagerOrSuperuser, IsStaff
+from apps.core.permissions import IsManager, IsManagerOrSuperuser, IsOwnerOrAdmin, IsStaff
 from apps.core.permissions import RegisterSellingRead, requires_module
 # The owner's per-person ticks, enforced server-side (H-2). Mirrors
 # useModuleAccess.ts: owners and admins bypass; for everyone else no
@@ -18,7 +18,9 @@ from apps.core.permissions import RegisterSellingRead, requires_module
 _ModAccess_inventory = requires_module("inventory")
 
 
-from .models import Batch, Category, ComboComponent, Product, ProductImage, StockItem, StockMovement, Warehouse
+from .models import (
+    Batch, Category, ComboComponent, Product, ProductImage, StockItem, StockMovement, StockWriteOffRequest, Warehouse,
+)
 from .serializers import (
     BatchSerializer,
     CategorySerializer,
@@ -29,6 +31,7 @@ from .serializers import (
     StockItemSerializer,
     StockMovementSerializer,
     StockTransferSerializer,
+    StockWriteOffRequestSerializer,
     WarehouseSerializer,
 )
 from .services import InventoryService
@@ -983,6 +986,67 @@ class StockItemViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _file_response(field):
+    """Stream a stored file as a download, or 404 when there is none."""
+    import mimetypes
+    import os
+
+    from django.http import FileResponse, Http404
+    if not field:
+        raise Http404("No file.")
+    try:
+        handle = field.open("rb")
+    except (FileNotFoundError, ValueError, OSError):
+        raise Http404("No file.")
+    name = os.path.basename(field.name)
+    resp = FileResponse(handle, content_type=mimetypes.guess_type(name)[0] or "application/octet-stream")
+    resp["Content-Disposition"] = f'attachment; filename="{name}"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+class StockWriteOffRequestViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
+    """Casualty write-offs waiting for a second person (see apps.inventory.writeoffs)."""
+
+    serializer_class = StockWriteOffRequestSerializer
+    permission_classes = [IsAuthenticated, IsManager, _ModAccess_inventory]
+    filterset_fields = ["status"]
+
+    def get_queryset(self):
+        return (StockWriteOffRequest.objects.filter(organisation=self._get_organisation())
+                .select_related("product", "warehouse", "requested_by", "decided_by"))
+
+    @action(detail=True, methods=["get"], url_path="attachment")
+    def attachment(self, request, pk=None):
+        return _file_response(self.get_object().attachment)
+
+    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsOwnerOrAdmin, _ModAccess_inventory])
+    def approve(self, request, pk=None):
+        from . import writeoffs
+        org = self._get_organisation()
+        try:
+            req = writeoffs.approve(pk, org, request.user, request=request)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=422)
+        if req is None:
+            return Response({"error": "Not found."}, status=404)
+        data = dict(StockWriteOffRequestSerializer(req).data)
+        data["movement_id"] = str(req.movement_id)
+        return Response(data)
+
+    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsOwnerOrAdmin, _ModAccess_inventory])
+    def reject(self, request, pk=None):
+        from . import writeoffs
+        org = self._get_organisation()
+        try:
+            req = writeoffs.reject(pk, org, request.user, request.data.get("note", ""), request=request)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=422)
+        if req is None:
+            return Response({"error": "Not found."}, status=404)
+        return Response(StockWriteOffRequestSerializer(req).data)
+
+
 class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """
     Ledger of all stock movements.
@@ -1028,17 +1092,32 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             return Response({"error": "Product or warehouse not found."}, status=404)
 
         try:
-            movement = InventoryService.adjust_stock(
-                organisation=org,
-                product=product,
-                warehouse=warehouse,
-                quantity=d["quantity"],
-                reason=d["reason"],
-                created_by=request.user,
-                reason_code=d.get("reason_code", ""),
-                approved_by=request.user,
-                attachment=d.get("attachment"),
-            )
+            from . import stock_reasons, writeoffs
+            if stock_reasons.is_casualty((d.get("reason_code") or "").strip()):
+                # A casualty write-off needs a second person unless the owner raises it (F6).
+                outcome, obj = writeoffs.submit(
+                    org, request.user, product=product, warehouse=warehouse, quantity=d["quantity"],
+                    reason=d["reason"], reason_code=d["reason_code"].strip(), attachment=d.get("attachment"),
+                    request=request)
+                if outcome == "pending":
+                    return Response({
+                        "id": str(obj.id), "status": "pending",
+                        "message": "Saved. An owner or admin other than you must approve this write-off "
+                                   "before the stock is taken off.",
+                    }, status=202)
+                movement = obj
+            else:
+                movement = InventoryService.adjust_stock(
+                    organisation=org,
+                    product=product,
+                    warehouse=warehouse,
+                    quantity=d["quantity"],
+                    reason=d["reason"],
+                    created_by=request.user,
+                    reason_code=d.get("reason_code", ""),
+                    approved_by=request.user,
+                    attachment=d.get("attachment"),
+                )
             data = dict(StockMovementSerializer(movement).data)
             try:
                 warning = InventoryService.shrinkage_warning(org)
@@ -1049,6 +1128,14 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             return Response(data, status=201)
         except ValueError as e:
             return Response({"error": str(e)}, status=422)
+
+    @action(detail=True, methods=["get"], url_path="attachment",
+            permission_classes=[IsAuthenticated, IsManager, _ModAccess_inventory])
+    def attachment(self, request, pk=None):
+        """GET .../movements/<id>/attachment/ - the supporting report of a write-off. Only the
+        organisation that owns the movement can fetch it (the lookup is org-scoped)."""
+        movement = self.get_object()
+        return _file_response(movement.attachment)
 
     @action(
         detail=False,

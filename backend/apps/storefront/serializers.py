@@ -98,21 +98,42 @@ class PublicOrderSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+MIN_QUANTITY = Decimal("0.001")
+MAX_QUANTITY = Decimal("10000")
+MAX_QUANTITY_DECIMALS = 3
+
+
 def clean_cart_items(value):
+    """One cart line = a product id and a sensible quantity.
+
+    Quantity must be a real, finite number (not NaN or Infinity), at least 0.001, at most
+    10,000, with no more than 3 decimal places. Anything else is a 400 here, so odd values
+    never reach the money maths."""
+    import uuid
     cleaned = []
     for raw in value:
         product_id = raw.get("product") or raw.get("product_id")
         if not product_id:
             raise serializers.ValidationError("Every line needs a product.")
         try:
-            quantity = Decimal(str(raw.get("quantity", 1)))
+            product_id = str(uuid.UUID(str(product_id)))
+        except (ValueError, AttributeError):
+            raise serializers.ValidationError("One of the items is not a valid product.")
+        try:
+            quantity = Decimal(str(raw.get("quantity", 1)).strip())
         except Exception:
+            raise serializers.ValidationError("Quantity must be a number.")
+        if not quantity.is_finite():
             raise serializers.ValidationError("Quantity must be a number.")
         if quantity <= 0:
             raise serializers.ValidationError("Quantity must be more than zero.")
-        if quantity > Decimal("10000"):
+        if quantity < MIN_QUANTITY:
+            raise serializers.ValidationError("That quantity is too small.")
+        if quantity > MAX_QUANTITY:
             raise serializers.ValidationError("That quantity is not possible.")
-        cleaned.append({"product_id": str(product_id), "quantity": quantity})
+        if quantity.normalize().as_tuple().exponent < -MAX_QUANTITY_DECIMALS:
+            raise serializers.ValidationError("Quantity can have at most 3 decimal places.")
+        cleaned.append({"product_id": product_id, "quantity": quantity})
     return cleaned
 
 
