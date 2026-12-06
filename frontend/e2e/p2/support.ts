@@ -122,6 +122,7 @@ export class Tracker {
   }
 }
 
+/* eslint-disable react-hooks/rules-of-hooks -- Playwright's `use` fixture callback is not a React hook */
 /** The fixtures: CORS on, service worker off, theme set, page errors collected. */
 export const test = base.extend<{ errors: string[]; theme: 'light' | 'dark' }>({
   theme: ['light', { option: true }],
@@ -129,12 +130,13 @@ export const test = base.extend<{ errors: string[]; theme: 'light' | 'dark' }>({
     await allowCors(context)
     await context.addInitScript((t) => {
       try { localStorage.setItem('finventory-theme', t) } catch { /* private mode */ }
-      ;(window as any).__prints = 0
-      window.print = () => { (window as any).__prints++ }
+      const w = window as unknown as { __prints: number }
+      w.__prints = 0
+      window.print = () => { w.__prints++ }
       // The receipt prints from a hidden iframe (lib/receipt.ts), not window.print,
       // so count those frames: one per receipt handed to the printer.
       new MutationObserver((muts) => {
-        for (const m of muts) m.addedNodes.forEach((n) => { if ((n as Element).tagName === 'IFRAME') (window as any).__prints++ })
+        for (const m of muts) m.addedNodes.forEach((n) => { if ((n as Element).tagName === 'IFRAME') w.__prints++ })
       }).observe(document, { childList: true, subtree: true })
     }, theme)
     await use(context)
@@ -145,6 +147,7 @@ export const test = base.extend<{ errors: string[]; theme: 'light' | 'dark' }>({
     await use(errs)
   },
 })
+/* eslint-enable react-hooks/rules-of-hooks */
 export { expect }
 
 /** The page the money gets entered on. One place to change if the merge renames things. */
@@ -196,7 +199,7 @@ export async function pickCustomer(page: Page, query: string) {
  * ("Item discounts", "VAT", ...) reads that row of the summary.
  */
 export async function money(page: Page, label: string): Promise<number> {
-  const num = (t: string) => parseFloat(t.replace(/[^0-9.\-]/g, ''))
+  const num = (t: string) => parseFloat(t.replace(/[^0-9.-]/g, ''))
   if (label === 'Grand Total') {
     const g = page.locator(NS.grand)
     await expect(g).toBeVisible()

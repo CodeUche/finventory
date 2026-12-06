@@ -12,7 +12,7 @@ import toast from 'react-hot-toast'
 import { billApi, supplierApi, taxApi, whtScheduleApi, bypassNextGets } from '@/services/api'
 import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { NOT_CLAIMABLE_REASONS, NO_VAT_REASONS, supplierVatWarning } from '@/lib/purchaseTax'
-import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
+import { formatCurrency, formatDate, normalizeAmountStr, stripCommas, apiErrorMessage } from '@/lib/utils'
 import { EXPENSE_CATEGORIES } from '@/lib/categories'
 import AmountInput from '@/components/AmountInput'
 import type { Bill } from '@/types'
@@ -316,7 +316,7 @@ export default function BillsPage() {
   const handleVoid = async (id: string) => {
     if (!(await confirmDialog('Void this bill?'))) return
     try { await billApi.void(id); toast.success('Bill voided'); load() }
-    catch { toast.error('Failed to void bill') }
+    catch (e) { toast.error(apiErrorMessage(e, 'Failed to void bill')) }
   }
 
   const handlePay = async () => {

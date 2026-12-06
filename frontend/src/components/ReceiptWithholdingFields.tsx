@@ -142,7 +142,7 @@ export default function ReceiptWithholdingFields({
       ...(tin ? { wht_payer_tin: tin } : {}),
       ...(cert ? { wht_certificate_reference: cert } : {}),
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [open, entered, rateId, percent, paymentType, payeeUsed, tin, cert])
 
   if (!online) {

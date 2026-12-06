@@ -252,6 +252,7 @@ class ProfitAndLossView(BaseDateRangeView):
                 ["Sales (excl. VAT)", rev.get("sales_excl_vat", 0)],
                 ["Less: Sales Returns", rev.get("returns", 0)],
                 ["Net Sales", rev.get("gross_sales", 0)],
+                ["   of which delivery income", rev.get("delivery_income", 0)],
                 ["VAT Collected (owed, not income)", rev.get("tax_collected", 0)],
                 ["Discounts Given", rev.get("discounts", 0)],
                 *([["Cost of goods sold", d["cost_of_sales_breakdown"]["cost_of_goods_sold"]],

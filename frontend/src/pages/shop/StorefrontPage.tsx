@@ -109,7 +109,7 @@ export default function StorefrontPage() {
       }).then(({ data }) => { if (!cancelled) setQuote(data) }).catch(() => { if (!cancelled) setQuote(null) })
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [slug, cartKey])
   const deliveryFee = quote ? Number(quote.delivery_fee) : 0
   const deliveryVat = quote ? Number(quote.delivery_vat) : 0

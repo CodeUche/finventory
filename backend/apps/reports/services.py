@@ -117,10 +117,11 @@ def _ledger_pnl(organisation, date_from, date_to):
         for r in rev_entries:
             reversal_of[r.id] = next((v for k, v in origs.items() if str(k) == r.source_ref), "")
 
-    out = {"sales": Z, "returns": Z, "other_income": Z, "cogs": Z, "shrinkage": Z, "casualty": Z,
+    out = {"sales": Z, "returns": Z, "delivery_income": Z, "other_income": Z, "cogs": Z, "shrinkage": Z, "casualty": Z,
            "expenses": {g: Z for g in PNL_LEDGER_SOURCES}}
     out["expenses"]["other_postings"] = Z
     casualty_id = _casualty_account_id(organisation)
+    delivery_id = _delivery_income_account_id(organisation)
     rows = lines.filter(account__account_type__in=[
         AccountType.REVENUE, AccountType.EXPENSE, AccountType.COST_OF_GOODS,
     ]).values("journal_entry_id", "journal_entry__source_type", "account__account_type", "account_id").annotate(
@@ -137,8 +138,12 @@ def _ledger_pnl(organisation, date_from, date_to):
             elif src in PNL_SALE_RETURN_SOURCES:
                 out["returns"] += d - c
                 out["sales"] += c - d
+                if r["account_id"] == delivery_id:
+                    out["delivery_income"] += c - d
             else:
                 out["sales"] += c - d
+                if r["account_id"] == delivery_id:
+                    out["delivery_income"] += c - d
         elif kind == AccountType.COST_OF_GOODS:
             if group_of.get(src) == "stock_adjustments":
                 # stock losses and gains post to Inventory Shrinkage (5100, a cost-of-goods account).
@@ -154,6 +159,13 @@ def _ledger_pnl(organisation, date_from, date_to):
         else:
             out["expenses"][group_of.get(src, "other_postings")] += d - c
     return out
+
+
+def _delivery_income_account_id(organisation):
+    """Id of the organisation's mapped Delivery Income account (4090 by default), or None."""
+    from apps.accounting.models import AccountMapping
+    return AccountMapping.objects.filter(organisation=organisation).values_list(
+        "shipping_income_account_id", flat=True).first()
 
 
 def _casualty_account_id(organisation):
@@ -462,6 +474,9 @@ class ReportService:
                 "gross_sales": total_revenue,
                 "sales_excl_vat": sales_excl_vat,
                 "returns": returns,
+                # Part of net sales (not added on top): the delivery charge, before its VAT, net of any
+                # delivery refunded on a return. Same figure as the Delivery Income account in the ledger.
+                "delivery_income": led["delivery_income"],
                 "tax_collected": _output_vat_collected(organisation, date_from, date_to),
                 "discounts": discounts,
             },

@@ -12,6 +12,7 @@ const salesApi = vi.hoisted(() => ({
   markRefundDone: vi.fn(),
   markRefundFailed: vi.fn(),
   refundDeposit: vi.fn(),
+  invoice: vi.fn(),
 }))
 const customerApi = vi.hoisted(() => ({
   storeCredit: vi.fn(),
@@ -248,5 +249,20 @@ describe('receipt and keys', () => {
     expect(isNeverQueued('/sales/invoices/abc/refund_deposit/')).toBe(true)
     expect(isNeverQueued('/bills/abc/void/')).toBe(false)
     expect(isNeverQueued('/sales/invoices/')).toBe(false)
+  })
+})
+
+
+describe('refund wording while the provider has not paid yet', () => {
+  it('an approved gateway refund says it is recorded and pending, not done', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn> }
+    toast.success.mockClear()
+    salesApi.approveRefund.mockResolvedValue({ data: {} })
+    salesApi.invoice.mockResolvedValue({ data: { refund_payouts: [{ id: 'p1', status: 'pending' }] } })
+    const onChanged = vi.fn()
+    render(<InvoiceRefundPanel invoice={{ ...baseInvoice, pending_refund_request: { ...pendingReq, kind: 'deposit_refund' } }} canDecide isOwner userId="own-1" canEdit onChanged={onChanged} />)
+    fireEvent.click(screen.getByText('Approve'))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(toast.success).toHaveBeenCalledWith('Refund recorded, pending at provider')
   })
 })

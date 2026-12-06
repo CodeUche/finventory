@@ -54,7 +54,7 @@ const ADVANCED_TABS: Tab[] = ['income', 'tools', 'excise', 'wht', 'vat_itc', 'co
 const PRO_LOCKED_TABS: Tab[] = ['wht', 'excise', 'vat_itc', 'capital', 'deferred', 'tp', 'filing']
 
 export default function TaxPage() {
-  const { planTaxEngine, planName, user } = useAuthStore()
+  const { planTaxEngine, planName, user, memberRole } = useAuthStore()
   // vat_only = Starter plan; null = superuser / no restriction
   const vatOnly = !user?.is_superuser && (planTaxEngine === 'vat_only' || planTaxEngine === 'basic')
   // professional plan: Income Tax available, but WHT / Excise / Filing locked
@@ -237,6 +237,8 @@ export default function TaxPage() {
   }
 
   const loadConfigs = async () => {
+    // Tax settings are owner/admin only on the server; others would only get a 403.
+    if (!(user?.is_superuser || memberRole === 'owner' || memberRole === 'admin')) { setConfigs([]); setLoadingConfigs(false); return }
     setLoadingConfigs(true)
     try {
       const { data } = await taxApi.configs()

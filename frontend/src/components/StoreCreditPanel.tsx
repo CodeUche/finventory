@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Wallet, Plus, Printer, X, Loader2, Banknote } from 'lucide-react'
 import { customerApi } from '@/services/api'
-import { formatCurrency, formatDate, stripCommas } from '@/lib/utils'
+import { formatCurrency, formatDate, stripCommas, apiErrorMessage } from '@/lib/utils'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { useEscapeLayer } from '@/lib/escapeStack'
@@ -35,10 +35,8 @@ interface Props {
   onChanged?: () => void
 }
 
-const apiError = (e: any, fallback: string) => {
-  const m = e?.response?.data?.error
-  return typeof m === 'string' ? m : fallback
-}
+// The server's own words (error or detail) win over our generic text.
+const apiError = (e: unknown, fallback: string) => apiErrorMessage(e, fallback)
 const todayStr = () => new Date().toISOString().split('T')[0]
 
 /** Top-up validation in plain words (the server checks the same things). Returns null when fine. */

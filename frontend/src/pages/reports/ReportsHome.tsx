@@ -78,7 +78,7 @@ function useHomeFigures(period: PeriodValue, catalogKeys: ReadonlySet<string>, r
       setLoading(false)
     })
     return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `period` is covered by periodKey
+     
   }, [ready, periodKey, wantPnl, wantAr, wantAp, wantVat, wantCash])
 
   return { figures, loading }
