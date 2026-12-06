@@ -12,4 +12,4 @@ Editing this file before a release is the difference between a user seeing
 
 ---
 
-General Reports now opens with simple questions, such as who owes me and where is my cash, with your key figures on top. The menu is tidier, with a smaller sign-out area you can fold away. Messages and notifications are easier to read, and every report is still here.
+Refunds, voids and store credit are safer: a second person approves money going back, and card refunds show as pending until the provider confirms. Delivery charges now carry VAT with the goods, and the total is the same on every screen. Purchases handle VAT you cannot claim and goods received before the invoice, and withholding tax is worked out before VAT. Cheques wait in undeposited funds until they are banked.
