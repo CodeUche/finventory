@@ -10,7 +10,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.core.permissions import IsOwnerOrAdmin
+from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
+from apps.core.tenant_context import bound_to
 
 from .models import IntegrationProduct, PaymentHistory, Plan, Subscription
 from .payment_engine import PaymentEngine
@@ -488,6 +489,12 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
             org = _resolve_org_for_user_raw(request.user, org_id_hint)
         if org is None:
             return Response({"error": "No organisation context found."}, status=400)
+
+        # Choosing the plan is an owner/admin decision for that business.
+        with bound_to(org.id):
+            allowed = request.user.is_superuser or has_minimum_role(request.user, org, "admin")
+        if not allowed:
+            return Response({"error": "Only an owner or admin can choose the plan."}, status=403)
 
         try:
             plan = Plan.objects.get(id=plan_id, is_active=True)

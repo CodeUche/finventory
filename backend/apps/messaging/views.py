@@ -296,6 +296,9 @@ class MessageAttachmentDownloadView(APIView):
         if not permission.has_permission(request, self):
             raise Http404()
         permission.has_object_permission(request, self, attachment)
+        # The caller was checked against one business; the file must be its own.
+        if attachment.organisation_id != request.messaging_membership.organisation_id:
+            raise Http404()
 
         if not attachment.file:
             raise Http404()

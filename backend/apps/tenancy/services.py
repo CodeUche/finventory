@@ -537,6 +537,11 @@ class OrganisationService:
                 "joined_at": timezone.now(),
             },
         )
+        # An invitation never changes the owner of a business.
+        if not created and membership.role == Membership.Role.OWNER:
+            invitation.is_consumed = True
+            invitation.save(update_fields=["is_consumed"])
+            return membership
         if not created:
             # `role`, not `invitation.role` — the reactivation path has to
             # honour the owner guard above too, or rejoining an org is a way
