@@ -10,9 +10,12 @@ Two clearly separated halves:
 """
 
 import logging
+import secrets
 
+from django.db import IntegrityError, transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
@@ -174,6 +177,25 @@ class StorefrontViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return Storefront.objects.filter(organisation=self._get_organisation())
 
+    # Shop addresses are unique across all merchants, but row-level security
+    # only lets this connection see its own, so "is it taken?" cannot be asked
+    # up front. The unique index answers when we save.
+    def perform_create(self, serializer):
+        self._save_address(super().perform_create, serializer)
+
+    def perform_update(self, serializer):
+        self._save_address(super().perform_update, serializer)
+
+    @staticmethod
+    def _save_address(save, serializer):
+        try:
+            with transaction.atomic():
+                save(serializer)
+        except IntegrityError as exc:
+            if "slug" not in str(exc):
+                raise
+            raise ValidationError({"slug": ["That shop address is already taken."]})
+
     @action(detail=False, methods=["get"])
     def mine(self, request):
         """The org's storefront, created on first visit so the settings screen
@@ -183,12 +205,21 @@ class StorefrontViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         if shop is None:
             from django.utils.text import slugify
             base = slugify(org.name)[:40] or "shop"
-            slug, n = base, 1
-            while Storefront.objects.filter(slug=slug).exists():
-                n += 1
-                slug = f"{base}-{n}"
-            shop = Storefront.objects.create(organisation=org, slug=slug)
+            shop = self._create_with_free_slug(org, base)
         return Response(StorefrontSerializer(shop).data)
+
+    @staticmethod
+    def _create_with_free_slug(org, base):
+        """base, then base-2 ... base-5, then a random ending."""
+        candidates = [base] + [f"{base}-{n}" for n in range(2, 6)]
+        candidates += [f"{base}-{secrets.token_hex(3)}" for _ in range(3)]
+        for slug in candidates:
+            try:
+                with transaction.atomic():
+                    return Storefront.objects.create(organisation=org, slug=slug)
+            except IntegrityError as exc:
+                if "slug" not in str(exc) or slug == candidates[-1]:
+                    raise
 
 
 class StorefrontOrderViewSet(TenantFilterMixin, viewsets.ModelViewSet):

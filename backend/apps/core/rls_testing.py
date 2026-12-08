@@ -61,6 +61,11 @@ def ensure_app_role():
         cur.execute(
             f'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "{APP_ROLE}"'
         )
+        # Mirrors what migration storefront 0005 grants to audity_app.
+        cur.execute(
+            "GRANT EXECUTE ON FUNCTION public.storefront_published_org_id(text) "
+            f'TO "{APP_ROLE}"'
+        )
 
 
 @contextmanager
