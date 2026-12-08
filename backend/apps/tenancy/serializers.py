@@ -70,7 +70,7 @@ class OrganisationSerializer(serializers.ModelSerializer):
             "managing_firm_name", "managing_firm_logo",
             "parent_org", "entity_group_name", "child_entity_count", "delivery_vat_follows_goods",
         ]
-        read_only_fields = ["id", "slug", "created_at", "updated_at", "managing_firm_name", "managing_firm_logo", "child_entity_count", "delivery_vat_follows_goods"]
+        read_only_fields = ["id", "slug", "created_at", "updated_at", "managing_firm_name", "managing_firm_logo", "child_entity_count", "delivery_vat_follows_goods", "parent_org"]
         extra_kwargs = {
             # Enforce upload validators so only safe image formats reach the server
             "logo": {"validators": [validate_image_upload], "required": False},

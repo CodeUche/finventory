@@ -13,7 +13,7 @@ from rest_framework.response import Response
 logger = logging.getLogger(__name__)
 
 from apps.core.middleware import _set_org
-from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
+from apps.core.permissions import IsOwnerOrAdmin, _effective_module_level, has_minimum_role
 from apps.core.tenant_context import bound_to, tenant_ids_for, tenant_of
 from apps.core.throttles import BankResolveRateThrottle, InvitationRateThrottle
 
@@ -87,7 +87,7 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     # member — including the owner — out of all business data.
     #
     # Everything NOT listed here (name, address, phone, currency, logo, invoice
-    # template, onboarding_completed, …) stays writable by any active member,
+    # template, onboarding_completed, …) stays writable by staff and above,
     # because the product depends on that: TopBar's currency switcher and the
     # onboarding flow both PATCH this endpoint with no role gate of their own.
     #
@@ -136,6 +136,13 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         org = self.get_object()
         keys = request.data.keys()
+
+        # Viewers, employees and partner contacts are read-only here unless
+        # ticked for Settings.
+        if not (request.user.is_superuser or has_minimum_role(request.user, org, "staff")
+                or _effective_module_level(request.user, org, "settings") == "edit"):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("You do not have permission to change company settings.")
 
         if self.OWNER_ONLY_FIELDS.intersection(keys):
             self._require_role(
@@ -1260,14 +1267,35 @@ class MembershipViewSet(viewsets.ModelViewSet):
             return Membership.objects.none()
         return Membership.objects.filter(organisation=org).select_related("user").prefetch_related("module_permissions")
 
-    def partial_update(self, request, *args, **kwargs):
+    def create(self, request, *args, **kwargs):
+        # People join through an invitation or a sub-account, never a bare POST.
+        return Response({"error": {"message": "Invite the person instead."}},
+                        status=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def destroy(self, request, *args, **kwargs):
+        refused = self._refuse_owner_change(self.get_object())
+        return refused or super().destroy(request, *args, **kwargs)
+
+    def _refuse_owner_change(self, membership):
+        """The owner's membership cannot be edited or removed from the team screen."""
+        if membership.role == Membership.Role.OWNER and not self.request.user.is_superuser:
+            return Response(
+                {"error": {"message": "The owner's membership cannot be changed or removed."}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return None
+
+    def update(self, request, *args, **kwargs):
         """
-        PATCH /tenancy/memberships/{id}/
+        PUT and PATCH /tenancy/memberships/{id}/
         Intercepts reactivation (is_active: True → False → True) and enforces
         the plan member limit so deactivated + reactivated members can never
         silently exceed the allowed seat count.
         """
         membership = self.get_object()
+        refused = self._refuse_owner_change(membership)
+        if refused:
+            return refused
 
         # Role changes are an owner-only privilege — admins cannot escalate
         # their own role or anyone else's.
@@ -1310,7 +1338,7 @@ class MembershipViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        return super().partial_update(request, *args, **kwargs)
+        return super().update(request, *args, **kwargs)
 
     _REPORTS_ROLES = ("manager", "accountant", "staff", "viewer")
 
