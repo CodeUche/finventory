@@ -105,7 +105,7 @@ class OldRowsAreLeftAlone(ParityBase):
     def test_the_migrations_do_not_backfill_existing_rows(self):
         from importlib import import_module
         for name in ("apps.sales.migrations.0031_invoice_delivery_charge",
-                     "apps.storefront.migrations.0005_storefrontorder_delivery_charge"):
+                     "apps.storefront.migrations.0006_storefrontorder_delivery_charge"):
             field = import_module(name).Migration.operations[0].field
             self.assertTrue(field.null, name)
             self.assertIsNone(field.get_default(), name)
