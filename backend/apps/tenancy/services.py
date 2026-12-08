@@ -15,6 +15,8 @@ from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps.core.tenant_context import tenant_of
+
 # Common business-type words that inflate org names but carry no uniqueness.
 # Stripping them before slugifying means "Acme Ltd" and "Acme Limited" share
 # the same normalised base and cannot silently collide into near-identical slugs.
@@ -486,6 +488,11 @@ class OrganisationService:
     @staticmethod
     def reject_invitation(token: str) -> None:
         """Mark an invitation as rejected by the invitee."""
+        with tenant_of("invitation_token", token):
+            OrganisationService._reject(token)
+
+    @staticmethod
+    def _reject(token: str) -> None:
         try:
             invitation = Invitation.objects.get(
                 token=token,

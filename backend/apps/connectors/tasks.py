@@ -16,7 +16,7 @@ import logging
 from celery import shared_task
 from django.utils import timezone
 
-from apps.core.tenant_context import for_each_organisation
+from apps.core.tenant_context import for_each_organisation, runs_for_tenant
 from apps.integrations.models import DomainEvent
 
 from .models import Connector, ConnectorConnection, ConnectorEventDelivery
@@ -124,6 +124,7 @@ def deliver_pending_connector_events():
 
 
 @shared_task(name="connectors.upload_pdf_to_drive", bind=True, max_retries=3, default_retry_delay=60)
+@runs_for_tenant("organisation", "organisation_id")
 def upload_pdf_to_drive(self, organisation_id: str, filename: str, pdf_base64: str):
     """
     Dispatched on-demand (not on a beat schedule) by

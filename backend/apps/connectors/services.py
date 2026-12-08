@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import logging
 import secrets
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
+
+from apps.core.tenant_context import bound_to, tenant_of
 
 from . import gmail, nango, telegram
 from .drive import GoogleDriveService
@@ -222,6 +225,18 @@ class ConnectorConnectionService:
             logger.warning("Nango auth webhook: unrecognised providerConfigKey %r", provider_config_key)
             return
 
+        # The caller verified Nango's signature; the org id is the tag we set
+        # when the connect session was opened.
+        try:
+            org_id = str(uuid.UUID(str(org_id)))
+        except ValueError:
+            logger.warning("Nango auth webhook: organisation tag %r is not an id", org_id)
+            return
+        with bound_to(org_id):
+            ConnectorConnectionService._apply_auth(payload, org_id, connector_key, connection_id)
+
+    @staticmethod
+    def _apply_auth(payload: dict, org_id: str, connector_key: str, connection_id: str) -> None:
         try:
             conn = ConnectorConnection.objects.select_for_update().get(
                 organisation_id=org_id, connector_key=connector_key,
@@ -362,6 +377,12 @@ class TelegramLinkService:
         if not code:
             return False
 
+        # Telegram sends only the code; it names its tenant.
+        with tenant_of("telegram_code", code):
+            return TelegramLinkService._link(code=code, chat_id=chat_id, label=label)
+
+    @staticmethod
+    def _link(*, code: str, chat_id, label: str) -> bool:
         conn = ConnectorConnection.objects.select_for_update().filter(
             connector_key=Connector.TELEGRAM,
             status=ConnectorConnection.Status.PENDING,

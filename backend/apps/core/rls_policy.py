@@ -31,6 +31,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# SECURITY DEFINER lookups the app role must be able to run. Revoked from PUBLIC,
+# so setup_rls_role (and the test role) grant each one explicitly.
+LOOKUP_FUNCTIONS = (
+    "public.storefront_published_org_id(text)",   # storefront 0005
+    "public.app_tenant_lookup(text, text)",       # core 0026
+)
+
 
 def enable_sql(table: str) -> str:
     return f"""

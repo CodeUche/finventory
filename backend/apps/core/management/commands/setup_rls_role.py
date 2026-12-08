@@ -43,6 +43,8 @@ from django.core.management.base import BaseCommand
 from django.db import connection
 from psycopg2 import sql as pgsql
 
+from apps.core.rls_policy import LOOKUP_FUNCTIONS
+
 
 class Command(BaseCommand):
     help = "Create the limited-privilege audity_app Postgres role for RLS enforcement."
@@ -113,16 +115,15 @@ class Command(BaseCommand):
                 ).format(R)
             )
 
-            # The public shop's one pre-tenant lookup (storefront 0005). The
-            # migration grants it only if the role already existed, and it is
-            # revoked from PUBLIC, so a role created afterwards needs it here.
-            cursor.execute("SELECT to_regprocedure('public.storefront_published_org_id(text)')")
-            if cursor.fetchone()[0]:
-                cursor.execute(
-                    pgsql.SQL(
-                        'GRANT EXECUTE ON FUNCTION public.storefront_published_org_id(text) TO {}'
-                    ).format(R)
-                )
+            # The pre-tenant lookups. Their migrations grant them only if the role
+            # already existed, and they are revoked from PUBLIC, so a role created
+            # afterwards needs them here.
+            for function in LOOKUP_FUNCTIONS:
+                cursor.execute("SELECT to_regprocedure(%s)", [function])
+                if cursor.fetchone()[0]:
+                    cursor.execute(
+                        pgsql.SQL('GRANT EXECUTE ON FUNCTION {} TO {}').format(pgsql.SQL(function), R)
+                    )
 
             # 6. Default privileges for future tables created by migrations
             current_user = connection.settings_dict["USER"]

@@ -13,6 +13,9 @@ from __future__ import annotations
 from django.utils import timezone
 from rest_framework import authentication, exceptions
 
+from apps.core.middleware import SENTINEL, _set_org
+from apps.core.tenant_context import tenant_ids_for
+
 from .models import OrganisationAPIKey
 
 API_KEY_HEADER = "HTTP_X_API_KEY"
@@ -57,17 +60,21 @@ class APIKeyAuthentication(authentication.BaseAuthentication):
             return None
 
         prefix = raw_key[:API_KEY_PREFIX_LEN]
-        candidates = OrganisationAPIKey.objects.filter(key_prefix=prefix, is_active=True).select_related(
-            "organisation"
-        )
-
+        # No tenant yet: the prefix says which organisations to look in, and the
+        # hash is checked inside that organisation's own context. On a match the
+        # context stays for the rest of the request (RLSMiddleware clears it).
         matched = None
-        for candidate in candidates:
-            if candidate.check_key(raw_key):
-                matched = candidate
+        for org_id in tenant_ids_for("api_key_prefix", prefix):
+            _set_org(org_id)
+            candidates = OrganisationAPIKey.objects.filter(
+                organisation_id=org_id, key_prefix=prefix, is_active=True,
+            ).select_related("organisation")
+            matched = next((c for c in candidates if c.check_key(raw_key)), None)
+            if matched is not None:
                 break
 
         if matched is None:
+            _set_org(SENTINEL)
             raise exceptions.AuthenticationFailed("Invalid API key.")
 
         matched.last_used_at = timezone.now()

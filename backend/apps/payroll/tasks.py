@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from celery import shared_task
 
-from apps.core.tenant_context import for_each_organisation
+from apps.core.tenant_context import for_each_organisation, runs_for_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ def accrue_monthly_leave():
 
 
 @shared_task(name="payroll.send_payslips_async")
+@runs_for_tenant("payroll_run", "run_id")
 def send_payslips_async(run_id, employee_ids=None):
     """
     Generate and email payslip PDFs entirely server-side — no client
@@ -275,10 +276,13 @@ def flag_overdue_remittances():
 
     from .models import StatutoryRemittance
 
-    overdue = StatutoryRemittance.objects.exclude(
-        status=StatutoryRemittance.REMITTED
-    ).filter(due_date__lt=timezone.localdate())
-    count = overdue.count()
+    today = timezone.localdate()
+    # Company by company: asked all at once, row-level security hid every row.
+    count = for_each_organisation(
+        lambda org: StatutoryRemittance.objects.filter(organisation=org, due_date__lt=today)
+        .exclude(status=StatutoryRemittance.REMITTED).count(),
+        task_name="payroll.flag_overdue_remittances",
+    )["processed"]
     if count:
         logger.warning("%d statutory remittance(s) are overdue", count)
     return count
