@@ -12,4 +12,4 @@ Editing this file before a release is the difference between a user seeing
 
 ---
 
-Refunds, voids and store credit are safer: a second person approves money going back, and card refunds show as pending until the provider confirms. Delivery charges now carry VAT with the goods, and the total is the same on every screen. Purchases handle VAT you cannot claim and goods received before the invoice, and withholding tax is worked out before VAT. Cheques wait in undeposited funds until they are banked.
+The online shop and card payment confirmations now work. Online delivery fees follow how you price your products, with or without VAT. Returns on card-paid sales go back the way the money came in. Security of team roles and business access is tighter.

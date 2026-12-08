@@ -1,10 +1,12 @@
 """Rights are judged on the business being changed, not the one in the header."""
 
+from unittest import skipUnless
+
 from django.core.files.base import ContentFile
 from django.test import TestCase
 
 from apps.core.middleware import SENTINEL, _set_org
-from apps.core.rls_testing import as_app_role
+from apps.core.rls_testing import as_app_role, rls_available
 from apps.messaging.models import Conversation, ConversationParticipant, MessageAttachment
 from apps.subscriptions.models import Plan
 from apps.tenancy.models import Invitation, Membership, ModulePermission, Organisation
@@ -116,6 +118,7 @@ class MemberRightsTest(TestCase):
         OrganisationService.accept_invitation(invite, self.owner)
         self.assertEqual(Membership.objects.get(organisation=self.org, user=self.owner).role, "owner")
 
+    @skipUnless(rls_available(), "the business lookup uses Postgres-only SQL")
     def test_viewer_cannot_choose_the_plan(self):
         plan = Plan.objects.filter(slug="free").first()
         with as_app_role():
@@ -127,6 +130,7 @@ class MemberRightsTest(TestCase):
                                {"plan_id": str(plan.id), "org_id": str(self.org.id)}, format="json")
         self.assertEqual((by_header.status_code, by_body.status_code), (403, 403))
 
+    @skipUnless(rls_available(), "the business lookup uses Postgres-only SQL")
     def test_owner_can_still_choose_the_plan_without_a_header(self):
         plan = Plan.objects.filter(slug="free").first()
         api = APIClient()
