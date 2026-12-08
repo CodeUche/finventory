@@ -490,7 +490,10 @@ def _groq_mapping(csv_headers, target_fields, already_mapped_csv_cols, api_key):
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json={
-                "model": "llama-3.1-8b-instant",
+                # llama-3.1-8b-instant was retired by Groq on 2026-08-16
+                # (https://console.groq.com/docs/deprecations); gpt-oss-20b
+                # is Groq's own recommended replacement for it.
+                "model": "openai/gpt-oss-20b",
                 "messages": [
                     {"role": "system", "content": "Return only valid JSON. No markdown, no explanation."},
                     {"role": "user", "content": prompt},

@@ -1754,11 +1754,20 @@ RESPONSE FORMAT — Return ONLY valid JSON, nothing else:
             # request (the "stuck in progress" bug). It fails fast into the except below.
             client = Groq(api_key=api_key, timeout=20.0, max_retries=0)
             chat_completion = client.chat.completions.create(
-                model='llama-3.3-70b-versatile',
+                # llama-3.3-70b-versatile was retired by Groq on 2026-08-16
+                # (https://console.groq.com/docs/deprecations); gpt-oss-120b
+                # is Groq's own recommended replacement for it.
+                #
+                # No response_format here on purpose: gpt-oss-120b's
+                # json_object mode on Groq fails validation unpredictably
+                # (confirmed live against our own key), even for prompts it
+                # answers correctly as free text. The prompt above already
+                # demands "ONLY valid JSON" and the markdown-fence strip
+                # below is the existing safety net for that.
+                model='openai/gpt-oss-120b',
                 messages=[{'role': 'user', 'content': prompt}],
                 max_tokens=4096,
                 temperature=0.1,  # Low temp for deterministic matching
-                response_format={'type': 'json_object'},
             )
             response_text = chat_completion.choices[0].message.content.strip()
             # Strip markdown code fences if present

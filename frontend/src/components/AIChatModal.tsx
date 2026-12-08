@@ -301,7 +301,7 @@ export default function AIChatModal({ open, onClose }: Props) {
             </button>
           </div>
           <p className="text-xs text-slate-600 mt-1.5 text-center">
-            Powered by Groq · Llama 3.1 · Responses based on your live financial data
+            Powered by Groq · Responses based on your live financial data
           </p>
         </div>
       </div>
