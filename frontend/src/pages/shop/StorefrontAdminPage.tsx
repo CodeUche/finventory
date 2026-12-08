@@ -250,7 +250,7 @@ export default function StorefrontAdminPage() {
                   if (stripped !== (shop.fixed_delivery_charge ?? '0')) save({ fixed_delivery_charge: stripped })
                 }}
               />
-              <p className="mt-1 text-[11px] text-slate-500">Flat charge added at checkout for delivery orders. Leave 0 to charge nothing.</p>
+              <p className="mt-1 text-[11px] text-slate-500">Flat charge for delivery orders. It is priced like your goods: if a product price includes VAT, the fee does too; otherwise VAT is added. Leave 0 to charge nothing.</p>
             </div>
             <div>
               <label className="label">Free delivery above</label>

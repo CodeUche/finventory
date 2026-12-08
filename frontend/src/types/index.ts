@@ -258,6 +258,11 @@ export interface Invoice {
   adjustment_amount?: string
   /** True when the invoice was raised under the delivery-VAT rule and keeps that treatment when edited. */
   delivery_vat_applied?: boolean
+  /** The delivery charge as typed; null on invoices raised before it was priced like the goods. */
+  delivery_charge?: string | null
+  delivery_follows_prices?: boolean
+  /** The VAT already inside the delivery charge. */
+  delivery_vat_included?: string
   total_amount: string
   credit_applied: string
   amount_paid: string

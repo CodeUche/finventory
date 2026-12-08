@@ -111,10 +111,13 @@ export default function StorefrontPage() {
     return () => { cancelled = true; clearTimeout(t) }
      
   }, [slug, cartKey])
-  const deliveryFee = quote ? Number(quote.delivery_fee) : 0
-  const deliveryVat = quote ? Number(quote.delivery_vat) : 0
+  // With VAT-inclusive prices the delivery VAT sits inside the fee: the fee is shown as the customer pays it,
+  // and only VAT that is added on top gets its own row.
+  const deliveryVatInside = quote ? Number(quote.delivery_vat_included ?? 0) : 0
+  const deliveryFee = quote ? Number(quote.delivery_fee) + deliveryVatInside : 0
+  const deliveryVat = quote ? Number(quote.delivery_vat) - deliveryVatInside : 0
   const total = quote ? Number(quote.total) : subtotal
-  const vatInCart = quote ? Number(quote.vat_included) : lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
+  const vatInCart = quote ? Number(quote.vat_included) + deliveryVatInside : lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
 
   const placeOrder = async () => {
     setProblem('')
@@ -186,14 +189,15 @@ export default function StorefrontPage() {
               <div className="flex justify-between py-0.5 text-slate-600">
                 <span>Delivery</span>
                 <span className="font-mono">
-                  {money(shop.currency, Number(placed.delivery_fee ?? Number(placed.total) - Number(placed.subtotal)))}
+                  {money(shop.currency, Number(placed.delivery_fee ?? Number(placed.total) - Number(placed.subtotal))
+                    + Number(placed.delivery_vat_included ?? 0))}
                 </span>
               </div>
             )}
-            {Number(placed.delivery_vat ?? 0) > 0 && (
+            {Number(placed.delivery_vat ?? 0) - Number(placed.delivery_vat_included ?? 0) > 0 && (
               <div className="flex justify-between py-0.5 text-slate-600" data-testid="placed-delivery-vat">
                 <span>VAT on delivery</span>
-                <span className="font-mono">{money(shop.currency, Number(placed.delivery_vat))}</span>
+                <span className="font-mono">{money(shop.currency, Number(placed.delivery_vat) - Number(placed.delivery_vat_included ?? 0))}</span>
               </div>
             )}
             <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold text-slate-900">

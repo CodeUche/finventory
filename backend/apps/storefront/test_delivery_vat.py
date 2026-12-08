@@ -18,7 +18,7 @@ from apps.tax.models import TaxClass
 D = Decimal
 
 
-class StorefrontDeliveryVat(StorefrontTestBase):
+class CheckoutHelpers(StorefrontTestBase):
     def setUp(self):
         super().setUp()
         self.vat = TaxClass.objects.create(organisation=self.org, name="VAT", rate=D("7.5"))
@@ -87,6 +87,8 @@ class StorefrontDeliveryVat(StorefrontTestBase):
             self.assertEqual(D(str(seen["amount"])), order.total, f"{tag}: gateway amount")
             return order
 
+
+class StorefrontDeliveryVat(CheckoutHelpers):
     def test_every_cart_has_one_total_with_the_switch_on_and_off(self):
         taxed = self.taxable("TX", "1000", self.vat)
         zero = self.taxable("ZR", "1000", self.zero)
@@ -97,7 +99,7 @@ class StorefrontDeliveryVat(StorefrontTestBase):
             "zero_rated": (self.cart((zero, 2)), "0.00"),
             "exempt": (self.cart((exempt, 2)), "0.00"),
             "mixed": (self.cart((taxed, 1), (exempt, 1)), None),
-            "inclusive": (self.cart((inclusive, 1)), "112.50"),
+            "inclusive": (self.cart((inclusive, 1)), "104.65"),     # inside the 1,500, not on top
             "inclusive_and_exclusive": (self.cart((inclusive, 1), (taxed, 3), (zero, 1)), None),
         }
         for name, (items, delivery_vat) in carts.items():
@@ -155,3 +157,39 @@ class StorefrontDeliveryVat(StorefrontTestBase):
                                          selling_price=100, is_published=True)
         res = self.quote([{"product": str(foreign.id), "quantity": "1"}])
         self.assertEqual(res.status_code, 422)
+
+
+class DeliveryFeeFollowsThePriceBasis(CheckoutHelpers):
+    """Founder, 2026-12-07: the delivery fee is priced like the goods. Prices include VAT: the 1,500 fee
+    includes it and the customer pays 1,500. Prices exclude VAT: VAT is added on top."""
+
+    def test_with_vat_inclusive_prices_the_customer_pays_the_fee_as_shown(self):
+        inclusive = self.taxable("IN", "1075", self.vat, tax_type="inclusive")
+        q = self.quote(self.cart((inclusive, 1))).data
+        self.assertEqual(
+            (D(q["total"]), D(q["delivery_fee"]), D(q["delivery_vat"]), D(q["delivery_vat_included"])),
+            (D("2575"), D("1395.35"), D("104.65"), D("104.65")))
+        order = self.assert_one_total(self.cart((inclusive, 1)), True, "inclusive")
+        self.assertEqual((order.total, order.delivery_charge), (D("2575"), D("1500")))
+        tracked = self.public.get(f"/api/v1/shop/{self.shop.slug}/orders/{order.reference}/").data
+        self.assertEqual(D(tracked["delivery_vat_included"]), D("104.65"))
+        inv = order.invoice
+        self.assertEqual((inv.total_amount, inv.shipping_amount, inv.shipping_tax_amount, inv.delivery_charge),
+                         (D("2575"), D("1395.35"), D("104.65"), D("1500")))
+
+    def test_with_vat_exclusive_prices_vat_is_added_on_top(self):
+        taxed = self.taxable("TX", "1000", self.vat)
+        q = self.quote(self.cart((taxed, 1))).data
+        self.assertEqual((D(q["total"]), D(q["delivery_vat"]), D(q["delivery_vat_included"])),
+                         (D("2687.50"), D("112.50"), D("0")))
+
+    def test_an_order_placed_before_the_change_is_invoiced_at_the_total_it_showed(self):
+        inclusive = self.taxable("IN", "1075", self.vat, tax_type="inclusive")
+        res = self.order(self.cart((inclusive, 1)))
+        order = StorefrontOrder.objects.get(reference=res.data["reference"])
+        # as 0.4.3 saved it: 1,500 net, 112.50 on top, no delivery_charge
+        StorefrontOrder.objects.filter(id=order.id).update(
+            delivery_charge=None, delivery_fee=D("1500"), delivery_vat=D("112.50"), total=D("2687.50"))
+        self.client.post(f"/api/v1/storefront/orders/{order.id}/accept/")
+        order.refresh_from_db()
+        self.assertEqual((order.invoice.total_amount, order.invoice.shipping_amount), (D("2687.50"), D("1500")))

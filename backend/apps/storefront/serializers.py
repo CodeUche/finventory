@@ -85,6 +85,7 @@ class PublicOrderItemSerializer(serializers.ModelSerializer):
 
 
 class PublicOrderSerializer(serializers.ModelSerializer):
+    delivery_vat_included = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
     items = PublicOrderItemSerializer(many=True, read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
 
@@ -92,7 +93,7 @@ class PublicOrderSerializer(serializers.ModelSerializer):
         model = StorefrontOrder
         fields = [
             "reference", "status", "status_label", "fulfilment", "customer_name",
-            "delivery_address", "note", "subtotal", "delivery_fee", "delivery_vat", "total", "items",
+            "delivery_address", "note", "subtotal", "delivery_fee", "delivery_vat", "delivery_vat_included", "total", "items",
             "created_at",
         ]
         read_only_fields = fields
@@ -206,6 +207,7 @@ class StorefrontSerializer(serializers.ModelSerializer):
 
 
 class MerchantOrderSerializer(serializers.ModelSerializer):
+    delivery_vat_included = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
     items = PublicOrderItemSerializer(many=True, read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     invoice_number = serializers.CharField(
@@ -218,7 +220,7 @@ class MerchantOrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "reference", "status", "status_label", "fulfilment",
             "customer_name", "customer_phone", "customer_email",
-            "delivery_address", "note", "table_name", "subtotal", "delivery_fee", "delivery_vat",
+            "delivery_address", "note", "table_name", "subtotal", "delivery_fee", "delivery_vat", "delivery_vat_included",
             "total", "items", "invoice", "invoice_number", "created_at",
         ]
         read_only_fields = fields

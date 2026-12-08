@@ -150,6 +150,8 @@ class RefundAuditEntrySerializer(serializers.ModelSerializer):
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
+    delivery_vat_included = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
+    delivery_follows_prices = serializers.BooleanField(read_only=True)
     items = SaleItemSerializer(many=True, read_only=True)
     payments = SalePaymentSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True, allow_null=True)
@@ -198,6 +200,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "location", "location_name",
             "subtotal", "discount_amount", "tax_amount", "shipping_amount", "shipping_tax_amount",
             "delivery_vat_applied", "adjustment_amount", "total_amount",
+            "delivery_charge", "delivery_vat_included", "delivery_follows_prices",
             "credit_applied", "amount_paid", "amount_due", "notes", "sold_by",
             "is_deferred", "fulfilled_at",
             "items", "payments", "created_at",
@@ -209,7 +212,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "invoice_number", "subtotal", "discount_amount",
-            "tax_amount", "shipping_amount", "shipping_tax_amount", "delivery_vat_applied", "adjustment_amount", "total_amount", "credit_applied", "amount_paid", "amount_due", "created_at",
+            "tax_amount", "shipping_amount", "shipping_tax_amount", "delivery_vat_applied", "adjustment_amount", "total_amount", "delivery_charge", "credit_applied", "amount_paid", "amount_due", "created_at",
             "is_deferred", "fulfilled_at",
             "firs_status", "firs_irn", "firs_invoice_number", "firs_csid", "firs_qr_code",
         ]
@@ -258,6 +261,10 @@ class CreateSaleSerializer(serializers.Serializer):
     defer_fulfillment = serializers.BooleanField(required=False, default=False, write_only=True)
     shipping_amount = serializers.DecimalField(
         max_digits=15, decimal_places=4, required=False, default=Decimal("0"), min_value=Decimal("0")
+    )
+    # The delivery charge as quoted, priced like the goods. When sent it replaces shipping_amount.
+    delivery_charge = serializers.DecimalField(
+        max_digits=15, decimal_places=4, required=False, allow_null=True, min_value=Decimal("0")
     )
 
     def validate(self, attrs):

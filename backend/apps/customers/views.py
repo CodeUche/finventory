@@ -139,6 +139,7 @@ class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets
                 # the statement shows the same lines as the invoice
                 "shipping_amount": str(inv.shipping_amount),
                 "shipping_tax_amount": str(inv.shipping_tax_amount),
+                "delivery_vat_included": str(inv.delivery_vat_included),
                 "amount_paid": str(inv.amount_paid),
                 "amount_due": str(inv.amount_due),
                 "sold_by": sold_by,

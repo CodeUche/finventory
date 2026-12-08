@@ -7,6 +7,8 @@ organisation is resolved from the slug in the URL and nothing else, so every
 query in this app must be scoped by that resolved organisation explicitly.
 """
 
+from decimal import Decimal
+
 from django.core.validators import RegexValidator
 from django.db import models
 
@@ -122,6 +124,15 @@ class StorefrontOrder(TenantAwareModel):
     # their delivery charge (see StorefrontService.delivery_fee_of).
     delivery_fee = MoneyField(default=0, db_default=0)
     delivery_vat = MoneyField(default=0, db_default=0)
+    # The shop's fee as the customer was quoted it. With VAT-inclusive prices the VAT is inside it and
+    # delivery_fee (ex-VAT) is smaller. NULL = ordered before this: VAT was added on top of delivery_fee.
+    delivery_charge = MoneyField(null=True, blank=True, default=None)
+
+    @property
+    def delivery_vat_included(self):
+        if self.delivery_charge is None:
+            return Decimal("0")
+        return self.delivery_charge - self.delivery_fee
 
     # Filled once the order is accepted and becomes a real sale.
     invoice = models.ForeignKey(

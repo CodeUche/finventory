@@ -159,7 +159,7 @@ class FirsConfigModelTests(TestCase):
     def test_firs_config_api_key_not_stored_as_plaintext(self):
         """
         Verify the raw DB value is NOT the plain API key.
-        SQLite allows us to introspect via raw SQL.
+        Read with raw SQL, so the model's decryption is not in the way (SQLite and PostgreSQL).
         Query by the config PK (UUID as hex) to avoid SQLite UUID format issues.
         """
         from django.db import connection
@@ -171,7 +171,7 @@ class FirsConfigModelTests(TestCase):
 
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT app_api_key FROM einvoicing_firsconfig WHERE id = ?",
+                "SELECT app_api_key FROM einvoicing_firsconfig WHERE id = %s",
                 [pk_hex],
             )
             row = cursor.fetchone()

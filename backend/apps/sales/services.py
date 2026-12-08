@@ -52,6 +52,7 @@ class SaleService:
         wht=None,
         defer_fulfillment: bool = False,
         shipping_amount: Decimal = None,
+        delivery_charge: Decimal = None,
         adjustment_amount: Decimal = None,
         strict_walk_in: bool = False,
         put_balance_on_customer: bool = False,
@@ -104,7 +105,12 @@ class SaleService:
             )
 
         issue_date = issue_date or tz.localdate()
-        shipping = round_money(Decimal(str(shipping_amount))) if shipping_amount else Decimal("0")
+        # delivery_charge = the charge as quoted (priced like the goods); shipping_amount = the ex-VAT figure.
+        if delivery_charge is not None:
+            delivery_charge = round_money(Decimal(str(delivery_charge)))
+            shipping = delivery_charge
+        else:
+            shipping = round_money(Decimal(str(shipping_amount))) if shipping_amount else Decimal("0")
         if shipping < 0:
             raise ValueError("Shipping amount cannot be negative.")
 
@@ -172,6 +178,7 @@ class SaleService:
             created_by=created_by, skip_stock=is_proforma or defer_fulfillment,
             shipping=shipping, adjustment=adjustment_amount,
             charge_delivery_vat=invoice.delivery_vat_applied,
+            price_like_goods=delivery_charge is not None,
         )
         total = totals["total"]
 
@@ -182,7 +189,9 @@ class SaleService:
         invoice.subtotal = totals["subtotal"]
         invoice.discount_amount = totals["discount"]
         invoice.tax_amount = totals["tax"]
+        invoice.shipping_amount = totals["shipping"]
         invoice.shipping_tax_amount = totals["shipping_tax"]
+        invoice.delivery_charge = delivery_charge
         invoice.adjustment_amount = totals["adjustment"]
         invoice.total_amount = total
         invoice.credit_applied = credit_to_apply
@@ -407,7 +416,8 @@ class SaleService:
 
     @staticmethod
     def _build_lines(*, organisation, invoice, warehouse, items, created_by, skip_stock,
-                     shipping: Decimal, adjustment, charge_delivery_vat: bool = False) -> dict:
+                     shipping: Decimal, adjustment, charge_delivery_vat: bool = False,
+                     price_like_goods: bool = False) -> dict:
         """Price every line, spread the adjustment, charge VAT, create the
         SaleItems (and stock movements). Shared by create_sale and update_sale.
 
@@ -418,8 +428,13 @@ class SaleService:
         priced = [SaleService._price_line(organisation, item) for item in items]
         shares = SaleService._allocate_adjustment(priced, adjustment)
         tax_basis = [(p["after_discount"] + share, p["tax_rate"]) for p, share in zip(priced, shares)]
+        if price_like_goods:
+            tax_basis = [(value, rate, p["product"].tax_type == Product.TaxType.INCLUSIVE)
+                         for (value, rate), p in zip(tax_basis, priced)]
         delivery = (delivery_vat.split_delivery(shipping, tax_basis) if charge_delivery_vat
                     else [(zero, zero)] * len(priced))
+        if price_like_goods and charge_delivery_vat:
+            shipping -= delivery_vat.vat_inside(tax_basis, delivery)     # the books carry it ex-VAT
 
         subtotal = total_discount = total_tax = lines_total = zero
         for p, share, (d_share, d_tax) in zip(priced, shares, delivery):
@@ -445,6 +460,7 @@ class SaleService:
             "subtotal": subtotal,
             "discount": total_discount,
             "tax": total_tax + shipping_tax,
+            "shipping": shipping,
             "shipping_tax": shipping_tax,
             "adjustment": round_money(Decimal(str(adjustment or 0))),
             "total": lines_total + shipping + shipping_tax,
@@ -644,6 +660,7 @@ class SaleService:
         payment_method: str = None,
         shipping_amount=None,
         adjustment_amount=None,
+        delivery_charge=None,
     ) -> Invoice:
         """
         Full update of invoice line items and metadata.
@@ -742,7 +759,22 @@ class SaleService:
         # distinct from an explicit 0, which clears it. Only the edit-invoice
         # UI passes a value here; every other caller of update_sale omits it
         # and keeps today's behaviour of carrying the old amount forward.
-        shipping = round_money(Decimal(str(shipping_amount))) if shipping_amount is not None else Decimal(str(invoice.shipping_amount or 0))
+        # An invoice priced like its goods stays so; one raised with VAT on top of the charge keeps that.
+        # An app that has not updated sends back the stored ex-VAT figure: unchanged means unchanged.
+        if delivery_charge is not None and invoice.delivery_follows_prices:
+            charge = round_money(Decimal(str(delivery_charge)))
+        elif invoice.delivery_charge is not None and (
+                shipping_amount is None
+                or round_money(Decimal(str(shipping_amount))) == Decimal(str(invoice.shipping_amount))):
+            charge = Decimal(str(invoice.delivery_charge))
+        else:
+            charge = None
+        if charge is not None:
+            shipping = charge
+        elif shipping_amount is not None:
+            shipping = round_money(Decimal(str(shipping_amount)))
+        else:
+            shipping = Decimal(str(invoice.shipping_amount or 0))
         if shipping < 0:
             raise ValueError("Shipping amount cannot be negative.")
         adjustment = Decimal(str(adjustment_amount)) if adjustment_amount is not None else Decimal(str(invoice.adjustment_amount or 0))
@@ -754,6 +786,7 @@ class SaleService:
             # an invoice keeps the delivery-VAT treatment it was raised with: one raised before the
             # rule was on is not quietly given VAT by an edit; one raised under it keeps it
             charge_delivery_vat=invoice.delivery_vat_applied,
+            price_like_goods=charge is not None,
         )
         total = totals["total"]
 
@@ -761,7 +794,8 @@ class SaleService:
         invoice.subtotal = totals["subtotal"]
         invoice.discount_amount = totals["discount"]
         invoice.tax_amount = totals["tax"]
-        invoice.shipping_amount = shipping
+        invoice.shipping_amount = totals["shipping"]
+        invoice.delivery_charge = charge
         invoice.shipping_tax_amount = totals["shipping_tax"]
         invoice.adjustment_amount = totals["adjustment"]
         invoice.total_amount = total
@@ -1519,13 +1553,31 @@ class SaleService:
         logger.info("Invoice %s deleted by %s for org %s", invoice.invoice_number, actor, invoice.organisation.id)
 
     @staticmethod
+    def _money_not_in_cash(invoice) -> Decimal:
+        """What came in by card, gateway, bank transfer or cheque and has not gone back."""
+        from .refunds import held_by_method
+        held = held_by_method(invoice)
+        total = sum((held.get(m, Decimal("0")) for m in ("card", "pos", "bank_transfer", "cheque")), Decimal("0"))
+        bounced = invoice.payments.filter(cheque_status="bounced").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        return max(total - Decimal(str(bounced)), Decimal("0"))
+
+    @staticmethod
     def _refund_payout(invoice, total_refund, refund_method):
         """(amount paid out, tender) for a return. Never more than what the
         customer actually paid on this invoice and has not already had back."""
         original = invoice.payment_method
+        cap = None
         if refund_method not in ("cash", "bank", "account"):
-            refund_method = "account" if original == Invoice.PaymentMethod.CREDIT else (
-                "cash" if original == Invoice.PaymentMethod.CASH else "bank")
+            came_in = SaleService._money_not_in_cash(invoice)
+            if original == Invoice.PaymentMethod.CREDIT and came_in > 0:
+                # A credit invoice paid later by card / bank: "the way they paid" is that money, not account
+                # credit that leaves it sitting in Gateway clearing. What they still owe comes off first.
+                still_owed = Decimal(str(invoice.amount_due or 0))
+                cap = min(came_in, max(Decimal(str(total_refund)) - still_owed, Decimal("0")))
+                refund_method = "bank" if cap > 0 else "account"
+            else:
+                refund_method = "account" if original == Invoice.PaymentMethod.CREDIT else (
+                    "cash" if original == Invoice.PaymentMethod.CASH else "bank")
         if refund_method == "account" and not invoice.customer_id and original != Invoice.PaymentMethod.CREDIT:
             # A walk-in has no account to credit: pay back the way they paid.
             refund_method = "cash" if original == Invoice.PaymentMethod.CASH else "bank"
@@ -1535,7 +1587,10 @@ class SaleService:
         from .refunds import tax_withheld
         paid_net = max(Decimal(str(invoice.amount_paid or 0)) - Decimal(str(refunded)) - tax_withheld(invoice),
                        Decimal("0"))
-        return min(Decimal(str(total_refund)), paid_net), ("cash" if refund_method == "cash" else "bank_transfer")
+        amount = min(Decimal(str(total_refund)), paid_net)
+        if cap is not None:
+            amount = min(amount, cap)
+        return amount, ("cash" if refund_method == "cash" else "bank_transfer")
 
     @staticmethod
     def _return_source_payment(invoice):
@@ -1571,7 +1626,8 @@ class SaleService:
                 delivery was done and its charge (and VAT) stays. Allowed once per invoice.
             refund_method: "cash" (paid out of the till), "bank" (transfer back),
                 or "account" (off what the customer owes). Defaults to how the
-                invoice was originally paid. A cash/bank refund pays out at most
+                invoice was originally paid; a credit invoice paid later by card or
+                bank defaults to giving that money back (pending until confirmed). A cash/bank refund pays out at most
                 what was actually paid; any rest reduces what is owed.
         """
         from django.utils import timezone as tz
@@ -1742,6 +1798,13 @@ class SaleService:
         return_source = (
             SaleService._return_source_payment(invoice) if (payout > 0 and payout_tender == "bank_transfer") else None
         )
+        # "The way they paid" on a credit invoice: bank / card money is given back through the same
+        # pending-until-confirmed step, even when it did not come through the gateway.
+        if (return_source is None and payout > 0 and payout_tender == "bank_transfer"
+                and refund_method is None and invoice.payment_method == Invoice.PaymentMethod.CREDIT):
+            return_source = invoice.payments.filter(
+                amount__gt=0, method__in=("card", "pos", "bank_transfer", "cheque"),
+            ).exclude(cheque_status="bounced").order_by("received_at").first()
         refund_row = None
         sc_part = credit_share + sc_extra
         ar_part = total_refund - payout
