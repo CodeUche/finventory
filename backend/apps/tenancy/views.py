@@ -12,6 +12,7 @@ from rest_framework.response import Response
 
 logger = logging.getLogger(__name__)
 
+from apps.core.middleware import _set_org
 from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
 from apps.core.tenant_context import bound_to, tenant_ids_for, tenant_of
 from apps.core.throttles import BankResolveRateThrottle, InvitationRateThrottle
@@ -109,6 +110,19 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     OWNER_ONLY_FIELDS = frozenset({"is_active"})
     # Fields worth recording old→new values for, individually.
     AUDITED_FIELDS = ADMIN_ONLY_FIELDS
+
+    def get_object(self):
+        """The business named in the URL decides both the rights and the tenant.
+
+        ``IsOwnerOrAdmin`` only looks at the X-Organisation-ID business, so an
+        owner of one business could administer another where they are merely a
+        viewer. Check the role again on the business actually being changed.
+        """
+        org = super().get_object()
+        if IsOwnerOrAdmin in self.permission_classes:
+            self._require_role(org, "admin", "Only an owner or admin of this organisation can do that.")
+        _set_org(str(org.id))
+        return org
 
     def _require_role(self, org, minimum_role, message):
         """Raise PermissionDenied unless caller holds `minimum_role` (superusers pass)."""
@@ -1512,11 +1526,19 @@ class PartnerViewSet(viewsets.ViewSet):
                 )
             # Security: require an active membership in the target org.
             # The org owner must first invite the partner before they can link it.
-            if not Membership.objects.filter(
+            membership = Membership.objects.filter(
                 user=request.user, organisation=org, is_active=True
-            ).exists():
+            ).first()
+            if membership is None:
                 return Response(
                     {"error": "You must be an invited active member of this organisation to add it as a client. Ask the organisation owner to invite you first."},
+                    status=403,
+                )
+            if membership.role not in (
+                Membership.Role.ACCOUNTANT, Membership.Role.ADMIN, Membership.Role.OWNER,
+            ):
+                return Response(
+                    {"error": "Ask the organisation owner to give you the Accountant role first."},
                     status=403,
                 )
             if not profile.can_add_client:
@@ -1524,23 +1546,39 @@ class PartnerViewSet(viewsets.ViewSet):
                     {"error": f"Client limit reached ({profile.max_clients}). Upgrade to Partner Pro or Agency."},
                     status=403,
                 )
-            # Reject if this org is already an active client of this partner
-            existing = PartnerClientLink.objects.filter(
-                partner=profile, organisation=org
-            ).first()
-            if existing:
-                if existing.is_active:
-                    return Response(
-                        {"error": f"{org.name} is already in your client portfolio."},
-                        status=400,
-                    )
-                # Previously removed — reactivate
-                existing.is_active = True
-                existing.notes = notes or existing.notes
-                existing.save()
-                self._provision_membership(request.user, org)
-                return Response(PartnerClientLinkSerializer(existing).data, status=201)
+            with bound_to(org.id):
+                return self._link_client(request, profile, org, membership, notes)
 
+        links = []
+        for org_id in tenant_ids_for("partner_links", profile.pk):
+            with bound_to(org_id):
+                for link in profile.clients.filter(
+                    organisation_id=org_id, is_active=True
+                ).select_related("organisation"):
+                    links.append((link.linked_at, PartnerClientLinkSerializer(link).data))
+        links.sort(key=lambda pair: pair[0], reverse=True)
+        return Response([data for _, data in links])
+
+    def _link_client(self, request, profile, org, membership, notes):
+        """Create or reactivate the link, inside the client's tenant.
+
+        The role and permissions stay exactly as the owner granted them.
+        """
+        from .models import PartnerClientLink
+        from .serializers import PartnerClientLinkSerializer
+
+        existing = PartnerClientLink.objects.filter(partner=profile, organisation=org).first()
+        if existing and existing.is_active:
+            return Response(
+                {"error": f"{org.name} is already in your client portfolio."},
+                status=400,
+            )
+        if existing:  # Previously removed — reactivate
+            existing.is_active = True
+            existing.notes = notes or existing.notes
+            existing.save()
+            link = existing
+        else:
             link = PartnerClientLink.objects.create(
                 partner=profile,
                 organisation=org,
@@ -1549,26 +1587,44 @@ class PartnerViewSet(viewsets.ViewSet):
                 is_referred=request.data.get("is_referred", True),
             )
 
-            # Provision accountant-role membership in client org
-            self._provision_membership(request.user, org)
+        if membership.role == Membership.Role.ACCOUNTANT:
+            if not membership.module_permissions.exists():
+                # Invited with no ticks at all: give the standard accountant set.
+                self._provision_membership(request.user, org)
+            elif not membership.granted_scope:
+                membership.granted_scope = "operational"
+                membership.save(update_fields=["granted_scope"])
+        return Response(PartnerClientLinkSerializer(link).data, status=201)
 
-            return Response(PartnerClientLinkSerializer(link).data, status=201)
+    @staticmethod
+    def _find_own(profile, kind, model, pk):
+        """This partner's row ``pk`` and the client it is locked to, or (None, None)."""
+        from django.core.exceptions import ValidationError
 
-        links = profile.clients.filter(is_active=True).select_related("organisation")
-        return Response(PartnerClientLinkSerializer(links, many=True).data)
+        for org_id in tenant_ids_for(kind, profile.pk):
+            with bound_to(org_id):
+                try:
+                    row = model.objects.select_related("organisation").filter(
+                        id=pk, partner=profile, organisation_id=org_id,
+                    ).first()
+                except (ValueError, ValidationError):
+                    break
+                if row:
+                    return row, org_id
+        return None, None
 
     @action(detail=True, methods=["delete"], url_path="clients")
     def remove_client(self, request, pk=None):
         from .models import PartnerClientLink
         profile = self._get_profile(request)
-        try:
-            link = PartnerClientLink.objects.get(id=pk, partner=profile)
-        except PartnerClientLink.DoesNotExist:
+        link, org_id = self._find_own(profile, "partner_links", PartnerClientLink, pk)
+        if link is None:
             return Response({"error": "Not found"}, status=404)
-        link.is_active = False
-        link.save()
-        # Revoke accountant membership in client org
-        self._revoke_membership(request.user, link.organisation)
+        with bound_to(org_id):
+            link.is_active = False
+            link.save()
+            # Revoke accountant membership in client org
+            self._revoke_membership(request.user, link.organisation)
         return Response(status=204)
 
     @action(detail=False, methods=["post"], url_path="request-access")
@@ -1605,6 +1661,12 @@ class PartnerViewSet(viewsets.ViewSet):
             )
 
         message = (request.data.get("message") or "").strip()[:300]
+        with bound_to(org.id):
+            return self._open_request(request, profile, org, message)
+
+    def _open_request(self, request, profile, org, message):
+        from .models import PartnerAccessRequest
+        from .serializers import PartnerAccessRequestSerializer
 
         # Upsert — if a rejected/withdrawn request exists, allow re-requesting
         existing = PartnerAccessRequest.objects.filter(partner=profile, organisation=org).first()
@@ -1649,10 +1711,15 @@ class PartnerViewSet(viewsets.ViewSet):
         from .serializers import PartnerAccessRequestSerializer
 
         profile = self._get_profile(request)
-        reqs = PartnerAccessRequest.objects.filter(
-            partner=profile
-        ).select_related("organisation", "reviewed_by").order_by("-created_at")
-        return Response(PartnerAccessRequestSerializer(reqs, many=True).data)
+        found = []
+        for org_id in tenant_ids_for("partner_requests", profile.pk):
+            with bound_to(org_id):
+                for req in PartnerAccessRequest.objects.filter(
+                    partner=profile, organisation_id=org_id
+                ).select_related("organisation", "reviewed_by"):
+                    found.append((req.created_at, PartnerAccessRequestSerializer(req).data))
+        found.sort(key=lambda pair: pair[0], reverse=True)
+        return Response([data for _, data in found])
 
     @action(detail=True, methods=["delete"], url_path="access-requests")
     def withdraw_access_request(self, request, pk=None):
@@ -1665,10 +1732,15 @@ class PartnerViewSet(viewsets.ViewSet):
         from .serializers import PartnerAccessRequestSerializer
 
         profile = self._get_profile(request)
-        try:
-            req = PartnerAccessRequest.objects.get(id=pk, partner=profile)
-        except PartnerAccessRequest.DoesNotExist:
+        req, org_id = self._find_own(profile, "partner_requests", PartnerAccessRequest, pk)
+        if req is None:
             return Response({"error": "Request not found."}, status=404)
+        with bound_to(org_id):
+            return self._withdraw(request, profile, req)
+
+    def _withdraw(self, request, profile, req):
+        from django.utils import timezone as tz
+        from .models import PartnerAccessRequest, PartnerClientLink
 
         if req.status == PartnerAccessRequest.Status.WITHDRAWN:
             return Response({"error": "Request is already withdrawn."}, status=400)
@@ -1716,8 +1788,18 @@ class PartnerViewSet(viewsets.ViewSet):
         except ValueError:
             return Response({"error": "Invalid token format."}, status=400)
 
+        with tenant_of("partner_invite_token", token):
+            return self._accept_partner_invite(request, profile, token)
+
+    def _accept_partner_invite(self, request, profile, token):
+        from django.db import transaction as _tx
+        from django.utils import timezone as tz
+        from .models import PartnerAccessRequest, PartnerClientLink
+        from .serializers import PartnerAccessRequestSerializer
+
         try:
             req = PartnerAccessRequest.objects.select_related("organisation").get(
+                partner=profile,  # the owner made it for one named firm
                 invite_token=token,
                 invite_token_used=False,
                 status=PartnerAccessRequest.Status.PENDING,
@@ -1752,14 +1834,7 @@ class PartnerViewSet(viewsets.ViewSet):
             "invite_token_used", "status", "reviewed_at", "requested_by", "updated_at",
         ])
 
-        # Activate link + membership — bypass RLS for cross-org inserts.
-        # The partner's GUC is set to their own org but the link/membership
-        # targets the client org, which the RLS policy would otherwise block.
-        # SET LOCAL requires an active transaction to persist across statements.
-        from django.db import connection as _conn, transaction as _tx
         with _tx.atomic():
-            with _conn.cursor() as _cur:
-                _cur.execute("SET LOCAL row_security = OFF")
             link, created = PartnerClientLink.objects.get_or_create(
                 partner=profile,
                 organisation=req.organisation,
@@ -1793,19 +1868,16 @@ class PartnerViewSet(viewsets.ViewSet):
         # PartnerClientLink.is_active controls the portfolio link but doesn't
         # automatically revoke the Membership row — we re-check both here so
         # a manually deactivated membership doesn't grant continued data access.
-        active_member_org_ids = set(
-            Membership.objects.filter(
-                user=request.user, is_active=True
-            ).values_list("organisation_id", flat=True)
-        )
+        # A messaging-only grant gives no right to the client's figures.
+        active_member_org_ids = {
+            str(i) for i in Membership.objects.filter(user=request.user, is_active=True)
+            .exclude(role=Membership.Role.PARTNER_CONTACT)
+            .values_list("organisation_id", flat=True)
+        }
         org_ids = [
-            oid for oid in
-            profile.clients.filter(is_active=True).values_list("organisation_id", flat=True)
+            oid for oid in tenant_ids_for("partner_links", profile.pk)
             if oid in active_member_org_ids
         ]
-
-        if not org_ids:
-            return Response({"clients": [], "totals": {}})
 
         today = datetime.date.today()
         month_start = today.replace(day=1)
@@ -1813,7 +1885,7 @@ class PartnerViewSet(viewsets.ViewSet):
         clients_data = []
         totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": 0, "total_products": 0}
 
-        for link in profile.clients.filter(is_active=True, organisation_id__in=org_ids).select_related("organisation"):
+        def add(link):
             org = link.organisation
             oid = org.id
 
@@ -1852,6 +1924,17 @@ class PartnerViewSet(viewsets.ViewSet):
             totals["total_outstanding"] += float(outstanding)
             totals["total_customers"] += customers
             totals["total_products"] += products
+
+        for org_id in org_ids:
+            with bound_to(org_id):
+                link = profile.clients.filter(
+                    organisation_id=org_id, is_active=True
+                ).select_related("organisation").first()
+                if link:
+                    add(link)
+
+        if not clients_data:
+            return Response({"clients": [], "totals": {}})
 
         totals["client_count"] = len(clients_data)
         return Response({"clients": clients_data, "totals": totals})
@@ -2062,7 +2145,13 @@ class PartnerInvoiceViewSet(viewsets.ViewSet):
             return Response({"error": "client_org is required."}, status=400)
 
         # Security: client_org must be a managed client
-        if not PartnerClientLink.objects.filter(partner=profile, organisation_id=client_org_id, is_active=True).exists():
+        managed = str(client_org_id) in tenant_ids_for("partner_links", profile.pk)
+        if managed:
+            with bound_to(client_org_id):
+                managed = PartnerClientLink.objects.filter(
+                    partner=profile, organisation_id=client_org_id, is_active=True
+                ).exists()
+        if not managed:
             return Response({"error": "This organisation is not in your managed client portfolio."}, status=403)
 
         from .models import Organisation

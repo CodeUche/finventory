@@ -80,6 +80,10 @@ _LOOKUPS = {
     "invoice": ("sales.Invoice", "pk", {}),
     "sale_return": ("sales.SaleReturn", "pk", {}),
     "payroll_run": ("payroll.PayrollRun", "pk", {}),
+    # Core migration 0027: pass only the signed-in user's own partner profile id.
+    "partner_links": ("tenancy.PartnerClientLink", "partner_id", {}),
+    "partner_requests": ("tenancy.PartnerAccessRequest", "partner_id", {}),
+    "partner_invite_token": ("tenancy.PartnerAccessRequest", "invite_token", {}),
 }
 
 
@@ -91,7 +95,8 @@ def tenant_ids_for(kind: str, key) -> list:
         return []
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            cursor.execute("SELECT public.app_tenant_lookup(%s, %s)", [kind, key])
+            function = "app_partner_lookup" if kind.startswith("partner_") else "app_tenant_lookup"
+            cursor.execute(f"SELECT public.{function}(%s, %s)", [kind, key])
             return [str(row[0]) for row in cursor.fetchall()]
 
     from django.core.exceptions import ValidationError
