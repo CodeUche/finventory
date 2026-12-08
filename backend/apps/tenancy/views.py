@@ -13,6 +13,7 @@ from rest_framework.response import Response
 logger = logging.getLogger(__name__)
 
 from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
+from apps.core.tenant_context import bound_to, tenant_ids_for, tenant_of
 from apps.core.throttles import BankResolveRateThrottle, InvitationRateThrottle
 
 # Nigerian NUBAN account numbers are exactly 10 digits.
@@ -374,13 +375,21 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     def my_invitations(self, request):
         """GET /organisations/my_invitations/ — list pending invitations sent to the current user's email."""
-        invitations = Invitation.objects.filter(
-            email=request.user.email,
-            is_consumed=False,
-            is_rejected=False,
-            expires_at__gte=timezone.now(),
-        ).select_related("organisation", "invited_by").order_by("-created_at")
-        return Response(InvitationSerializer(invitations, many=True).data)
+        # Invitations sit in OTHER organisations than the caller's, so each is
+        # read inside the context of the one that sent it.
+        found = []
+        for org_id in tenant_ids_for("invitation_email", request.user.email):
+            with bound_to(org_id):
+                invitations = Invitation.objects.filter(
+                    organisation_id=org_id,
+                    email=request.user.email,
+                    is_consumed=False,
+                    is_rejected=False,
+                    expires_at__gte=timezone.now(),
+                ).select_related("organisation", "invited_by")
+                found += [(i.created_at, InvitationSerializer(i).data) for i in invitations]
+        found.sort(key=lambda pair: pair[0], reverse=True)
+        return Response([data for _, data in found])
 
     @action(detail=True, methods=["post"], permission_classes=[IsOwnerOrAdmin], url_path="remove_logo")
     def remove_logo(self, request, pk=None):
@@ -565,6 +574,10 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     def accept_invitation(self, request):
         """Accept a pending invitation using a token."""
         token = request.data.get("token")
+        with tenant_of("invitation_token", token):
+            return self._accept(request, token)
+
+    def _accept(self, request, token):
         try:
             invitation = Invitation.objects.get(
                 token=token,
@@ -586,6 +599,10 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         token = request.query_params.get("token")
         if not token:
             return Response({"error": "Token is required."}, status=status.HTTP_400_BAD_REQUEST)
+        with tenant_of("invitation_token", token):
+            return self._preview(token)
+
+    def _preview(self, token):
         try:
             invitation = Invitation.objects.select_related("organisation", "invited_by").get(
                 token=token,

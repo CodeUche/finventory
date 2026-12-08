@@ -25,6 +25,7 @@ from rest_framework.response import Response
 
 from apps.core.mixins import TenantFilterMixin
 from apps.core.permissions import IsOwnerOrAdmin, IsStaff
+from apps.core.tenant_context import bound_to, tenant_ids_for, tenant_of
 from apps.core.throttles import WebhookRateThrottle
 from apps.sales.models import Invoice
 
@@ -212,6 +213,24 @@ def _verify_platform_signature(raw_body: bytes, headers) -> bool:
         return False
 
 
+def _act_on_verified_event(provider, provider_slug, config, payload):
+    """The signature matched ``config``; act for that merchant and no other."""
+    event = provider.parse_event(payload)
+    if event is None:
+        return Response({'status': 'ignored'})
+
+    # A subscription payment is Audity's own billing, not a merchant sale.
+    metadata = (payload.get('data') or {}).get('metadata') or {}
+    if metadata.get('plan_id'):
+        from apps.subscriptions.services import PaystackSubscriptionService
+        PaystackSubscriptionService.activate_from_webhook(payload.get('data') or {})
+        return Response({'status': 'subscription'})
+
+    outcome = PaymentService.settle(config.organisation, provider_slug, event)
+    logger.info("%s webhook %s → %s", provider_slug, event.event_id, outcome)
+    return Response({'status': outcome})
+
+
 def _handle_webhook(request, provider_slug):
     raw_body = request.body
     try:
@@ -229,14 +248,22 @@ def _handle_webhook(request, provider_slug):
             event = payload.get('event') or ''
             data = payload.get('data') or {}
 
+            # PaymentHistory is tenant-locked and this call has no tenant: bind
+            # to the owner of the reference. Done here, on the signed route, and
+            # NOT inside PaymentEngine, which signed-in users also reach with a
+            # reference they typed.
             if event.startswith('refund.'):
-                PaymentEngine.handle_refund_webhook(data)
+                refunded = (data.get('transaction') or {}).get('reference') \
+                    or data.get('transaction_reference')
+                with tenant_of('payment_reference', refunded):
+                    PaymentEngine.handle_refund_webhook(data)
                 return Response({'status': 'refund_processed'})
 
             payment_kind = (data.get('metadata') or {}).get('payment_kind')
             if payment_kind in ('subscription', 'integration', 'connector_addon'):
                 reference = data.get('reference', '')
-                PaymentEngine.activate(reference)
+                with tenant_of('payment_reference', reference):
+                    PaymentEngine.activate(reference)
                 return Response({'status': payment_kind})
 
             logger.info("Platform paystack webhook event=%s ignored (no matching handler)", event)
@@ -245,31 +272,29 @@ def _handle_webhook(request, provider_slug):
             logger.exception("Platform webhook handling failed for provider=%s", provider_slug)
             return Response({'status': 'error_logged'})
 
+    # A provider calls with no tenant. Get the ids (only ids) of merchants who
+    # use this provider, then bind to one at a time and read its settings under
+    # row-level security. The secrets never leave that tenant's context.
+    candidates = tenant_ids_for('gateway_provider', provider_slug)
     org_id = _org_id_from_payload(provider_slug, payload)
-    configs = PaymentGatewayConfig.objects.filter(provider=provider_slug, is_active=True)
     if org_id:
-        configs = configs.filter(organisation_id=org_id)
+        candidates = [c for c in candidates if c == str(org_id).lower()]
 
     # Without an org hint we must try each merchant's secret — only the one that
     # actually signed this event can verify it, so nothing is trusted blindly.
-    for config in configs.select_related('organisation')[:50]:
-        provider = get_provider(config)
-        if not provider.verify_signature(raw_body, request.META):
-            continue
-        event = provider.parse_event(payload)
-        if event is None:
-            return Response({'status': 'ignored'})
-
-        # A subscription payment is Audity's own billing, not a merchant sale.
-        metadata = (payload.get('data') or {}).get('metadata') or {}
-        if metadata.get('plan_id'):
-            from apps.subscriptions.services import PaystackSubscriptionService
-            PaystackSubscriptionService.activate_from_webhook(payload.get('data') or {})
-            return Response({'status': 'subscription'})
-
-        outcome = PaymentService.settle(config.organisation, provider_slug, event)
-        logger.info("%s webhook %s → %s", provider_slug, event.event_id, outcome)
-        return Response({'status': outcome})
+    for candidate in candidates[:50]:
+        with bound_to(candidate):
+            config = (
+                PaymentGatewayConfig.objects
+                .filter(organisation_id=candidate, provider=provider_slug, is_active=True)
+                .select_related('organisation').first()
+            )
+            if config is None:
+                continue
+            provider = get_provider(config)
+            if not provider.verify_signature(raw_body, request.META):
+                continue
+            return _act_on_verified_event(provider, provider_slug, config, payload)
 
     logger.warning(
         "%s webhook could not be verified against any active configuration (ip=%s)",

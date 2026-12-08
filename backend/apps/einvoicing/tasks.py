@@ -31,7 +31,7 @@ import logging
 from celery import shared_task
 from django.utils import timezone
 
-from apps.core.tenant_context import for_each_organisation
+from apps.core.tenant_context import for_each_organisation, runs_for_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ _MAX_RETRIES = len(_RETRY_DELAYS)
     acks_late=True,           # only ACK after task completes — prevents lost tasks on worker crash
     reject_on_worker_lost=True,
 )
+@runs_for_tenant("invoice", "invoice_id")
 def request_irn(self, invoice_id: str) -> dict:
     """
     Submit an invoice to DigiTax for FIRS IRN clearance.
@@ -144,6 +145,7 @@ def request_irn(self, invoice_id: str) -> dict:
     max_retries=3,
     acks_late=True,
 )
+@runs_for_tenant("firs_submission", "submission_ref")
 def handle_irn_callback_task(
     self,
     submission_ref: str,
@@ -221,23 +223,19 @@ def report_b2c_invoices(self) -> dict:
     from apps.einvoicing.models import FirsSubmission, FirsConfig
     from apps.einvoicing.services import EInvoicingService, DigiTaxError
 
-    from apps.tenancy.models import Organisation
-
     stats = {"reported": 0, "failed": 0}
-
-    # Get distinct orgs that have BYPASSED submissions
-    org_ids = list(
-        FirsSubmission.objects
-        .filter(status=FirsSubmission.Status.BYPASSED)
-        .values_list("organisation_id", flat=True)
-        .distinct()
-    )
 
     # Per-org RLS context (NEW-7): the submission queries below select_related
     # into sales_invoice, which is RLS-protected — under the SENTINEL that
     # INNER JOIN eliminates every row, so nothing was ever reported to FIRS.
     def _report_for_org(org):
         org_id = org.id
+        # Asked per company: with no tenant set, row-level security hides every
+        # submission, so a single "who has any?" query found nobody.
+        if not FirsSubmission.objects.filter(
+            organisation_id=org_id, status=FirsSubmission.Status.BYPASSED,
+        ).exists():
+            return 0
         try:
             config = FirsConfig.objects.select_related("organisation").get(
                 organisation_id=org_id, is_enrolled=True
@@ -308,7 +306,6 @@ def report_b2c_invoices(self) -> dict:
     for_each_organisation(
         _report_for_org,
         task_name="einvoicing.report_b2c_invoices",
-        queryset=Organisation.objects.filter(id__in=org_ids, is_active=True),
     )
 
     logger.info(
@@ -386,6 +383,7 @@ def retry_failed_submissions(self) -> dict:
     max_retries=3,
     acks_late=True,
 )
+@runs_for_tenant("invoice", "invoice_id")
 def update_payment_status_firs(self, invoice_id: str) -> dict:
     """
     Notify DigiTax that an invoice has been paid.
@@ -458,6 +456,7 @@ def update_payment_status_firs(self, invoice_id: str) -> dict:
     acks_late=True,
     reject_on_worker_lost=True,
 )
+@runs_for_tenant("sale_return", "sale_return_id")
 def submit_credit_note_task(self, sale_return_id: str) -> dict:
     """
     Submit a credit note to DigiTax for a SaleReturn.
@@ -550,6 +549,7 @@ def submit_credit_note_task(self, sale_return_id: str) -> dict:
     max_retries=0,  # sandbox batches are not automatically retried
     acks_late=True,
 )
+@runs_for_tenant("organisation", "org_id")
 def run_sandbox_batch(self, org_id: str, mode: str, count: int = 50) -> dict:
     """
     Run a FIRS sandbox certification batch for the given organisation.

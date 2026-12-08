@@ -27,6 +27,8 @@ from contextlib import contextmanager
 
 from django.db import connection
 
+from apps.core.rls_policy import LOOKUP_FUNCTIONS
+
 APP_ROLE = "audity_app_test"
 
 
@@ -61,6 +63,9 @@ def ensure_app_role():
         cur.execute(
             f'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "{APP_ROLE}"'
         )
+        # Mirrors what the lookup migrations grant to audity_app.
+        for function in LOOKUP_FUNCTIONS:
+            cur.execute(f'GRANT EXECUTE ON FUNCTION {function} TO "{APP_ROLE}"')
 
 
 @contextmanager

@@ -32,8 +32,14 @@ whatever task ran next on the same worker — a cross-tenant data bug far worse
 than the one this module fixes.
 """
 
+import functools
+import inspect
 import logging
 from contextlib import contextmanager
+
+from django.apps import apps as django_apps
+from django.db import connection
+from django.utils import timezone
 
 from apps.core.middleware import SENTINEL, _set_org
 
@@ -56,6 +62,98 @@ def organisation_context(organisation_id):
         yield
     finally:
         _set_org(SENTINEL)
+
+
+# ── Finding the tenant when all we have is a reference, token or id ──────────
+
+# Mirrors core migration 0026 for SQLite (tests), which has no row-level
+# security and no function: (model, key field, extra filters).
+_LOOKUPS = {
+    "gateway_provider": ("payments.PaymentGatewayConfig", "provider", {"is_active": True}),
+    "payment_reference": ("subscriptions.PaymentHistory", "provider_payment_id", {}),
+    "firs_submission": ("einvoicing.FirsSubmission", "submission_ref", {}),
+    "telegram_code": ("connectors.ConnectorConnection", "pending_session_token",
+                      {"connector_key": "telegram", "status": "pending"}),
+    "api_key_prefix": ("integrations.OrganisationAPIKey", "key_prefix", {"is_active": True}),
+    "invitation_email": ("tenancy.Invitation", "email", {"is_consumed": False, "is_rejected": False}),
+    "invitation_token": ("tenancy.Invitation", "token", {}),
+    "invoice": ("sales.Invoice", "pk", {}),
+    "sale_return": ("sales.SaleReturn", "pk", {}),
+    "payroll_run": ("payroll.PayrollRun", "pk", {}),
+}
+
+
+def tenant_ids_for(kind: str, key) -> list:
+    """The organisation ids (strings) that own ``key``. Nothing but ids comes back."""
+    model_label, field, extra = _LOOKUPS[kind]  # an unknown kind is a bug
+    key = str(key or "")
+    if not key:
+        return []
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.app_tenant_lookup(%s, %s)", [kind, key])
+            return [str(row[0]) for row in cursor.fetchall()]
+
+    from django.core.exceptions import ValidationError
+
+    if kind == "invitation_email":
+        extra = {**extra, "expires_at__gte": timezone.now()}
+    try:
+        found = django_apps.get_model(model_label)._base_manager.filter(**{field: key}, **extra)
+        return sorted({str(i) for i in found.values_list("organisation_id", flat=True)})
+    except (ValueError, ValidationError):
+        return []  # not a well-formed id
+
+
+@contextmanager
+def bound_to(organisation_id):
+    """Like ``organisation_context``, but puts back whatever was set before.
+
+    For code that can run both on its own (a webhook, a worker) and inside a
+    request that already has a tenant (a task run eagerly). ``None`` changes
+    nothing, so an unknown reference stays untenanted and finds no rows.
+    """
+    if organisation_id is None or connection.vendor != "postgresql":
+        yield
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('app.current_org_id', TRUE)")
+        previous = cursor.fetchone()[0] or SENTINEL
+    _set_org(str(organisation_id))
+    try:
+        yield
+    finally:
+        _set_org(previous)
+
+
+@contextmanager
+def tenant_of(kind: str, key):
+    """Bind to the organisation that owns ``key``, for the duration of the block."""
+    ids = tenant_ids_for(kind, key)
+    with bound_to(ids[0] if ids else None):
+        yield
+
+
+def runs_for_tenant(kind: str, argument: str):
+    """Task decorator: bind to the tenant named (or owned) by one argument.
+
+    Goes UNDER ``@shared_task``. The task's signature is unchanged, so messages
+    already queued by the previous release still run. ``kind`` "organisation"
+    means the argument is the organisation id itself.
+    """
+    def decorate(fn):
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            key = signature.bind(*args, **kwargs).arguments[argument]
+            context = bound_to(key) if kind == "organisation" else tenant_of(kind, key)
+            with context:
+                return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorate
 
 
 def for_each_organisation(fn, *, task_name="", queryset=None):

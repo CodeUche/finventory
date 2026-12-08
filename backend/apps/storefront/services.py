@@ -12,9 +12,10 @@ import logging
 import secrets
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Sum
 
+from apps.core.middleware import _set_org
 from apps.core.utils import round_money
 from apps.sales.services import SaleService
 
@@ -38,16 +39,44 @@ class StorefrontBadInput(StorefrontError):
 class StorefrontService:
     @staticmethod
     def resolve(slug: str) -> Storefront:
-        """The only way a public request picks a tenant."""
+        """The only way a public request picks a tenant.
+
+        Also binds the database connection to that tenant, so every query that
+        follows is held to it by row-level security. RLSMiddleware clears the
+        binding when the request ends; a caller outside a request must clear it
+        itself.
+        """
+        slug = (slug or "").lower()
+        org_id = StorefrontService._published_org_id(slug)
+        if org_id is None:
+            raise StorefrontError("This shop is not available.")
+        _set_org(str(org_id))
         shop = (
             Storefront.objects
             .select_related("organisation")
-            .filter(slug=(slug or "").lower(), is_published=True)
+            .filter(organisation_id=org_id, slug=slug, is_published=True)
             .first()
         )
         if shop is None:
             raise StorefrontError("This shop is not available.")
         return shop
+
+    @staticmethod
+    def _published_org_id(slug: str):
+        """Which organisation owns this published slug, or None.
+
+        On PostgreSQL there is no tenant yet, so row-level security would hide
+        the row; the SECURITY DEFINER function from migration 0005 returns just
+        the organisation id.
+        """
+        if connection.vendor != "postgresql":
+            return (
+                Storefront.objects.filter(slug=slug, is_published=True)
+                .values_list("organisation_id", flat=True).first()
+            )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.storefront_published_org_id(%s)", [slug])
+            return cursor.fetchone()[0]
 
     @staticmethod
     def published_products(shop: Storefront):
