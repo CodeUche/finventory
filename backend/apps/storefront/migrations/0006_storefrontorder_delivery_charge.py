@@ -7,7 +7,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('storefront', '0004_wpc_delivery_vat'),
+        ('storefront', '0005_published_org_lookup'),
     ]
 
     operations = [
