@@ -39,6 +39,13 @@ from apps.tax.vat import compute_vat
 D = Decimal
 FIXTURE = Path(__file__).parent / "fixtures" / "delivery_vat_vectors.json"
 ON, OFF = True, False
+# switch on AND the charge priced like the goods (delivery_charge): what the screens send today
+PRICES = "prices"
+MODES = (ON, OFF, PRICES)
+
+
+def mode_name(mode):
+    return PRICES if mode == PRICES else ("on" if mode else "off")
 
 # name -> (lines [(unit_price, qty, discount %, rate %, inclusive, taxable)], shipping, adjustment)
 SCENARIOS = {
@@ -53,6 +60,7 @@ SCENARIOS = {
     "vat_inclusive": ([("1075", "1", "0", "7.5", True, True), ("1000", "1", "0", "7.5", False, True)], "300", "0"),
     "rounding_edges": ([("333.33", "1", "0", "7.5", False, True), ("333.33", "1", "0", "7.5", False, True),
                         ("333.34", "1", "0", "7.5", False, True)], "100.01", "0"),
+    "all_inclusive": ([("1075", "1", "0", "7.5", True, True)], "1500", "0"),
     "one_kobo_delivery": ([("10", "1", "0", "7.5", False, True), ("20", "1", "0", "7.5", False, True),
                            ("30", "1", "0", "7.5", False, True)], "0.01", "0"),
 }
@@ -90,11 +98,12 @@ class ParityBase(VatBase):
         return out
 
     def raise_sale(self, lines, shipping, adjustment, flag, **kw):
-        with override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=flag):
+        charge = {"delivery_charge" if flag == PRICES else "shipping_amount": D(shipping)}
+        with override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=bool(flag)):
             return SaleService.create_sale(
                 organisation=self.org, created_by=self.user, customer=self.customer, warehouse=self.wh,
                 items=self.items(lines), payment_method=kw.pop("payment_method", "credit"),
-                amount_paid=D("0"), shipping_amount=D(shipping), adjustment_amount=D(adjustment), **kw)
+                amount_paid=D("0"), adjustment_amount=D(adjustment), **charge, **kw)
 
     def api_lines(self, lines):
         return [{**i, "quantity": str(i["quantity"]), "unit_price": str(i["unit_price"]),
@@ -116,12 +125,12 @@ class ParityMatrix(ParityBase):
             self.assertEqual(sum((i.delivery_share for i in items), D("0")), inv.shipping_amount, f"{tag}: shares")
         else:
             self.assertEqual(inv.shipping_tax_amount, D("0"), f"{tag}: off means no delivery VAT")
-        self.assertEqual(inv.delivery_vat_applied, flag, f"{tag}: stamp")
+        self.assertEqual(inv.delivery_vat_applied, bool(flag), f"{tag}: stamp")
 
     def test_every_surface_agrees_with_the_saved_invoice(self):
         for name, (lines, shipping, adjustment) in SCENARIOS.items():
-            for flag in (ON, OFF):
-                tag = f"{name}/{'on' if flag else 'off'}"
+            for flag in MODES:
+                tag = f"{name}/{mode_name(flag)}"
                 with self.subTest(tag):
                     inv = self.raise_sale(lines, shipping, adjustment, flag)
                     inv.refresh_from_db()
@@ -133,19 +142,21 @@ class ParityMatrix(ParityBase):
                         inclusive = i.product.tax_type == "inclusive" and i.tax_rate > 0
                         basis.append((i.line_total if inclusive else i.line_total - i.tax_amount, i.tax_rate))
                     rule = delivery_vat.delivery_vat(inv.shipping_amount, basis) if flag else D("0")
-                    self.assertEqual(rule, inv.shipping_tax_amount, f"{tag}: pure rule")
+                    if flag != PRICES:
+                        self.assertEqual(rule, inv.shipping_tax_amount, f"{tag}: pure rule")
 
                     # Edit Invoice: the same lines and delivery give the same total, and the stamp stays
                     with override_settings(SALES_DELIVERY_VAT_FOLLOWS_GOODS=not flag):   # even if the switch flipped since
                         res = self.api.patch(f"{URL}{inv.id}/edit_lines/", {
-                            "items": self.api_lines(lines), "shipping_amount": shipping,
+                            "items": self.api_lines(lines),
+                            ("delivery_charge" if flag == PRICES else "shipping_amount"): shipping,
                             "adjustment_amount": adjustment}, format="json")
                     self.assertEqual(res.status_code, 200, f"{tag}: edit {getattr(res, 'data', None)}")
                     again = Invoice.objects.get(id=inv.id)
                     self.assertEqual(
                         (again.total_amount, again.tax_amount, again.shipping_tax_amount),
                         (inv.total_amount, inv.tax_amount, inv.shipping_tax_amount), f"{tag}: edit invoice")
-                    self.assertEqual(again.delivery_vat_applied, flag, f"{tag}: edit keeps the stamp")
+                    self.assertEqual(again.delivery_vat_applied, bool(flag), f"{tag}: edit keeps the stamp")
 
                     # proforma, then confirmed: one figure
                     pro = self.raise_sale(lines, shipping, adjustment, flag, is_proforma=True)
@@ -173,8 +184,8 @@ class ParityMatrix(ParityBase):
     def test_the_vat_function_the_ledger_and_the_turnover_lines_agree(self):
         today = timezone.localdate()
         for name, (lines, shipping, adjustment) in SCENARIOS.items():
-            for flag in (ON, OFF):
-                tag = f"{name}/{'on' if flag else 'off'}"
+            for flag in MODES:
+                tag = f"{name}/{mode_name(flag)}"
                 with self.subTest(tag):
                     from apps.accounting.models import JournalEntry
                     JournalEntry.objects.filter(organisation=self.org).delete()
@@ -309,7 +320,7 @@ class TheVectorsTheScreensAreTestedAgainst(ParityBase):
         out = []
         cases = [(k, *v) for k, v in SCENARIOS.items()] + self.random_cases()
         for name, lines, shipping, adjustment in cases:
-            for flag in (ON, OFF):
+            for flag in MODES:
                 try:
                     inv = self.raise_sale(lines, shipping, adjustment, flag)
                 except ValueError:
@@ -317,8 +328,8 @@ class TheVectorsTheScreensAreTestedAgainst(ParityBase):
                 inv.refresh_from_db()
                 rows = list(inv.items.all())
                 out.append({
-                    "name": f"{name}/{'on' if flag else 'off'}",
-                    "deliveryVat": flag,
+                    "name": f"{name}/{mode_name(flag)}",
+                    "deliveryVat": bool(flag), "followsPrices": flag == PRICES,
                     "shipping": shipping, "adjustment": adjustment,
                     "lines": [{"unitPrice": price, "quantity": qty, "discountPercent": disc,
                                "taxRate": rate if taxable else "0", "inclusive": inclusive}

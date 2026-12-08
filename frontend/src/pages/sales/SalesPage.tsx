@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { deliveryFigures, roundMoney } from '@/lib/saleMath'
 import { useIsMounted } from '@/hooks/useIsMounted'
 import { confirmDialog } from '@/lib/dialog'
 import { useDataRefresh } from '@/hooks/useDataRefresh'
@@ -234,9 +235,9 @@ export default function SalesPage() {
       lines: receiptItems.lines,
       subtotal: inv.subtotal,
       tax: inv.tax_amount,
-      taxIncluded: receiptItems.taxIncluded,
-      delivery: inv.shipping_amount,
-      deliveryTax: inv.shipping_tax_amount,
+      taxIncluded: roundMoney(receiptItems.taxIncluded + deliveryFigures(inv).vatIncluded),
+      delivery: deliveryFigures(inv).charge,
+      deliveryTax: deliveryFigures(inv).vatOnTop,
       discount: inv.discount_amount,
       total: inv.total_amount,
       payments: (inv.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
@@ -326,7 +327,7 @@ export default function SalesPage() {
 
   const closeDetail = () => { setSelected(null); setDetail(null) }
 
-  // After a refund or void the server cache for this invoice and the list is stale: skip it, then
+  // After a refund, void or return the server cache for this invoice and the list is stale: skip it, then
   // reload both the open drawer and the list so neither shows the old amounts.
   const refreshAfterMoney = async (id: string) => {
     bypassNextGets(3000)
@@ -701,8 +702,8 @@ export default function SalesPage() {
       returnKey.current = newIdempotencyKey()
       toast.success('Return processed successfully')
       setShowReturn(false)
-      closeDetail()
-      load()
+      // the open drawer and the list still hold the paid state: fetch both again, past the cache
+      await refreshAfterMoney(selected.id)
     } catch (err: any) {
       const apiErr = err?.response?.data?.error
       const msg = typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? 'Failed to process return')

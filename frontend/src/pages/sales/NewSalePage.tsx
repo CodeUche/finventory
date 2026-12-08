@@ -17,7 +17,7 @@ import { customerApi, inventoryApi, locationApi, salesApi, savedMessage, taxApi,
 import { printReceipt, formatReceiptTime } from '@/lib/receipt'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
-import { saleBreakdown, saleLine, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, saleLine, roundMoney, deliveryFigures, type SaleLineInput } from '@/lib/saleMath'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { useNotifications } from '@/contexts/NotificationsContext'
@@ -188,7 +188,9 @@ export default function NewSalePage() {
   // cached record without the field means the server's default, which is on.
   const deliveryVatOn = organisation?.delivery_vat_follows_goods !== false
   const breakdown = saleBreakdown(filled.map(toSaleLine), deliveryNum, adjustmentNum, deliveryVatOn)
-  const deliveryTax = breakdown.deliveryTax
+  // Only the VAT added on top gets its own "VAT on delivery" row; with VAT-inclusive prices it is in the charge.
+  const deliveryTax = roundMoney(breakdown.deliveryTax - breakdown.deliveryTaxIncluded)
+  const deliveryTaxInside = breakdown.deliveryTaxIncluded
   const amounts = breakdown.lines
   const subtotal = breakdown.subtotal
   const discountTotal = breakdown.discount
@@ -446,6 +448,8 @@ export default function NewSalePage() {
         due_date: dueDate || null,
         defer_fulfillment: fulfil === 'later',
         shipping_amount: deliveryNum.toFixed(4),
+        // the charge as typed, priced like the goods (shipping_amount stays for an older server)
+        delivery_charge: deliveryNum.toFixed(4),
       } : {}),
       // A sale or proforma never carries the invoice-only fields; "fulfil later" on a
       // credit sale is the one thing it can ask for.
@@ -579,10 +583,11 @@ export default function NewSalePage() {
           discount: made.discount_amount ?? discountTotal,
           tax: made.tax_amount ?? (taxTotal + taxIncluded),
           // VAT already inside VAT-inclusive prices: shown as information, not added.
-          taxIncluded,
-          // The delivery charge and the VAT on it, printed as their own rows (tax above holds both VATs).
-          delivery: parseFloat(made.shipping_amount) || deliveryNum || undefined,
-          deliveryTax: parseFloat(made.shipping_tax_amount) || deliveryTax || undefined,
+          taxIncluded: roundMoney(taxIncluded
+            + (made.shipping_tax_amount != null ? deliveryFigures(made).vatIncluded : deliveryTaxInside)),
+          // The delivery charge and the VAT added to it, as their own rows (tax above holds all the VAT).
+          delivery: (made.shipping_tax_amount != null ? deliveryFigures(made).charge : deliveryNum) || undefined,
+          deliveryTax: (made.shipping_tax_amount != null ? deliveryFigures(made).vatOnTop : deliveryTax) || undefined,
           total: made.total_amount ?? grandTotal,
           payments: !payNow ? [] : [{ method: paymentMethod, amount: made.amount_paid ?? grandTotal }],
           amountTendered: tendered || undefined,
@@ -1018,6 +1023,12 @@ export default function NewSalePage() {
               <div className="ds-sum-row text-slate-400">
                 <span>VAT on delivery</span>
                 <span className="text-white" data-testid="delivery-vat">+ {formatCurrency(deliveryTax)}</span>
+              </div>
+            )}
+            {deliveryTaxInside > 0 && (
+              <div className="ds-sum-row text-slate-400">
+                <span>VAT included in delivery</span>
+                <span className="text-white" data-testid="delivery-vat-included">{formatCurrency(deliveryTaxInside)}</span>
               </div>
             )}
             <div className="ds-sum-row border-t border-surface-700 pt-3">

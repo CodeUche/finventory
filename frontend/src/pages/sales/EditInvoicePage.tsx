@@ -4,7 +4,7 @@ import { ArrowLeft, Minus, Plus, Search, Trash2, User, AlertTriangle, Loader2, I
 import toast from 'react-hot-toast'
 import { customerApi, inventoryApi, salesApi, taxApi } from '@/services/api'
 import { formatCurrency, stripCommas } from '@/lib/utils'
-import { saleBreakdown, productTaxRate, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, productTaxRate, roundMoney, type SaleLineInput } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 import AmountInput from '@/components/AmountInput'
 import EditableTotal from '@/components/EditableTotal'
@@ -153,7 +153,9 @@ export default function EditInvoicePage() {
   // not quietly given VAT by an edit, one raised under it keeps it. The server decides; we read it.
   const deliveryVatOn = invoice?.delivery_vat_applied === true
   const keptAdjustment = parseFloat(invoice?.adjustment_amount ?? '0') || 0   // an edit carries the old adjustment forward
-  const breakdown = saleBreakdown(cart.map(toSaleLine), shippingNum, keptAdjustment, deliveryVatOn)
+  // Raised before delivery was priced like the goods: VAT stays on top. The server says which.
+  const followsPrices = invoice?.delivery_follows_prices === true
+  const breakdown = saleBreakdown(cart.map(toSaleLine), shippingNum, keptAdjustment, deliveryVatOn, followsPrices)
   const lineVatAt = (i: number) => breakdown.lines[i]?.tax ?? 0
   const lineVat = (c: CartItem) => lineVatAt(cart.indexOf(c))
 
@@ -161,7 +163,8 @@ export default function EditInvoicePage() {
   const subtotal      = breakdown.subtotal
   const discountTotal = breakdown.discount
   const taxTotal      = cart.reduce((sum, c, i) => sum + (c.product.tax_type === 'inclusive' ? 0 : lineVatAt(i)), 0)
-  const deliveryTax   = breakdown.deliveryTax
+  const deliveryTaxInside = breakdown.deliveryTaxIncluded
+  const deliveryTax   = roundMoney(breakdown.deliveryTax - deliveryTaxInside)
   // Line-items-only total (post-discount, pre-VAT) — what EditableTotal back-
   // solves unit prices against, same reasoning as New Invoice: it has no
   // notion of tax or shipping, so those must never be folded into its target.
@@ -198,7 +201,8 @@ export default function EditInvoicePage() {
       setPaymentMethod((inv as any).payment_method ?? 'cash')
       setIssueDate(isoToDDMMYYYY(inv.issue_date ?? ''))
       setDueDate(isoToDDMMYYYY((inv as any).due_date ?? ''))
-      setShippingAmount((inv as any).shipping_amount && parseFloat((inv as any).shipping_amount) > 0 ? String((inv as any).shipping_amount) : '')
+      const typed = inv.delivery_charge ?? inv.shipping_amount
+      setShippingAmount(typed && parseFloat(typed) > 0 ? String(typed) : '')
 
       // Pre-populate customer display
       if ((inv as any).customer_name) {
@@ -256,6 +260,7 @@ export default function EditInvoicePage() {
         warehouse_id: selectedWarehouse || undefined,
         customer_id: selectedCustomer?.id ?? null,
         shipping_amount: shippingNum.toFixed(4),
+        ...(followsPrices ? { delivery_charge: shippingNum.toFixed(4) } : {}),
       }
 
       await salesApi.editLines(id, payload)
@@ -454,6 +459,9 @@ export default function EditInvoicePage() {
                   </div>
                   {deliveryTax > 0 && (
                     <div className="flex justify-between text-sm"><span className="text-slate-400">VAT on delivery</span><span className="text-white" data-testid="edit-delivery-vat">+ {formatCurrency(deliveryTax)}</span></div>
+                  )}
+                  {deliveryTaxInside > 0 && (
+                    <div className="flex justify-between text-sm"><span className="text-slate-400">VAT included in delivery</span><span className="text-white" data-testid="edit-delivery-vat-included">{formatCurrency(deliveryTaxInside)}</span></div>
                   )}
                   {shippingNum > 0 && invoice && !deliveryVatOn && (
                     <p className="text-xs text-slate-400" data-testid="edit-delivery-vat-note">

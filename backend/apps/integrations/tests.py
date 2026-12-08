@@ -19,6 +19,7 @@ import socket
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
@@ -106,6 +107,14 @@ class OutboxTransactionTests(TransactionTestCase):
     """
 
     serialized_rollback = True
+
+    def _fixture_setup(self):
+        # A TransactionTestCase that ran before this one flushes the database and Django then rebuilds the
+        # content types with new ids; restoring the serialized rows on top of them collides on
+        # (app_label, model) on PostgreSQL. Clear them first: the restore brings back the originals.
+        ContentType.objects.all().delete()
+        ContentType.objects.clear_cache()
+        super()._fixture_setup()
 
     def setUp(self):
         self.user = _make_user("owner@example.com")

@@ -76,6 +76,8 @@ export interface ShopOrder {
   delivery_fee?: string
   /** VAT on the delivery charge; delivery follows the goods. Already inside `total`. */
   delivery_vat?: string
+  /** The part of delivery_vat already inside the delivery fee (VAT-inclusive prices). */
+  delivery_vat_included?: string
   total: string
   items: ShopOrderItem[]
   created_at: string
@@ -86,6 +88,8 @@ export interface ShopQuote {
   subtotal: string
   delivery_fee: string
   delivery_vat: string
+  /** The part of delivery_vat already inside the delivery fee (VAT-inclusive prices). */
+  delivery_vat_included?: string
   total: string
   /** VAT already inside the goods prices. */
   vat_included: string

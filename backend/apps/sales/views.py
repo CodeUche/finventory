@@ -344,6 +344,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 wht=_create_wht_spec(d),
                 defer_fulfillment=d.get("defer_fulfillment", False),
                 shipping_amount=d.get("shipping_amount"),
+                delivery_charge=d.get("delivery_charge"),
                 adjustment_amount=d.get("adjustment_amount"),
                 # A walk-in sale (no customer) must always be paid in full: there is
                 # nobody to chase for the rest. Only a manager or above may record one
@@ -543,6 +544,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 due_date=parse_date(request.data.get("due_date")),
                 payment_method=request.data.get("payment_method"),
                 shipping_amount=request.data.get("shipping_amount"),
+                delivery_charge=request.data.get("delivery_charge"),
             )
         except Exception as exc:
             return _error_response(exc, "update this invoice")

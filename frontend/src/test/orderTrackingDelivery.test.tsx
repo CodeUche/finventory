@@ -46,4 +46,10 @@ describe('OrderTrackingPage money rows', () => {
     await show()
     expect(screen.queryByTestId('tracking-delivery-vat')).toBeNull()
   })
+  it('shows a VAT-inclusive delivery fee as the customer pays it, with no VAT row on top', async () => {
+    order.current = { ...base, delivery_fee: '1395.35', delivery_vat: '104.65', delivery_vat_included: '104.65', total: '2575.00' }
+    await show()
+    expect(screen.getByTestId('tracking-delivery').textContent).toContain('1,500.00')
+    expect(screen.queryByTestId('tracking-delivery-vat')).toBeNull()
+  })
 })

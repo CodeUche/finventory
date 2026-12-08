@@ -10,6 +10,7 @@ import { customerApi, bypassNextGets } from '@/services/api'
 import ExportButton from '@/components/ExportButton'
 import SortSelect from '@/components/SortSelect'
 import { formatCurrency, formatDate, getStatusColor, stripCommas, normalizeAmountStr } from '@/lib/utils'
+import { deliveryFigures } from '@/lib/saleMath'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { FieldTooltip } from '@/components/FieldTooltip'
@@ -1147,7 +1148,11 @@ const [stmtMaximized, setStmtMaximized] = useState(false)
                                           <td className="px-2 py-2.5 text-slate-300 overflow-hidden">
                                             <span className="font-medium block truncate">Delivery</span>
                                             {(parseFloat(inv.shipping_tax_amount ?? '0') || 0) > 0 && (
-                                              <span className="text-[10px] text-blue-400">+{formatCurrency(parseFloat(inv.shipping_tax_amount))} VAT on delivery</span>
+                                              <span className="text-[10px] text-blue-400">
+                                                {deliveryFigures(inv).vatOnTop > 0
+                                                  ? `+${formatCurrency(deliveryFigures(inv).vatOnTop)} VAT on delivery`
+                                                  : `includes ${formatCurrency(deliveryFigures(inv).vatIncluded)} VAT`}
+                                              </span>
                                             )}
                                           </td>
                                           <td className="px-2 py-2.5" /><td className="px-2 py-2.5" /><td className="px-2 py-2.5" />

@@ -13,6 +13,11 @@
  *   inclusive : tax = round(after × rate / (100 + rate)), line total = after
  *   invoice total = Σ line totals + shipping + VAT on the delivery charge
  *
+ * The delivery charge is priced like the goods (`followsPrices`): the share that travels with a VAT-inclusive line
+ * already contains its VAT, the share that travels with an exclusive line has VAT added. The server stores the
+ * charge ex-VAT as `shipping_amount` and the charge as typed as `delivery_charge`. Invoices raised before this
+ * (`delivery_follows_prices` false) keep VAT on top of every share.
+ *
  * VAT on the delivery charge follows the goods (apps/sales/delivery_vat.py, ported step by step in
  * splitDelivery below): the charge is shared between the lines by value, each share carries its own
  * line's rate, rounded line by line. It applies only when the server says the rule is on (the
@@ -117,58 +122,78 @@ export function allocateAdjustment(afters: number[], adjustment: number): Adjust
 }
 
 export interface DeliverySplit {
-  /** Each line's share of the delivery charge, in the order of the lines. */
+  /** Each line's share of the delivery charge BEFORE VAT, in the order of the lines. */
   shares: number[]
   /** The VAT on each share, at that line's own rate. */
   vats: number[]
-  /** Σ vats: the "VAT on delivery". */
+  /** Σ vats: all the VAT on the delivery. */
   vat: number
+  /** The part of `vat` that is already inside the charge (VAT-inclusive lines). */
+  included: number
 }
 
 /**
  * Share a delivery charge between the lines by value and charge each share the VAT of its own line.
  * Step for step the server's apps.sales.delivery_vat.split_delivery:
  *   share_i = round2(shipping × value_i / Σ value), the LAST line takes shipping − the shares before it;
- *   vat_i   = round2(share_i × rate_i / 100), line by line.
+ *   vat_i   = round2(share_i × rate_i / 100), line by line; for a VAT-inclusive line
+ *             round2(share_i × rate_i / (100 + rate_i)), taken out of the share.
  * `basis` is each line's value after discount and its share of the adjustment (before VAT), and its rate in
  * percent. Whole kobo in BigInt: no float error, half-up like the server's Decimal ROUND_HALF_UP.
  */
-export function splitDelivery(shipping: number, basis: { value: number; rate: number }[]): DeliverySplit {
+export function splitDelivery(shipping: number, basis: { value: number; rate: number; inclusive?: boolean }[]): DeliverySplit {
   const zeros = basis.map(() => 0)
   const shipK = toKobo(roundMoney(shipping || 0))
-  if (shipK <= 0n || basis.length === 0) return { shares: zeros, vats: zeros, vat: 0 }
+  if (shipK <= 0n || basis.length === 0) return { shares: zeros, vats: zeros, vat: 0, included: 0 }
   const valueK = basis.map((b) => toKobo(b.value))
   const baseK = valueK.reduce((a, b) => a + b, 0n)
-  if (baseK <= 0n) return { shares: zeros, vats: zeros, vat: 0 }
+  if (baseK <= 0n) return { shares: zeros, vats: zeros, vat: 0, included: 0 }
   const shares: bigint[] = []
   const vats: bigint[] = []
   let running = 0n
+  let included = 0n
   basis.forEach((b, i) => {
     const share = i === basis.length - 1 ? shipK - running : ratioKobo(shipK * valueK[i], baseK)
     running += share
-    shares.push(share)
     // the rate has at most two decimals (7.5 -> 750 hundredths of a percent)
-    vats.push(ratioKobo(share * BigInt(Math.round((b.rate || 0) * 100)), 10000n))
+    const rate = BigInt(Math.round((b.rate || 0) * 100))
+    if (b.inclusive && rate > 0n) {
+      const vat = ratioKobo(share * rate, 10000n + rate)
+      included += vat
+      shares.push(share - vat)
+      vats.push(vat)
+    } else {
+      shares.push(share)
+      vats.push(ratioKobo(share * rate, 10000n))
+    }
   })
   const vatK = vats.reduce((a, b) => a + b, 0n)
-  return { shares: shares.map((k) => Number(k) / 100), vats: vats.map((k) => Number(k) / 100), vat: Number(vatK) / 100 }
+  return {
+    shares: shares.map((k) => Number(k) / 100), vats: vats.map((k) => Number(k) / 100),
+    vat: Number(vatK) / 100, included: Number(included) / 100,
+  }
 }
 
 export interface SaleBreakdown extends SaleTotals {
   /** Per line, with its share of the adjustment already in (VAT included). */
   lines: SaleLineAmounts[]
   adjustmentError: AdjustmentSplit['error']
-  /** VAT charged on the delivery charge (0 when the rule is off or there is no delivery charge). Already in `total`. */
+  /** All the VAT on the delivery charge (0 when the rule is off or there is no delivery charge). Already in `total`. */
   deliveryTax: number
+  /** The part of deliveryTax that is inside the charge typed (VAT-inclusive prices): not added to the total. */
+  deliveryTaxIncluded: number
   /** Per line: its share of the delivery charge and the VAT on it. */
   delivery: DeliverySplit
 }
 
 /** Every figure a sale screen shows, line by line, equal to what the server saves. `adjustment` is the
- *  signed "Total adjustment"; `shipping` is the delivery charge. `deliveryVat` is the server's switch
+ *  signed "Total adjustment"; `shipping` is the delivery charge as typed. `followsPrices` false is an invoice raised
+ *  before the charge was priced like the goods (VAT on top of every share). `deliveryVat` is the server's switch
  *  (the organisation's `delivery_vat_follows_goods`): on, the charge carries the VAT of the goods it travels
  *  with; off, it carries none. The caller passes what the server told it, so the two cannot disagree. */
-export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment = 0, deliveryVat = false): SaleBreakdown {
+export function saleBreakdown(
+  inputs: SaleLineInput[], shipping = 0, adjustment = 0, deliveryVat = false, followsPrices = true,
+): SaleBreakdown {
   const plain = inputs.map((l) => saleLine(l))
   const split = allocateAdjustment(plain.map((a) => roundMoney(a.subtotal - a.discount)), adjustment)
   const lines = inputs.map((l, i) => saleLine(l, split.shares[i]))
@@ -176,6 +201,7 @@ export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment 
     ? splitDelivery(shipping, inputs.map((l, i) => ({
         // the line's value after discount and its adjustment share, before VAT: the server's tax basis
         value: roundMoney(plain[i].subtotal - plain[i].discount + split.shares[i]), rate: l.taxRate ?? 0,
+        inclusive: followsPrices && l.inclusive,
       })))
     : splitDelivery(0, inputs.map(() => ({ value: 0, rate: 0 })))
   const sum = lines.reduce(
@@ -190,10 +216,11 @@ export function saleBreakdown(inputs: SaleLineInput[], shipping = 0, adjustment 
     discount: roundMoney(sum.discount),
     tax: roundMoney(sum.tax),
     lineTotal: roundMoney(sum.lineTotal),
-    total: roundMoney(sum.lineTotal + (shipping || 0) + delivery.vat),
+    total: roundMoney(sum.lineTotal + (shipping || 0) + delivery.vat - delivery.included),
     lines,
     adjustmentError: split.error,
     deliveryTax: delivery.vat,
+    deliveryTaxIncluded: delivery.included,
     delivery,
   }
 }
@@ -220,4 +247,17 @@ export function saleTaxIncluded(lines: SaleLineInput[]): number {
   return roundMoney(
     lines.reduce((a, l) => a + (l.inclusive && (l.taxRate ?? 0) > 0 ? saleLine(l).tax : 0), 0),
   )
+}
+
+/** How a saved invoice's delivery reads on a screen or a document: the charge as the customer pays it, the VAT
+ *  added on top of it, and the VAT already inside it. `shipping_amount` is ex-VAT in the books. */
+export function deliveryFigures(inv: {
+  shipping_amount?: string | number | null
+  shipping_tax_amount?: string | number | null
+  delivery_vat_included?: string | number | null
+}): { charge: number; vatOnTop: number; vatIncluded: number } {
+  const net = Number(inv.shipping_amount ?? 0) || 0
+  const vat = Number(inv.shipping_tax_amount ?? 0) || 0
+  const inside = Number(inv.delivery_vat_included ?? 0) || 0
+  return { charge: roundMoney(net + inside), vatOnTop: roundMoney(vat - inside), vatIncluded: inside }
 }

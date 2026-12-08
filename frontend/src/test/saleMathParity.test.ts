@@ -14,6 +14,7 @@ import { saleBreakdown, splitDelivery, type SaleLineInput } from '../lib/saleMat
 interface Vector {
   name: string
   deliveryVat: boolean
+  followsPrices: boolean
   shipping: string
   adjustment: string
   lines: { unitPrice: string; quantity: string; discountPercent: string; taxRate: string; inclusive: boolean }[]
@@ -41,11 +42,12 @@ describe('saleMath equals the server for every committed vector', () => {
     expect(vectors.some((v) => v.lines.length > 1 && new Set(v.lines.map((l) => l.taxRate)).size > 1)).toBe(true)
     expect(vectors.some((v) => v.lines.some((l) => l.inclusive))).toBe(true)
     expect(vectors.some((v) => Number(v.adjustment) !== 0)).toBe(true)
+    expect(vectors.some((v) => v.followsPrices && v.lines.every((l) => l.inclusive) && Number(v.shipping) > 0)).toBe(true)
   })
 
   for (const v of vectors) {
     it(v.name, () => {
-      const b = saleBreakdown(v.lines.map(toInput), Number(v.shipping), Number(v.adjustment), v.deliveryVat)
+      const b = saleBreakdown(v.lines.map(toInput), Number(v.shipping), Number(v.adjustment), v.deliveryVat, v.followsPrices)
       expect(b.adjustmentError).toBeNull()
       expect(f2(b.subtotal)).toBe(v.expected.subtotal)
       expect(f2(b.discount)).toBe(v.expected.discount)
@@ -88,6 +90,17 @@ describe('splitDelivery, the accountant and tax examples', () => {
     const b = saleBreakdown([{ unitPrice: 1000, quantity: 2, taxRate: 0 }], 500, 0, true)
     expect(b.deliveryTax).toBe(0)
     expect(b.total).toBe(2500)
+  })
+  it('VAT-inclusive prices: the 1,500 fee includes its VAT and the customer pays 1,500', () => {
+    const b = saleBreakdown([{ unitPrice: 1075, quantity: 1, taxRate: 7.5, inclusive: true }], 1500, 0, true)
+    expect(b.deliveryTax).toBe(104.65)
+    expect(b.deliveryTaxIncluded).toBe(104.65)
+    expect(b.delivery.shares).toEqual([1395.35])
+    expect(b.total).toBe(2575)
+  })
+  it('an invoice raised before that keeps VAT on top', () => {
+    const b = saleBreakdown([{ unitPrice: 1075, quantity: 1, taxRate: 7.5, inclusive: true }], 1500, 0, true, false)
+    expect([b.deliveryTax, b.deliveryTaxIncluded, b.total]).toEqual([112.5, 0, 2687.5])
   })
   it('with the switch off the delivery carries no VAT (the old behaviour)', () => {
     const b = saleBreakdown([{ unitPrice: 1000, quantity: 2, taxRate: 7.5 }], 500, 0, false)

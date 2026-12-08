@@ -141,12 +141,28 @@ class Invoice(TenantAwareModel):
     # apps.sales.rules.DELIVERY_VAT_FOLLOWS_GOODS). Already inside tax_amount
     # and total_amount; kept separately so documents can show it.
     shipping_tax_amount = MoneyField(default=0)
+    # The delivery charge as quoted, when it is priced like the goods: with VAT-inclusive prices it contains
+    # its VAT and shipping_amount (always ex-VAT) is smaller. NULL = an invoice raised before this, or by a
+    # caller that gave the ex-VAT figure: VAT is on top of shipping_amount.
+    delivery_charge = MoneyField(null=True, blank=True, default=None)
     # Was this invoice raised under the "delivery VAT follows the goods" rule? Stamped once
     # when the invoice is created, from apps.sales.rules, and kept when it is edited, so an
     # invoice raised before the rule was on keeps its original treatment (an edit never
     # quietly adds VAT to it) and one raised under the rule keeps it even when every line
     # is zero-rated (where shipping_tax_amount alone cannot tell).
     delivery_vat_applied = models.BooleanField(default=False, db_default=False)
+
+    @property
+    def delivery_vat_included(self) -> Decimal:
+        """The part of shipping_tax_amount that is inside delivery_charge."""
+        if self.delivery_charge is None:
+            return Decimal("0")
+        return Decimal(str(self.delivery_charge)) - Decimal(str(self.shipping_amount or 0))
+
+    @property
+    def delivery_follows_prices(self) -> bool:
+        """An edit prices the delivery like the goods: not for one raised with VAT on top of its charge."""
+        return self.delivery_charge is not None or not self.shipping_amount
     # Signed whole-invoice adjustment (negative = discount, positive =
     # surcharge), spread across the lines before VAT. Already reflected in
     # every line_total and in total_amount.

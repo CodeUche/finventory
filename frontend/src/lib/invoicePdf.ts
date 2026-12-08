@@ -1,6 +1,7 @@
 import type { Invoice } from '@/types'
 import { urlToDataUrl } from '@/services/api'
 import { formatDate } from '@/lib/utils'
+import { deliveryFigures } from '@/lib/saleMath'
 
 export interface PdfPreview { url: string; filename: string }
 
@@ -199,8 +200,12 @@ export async function buildInvoicePDF(
   totalRows.push({ label: 'Subtotal', value: pdfMoney(subtotalNum) })
   if (discountNum > 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(discountNum)}`, color: COLORS.AMBER })
   if (taxNum - shipTaxNum > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(taxNum - shipTaxNum) })
-  if (shippingNum > 0) totalRows.push({ label: 'Delivery', value: pdfMoney(shippingNum) })
-  if (shipTaxNum > 0)  totalRows.push({ label: 'VAT on delivery', value: pdfMoney(shipTaxNum) })
+  const delivery = deliveryFigures(inv)
+  if (shippingNum > 0) totalRows.push({
+    label: delivery.vatIncluded > 0 ? `Delivery (incl. VAT ${pdfMoney(delivery.vatIncluded)})` : 'Delivery',
+    value: pdfMoney(delivery.charge),
+  })
+  if (delivery.vatOnTop > 0) totalRows.push({ label: 'VAT on delivery', value: pdfMoney(delivery.vatOnTop) })
   if (discountNum > 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)

@@ -172,8 +172,10 @@ class StorefrontService:
         order.subtotal = priced["subtotal"]
         order.delivery_fee = priced["delivery_fee"]
         order.delivery_vat = priced["delivery_vat"]
+        order.delivery_charge = priced["delivery_charge"]
         order.total = priced["total"]
-        order.save(update_fields=["subtotal", "delivery_fee", "delivery_vat", "total", "updated_at"])
+        order.save(update_fields=[
+            "subtotal", "delivery_fee", "delivery_vat", "delivery_charge", "total", "updated_at"])
         return order
 
     @staticmethod
@@ -205,7 +207,7 @@ class StorefrontService:
             wanted[line["product_id"]] = line["quantity"]
 
         subtotal = ZERO
-        basis = []          # [(line value before VAT, VAT rate)] for the delivery VAT, as the invoice will see it
+        basis = []          # [(line value, VAT rate, price includes VAT)] for the delivery VAT, as the invoice will see it
         lines = []
         vat_included = ZERO
         for product_id, quantity in wanted.items():
@@ -226,7 +228,7 @@ class StorefrontService:
             })
             subtotal += line_total
             vat_included += vat
-            basis.append((line_net, rate))
+            basis.append((line_net, rate, product.tax_type == "inclusive"))
 
         if shop.minimum_order and subtotal < Decimal(str(shop.minimum_order)):
             raise StorefrontError(
@@ -248,21 +250,28 @@ class StorefrontService:
         # VAT on the delivery fee follows the goods (apps.sales.delivery_vat), worked out from
         # the same line values the invoice will use, so the order, the quote the page showed
         # and the invoice raised from it carry one figure.
-        delivery_vat = StorefrontService._delivery_vat(delivery_fee, basis)
+        # The fee is priced like the goods: with VAT-inclusive prices its VAT is inside it, so the customer
+        # pays the fee as set. delivery_fee is always the ex-VAT part.
+        delivery_charge = delivery_fee
+        delivery_vat, inside = StorefrontService._delivery_vat(delivery_charge, basis)
+        delivery_fee = delivery_charge - inside
 
         total = subtotal + delivery_fee + delivery_vat
         return {
             "lines": lines, "subtotal": subtotal, "delivery_fee": delivery_fee,
-            "delivery_vat": delivery_vat, "total": total, "vat_included": vat_included,
+            "delivery_vat": delivery_vat, "delivery_charge": delivery_charge,
+            "delivery_vat_included": inside, "total": total, "vat_included": vat_included,
         }
 
     @staticmethod
-    def _delivery_vat(delivery_fee, basis) -> Decimal:
-        """VAT on the delivery fee, by the one rule, when the delivery-follows-goods switch is on."""
+    def _delivery_vat(charge, basis) -> tuple:
+        """(VAT on the delivery fee, the part of it inside the fee), by the one rule, when the
+        delivery-follows-goods switch is on."""
         from apps.sales import delivery_vat, rules
-        if delivery_fee <= ZERO or not rules.delivery_vat_follows_goods():
-            return ZERO
-        return delivery_vat.delivery_vat(delivery_fee, basis)
+        if charge <= ZERO or not rules.delivery_vat_follows_goods():
+            return ZERO, ZERO
+        split = delivery_vat.split_delivery(charge, basis)
+        return sum((vat for _, vat in split), ZERO), delivery_vat.vat_inside(basis, split)
 
     @staticmethod
     def delivery_fee_of(order: StorefrontOrder) -> Decimal:
@@ -283,7 +292,8 @@ class StorefrontService:
         products = StorefrontService._load_products(shop, data)
         priced = StorefrontService._price_cart(
             shop, data["items"], products, data.get("fulfilment", StorefrontOrder.Fulfilment.PICKUP))
-        return {k: priced[k] for k in ("subtotal", "delivery_fee", "delivery_vat", "total", "vat_included")}
+        return {k: priced[k] for k in (
+            "subtotal", "delivery_fee", "delivery_vat", "delivery_vat_included", "total", "vat_included")}
 
     # ── Merchant side ───────────────────────────────────────────────────────
     @staticmethod
@@ -362,7 +372,9 @@ class StorefrontService:
             # The delivery charge the customer agreed to at checkout. It was
             # left off, so the merchant's invoice silently dropped it: an order
             # shown as 3,000 + 500 delivery was invoiced with no delivery.
-            shipping_amount=StorefrontService.delivery_fee_of(order),
+            # An order placed before the fee was priced like the goods keeps VAT on top of its fee.
+            **({"delivery_charge": order.delivery_charge} if order.delivery_charge is not None
+               else {"shipping_amount": StorefrontService.delivery_fee_of(order)}),
         )
 
     @staticmethod

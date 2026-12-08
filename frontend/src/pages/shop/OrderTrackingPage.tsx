@@ -126,13 +126,13 @@ export default function OrderTrackingPage() {
           {Number(order.delivery_fee ?? 0) > 0 && (
             <div className="flex justify-between py-1 text-sm" data-testid="tracking-delivery">
               <span className="text-slate-600">Delivery</span>
-              <span className="font-mono">{money(shop.currency, order.delivery_fee ?? 0)}</span>
+              <span className="font-mono">{money(shop.currency, Number(order.delivery_fee ?? 0) + Number(order.delivery_vat_included ?? 0))}</span>
             </div>
           )}
-          {Number(order.delivery_vat ?? 0) > 0 && (
+          {Number(order.delivery_vat ?? 0) - Number(order.delivery_vat_included ?? 0) > 0 && (
             <div className="flex justify-between py-1 text-sm" data-testid="tracking-delivery-vat">
               <span className="text-slate-600">VAT on delivery</span>
-              <span className="font-mono">{money(shop.currency, order.delivery_vat ?? 0)}</span>
+              <span className="font-mono">{money(shop.currency, Number(order.delivery_vat ?? 0) - Number(order.delivery_vat_included ?? 0))}</span>
             </div>
           )}
           <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold">
