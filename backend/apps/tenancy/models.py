@@ -486,7 +486,14 @@ class PartnerProfile(TimeStampedModel):
 
     @property
     def active_client_count(self):
-        return self.clients.filter(is_active=True).count()
+        # Each link is locked to its client's tenant, so count them one at a time.
+        from apps.core.tenant_context import bound_to, tenant_ids_for
+
+        total = 0
+        for org_id in tenant_ids_for("partner_links", self.pk):
+            with bound_to(org_id):
+                total += self.clients.filter(organisation_id=org_id, is_active=True).count()
+        return total
 
     @property
     def can_add_client(self):

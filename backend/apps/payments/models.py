@@ -219,7 +219,7 @@ class PaymentEventLog(TenantAwareModel):
         ordering = ['-processed_at']
         constraints = [
             models.UniqueConstraint(
-                fields=['provider', 'event_id'], name='unique_payment_event',
+                fields=['organisation', 'provider', 'event_id'], name='unique_payment_event_per_org',
             )
         ]
 

@@ -255,3 +255,40 @@ class PlatformBillingWebhooks(TestCase):
         _set_org(SENTINEL)
         self.payment.refresh_from_db()
         self.assertEqual(self.payment.status, PaymentHistory.Status.REFUNDED)
+
+
+@unittest.skipUnless(rls_available(), "PostgreSQL required: SQLite has no row-level security")
+@tag("rls")
+class EventIdsBelongToOneBusiness(TestCase):
+    """Event ids are chosen by whoever signs the body, so A must not be able to
+    use up an id that B's provider will send later."""
+
+    def setUp(self):
+        cache.clear()
+        self.a = Merchant("alpha")
+        self.b = Merchant("bravo")
+        _set_org(SENTINEL)
+
+    def _paid(self, merchant):
+        _set_org(str(merchant.org.id))
+        merchant.invoice.refresh_from_db()
+        paid = merchant.invoice.amount_paid
+        _set_org(SENTINEL)
+        return paid
+
+    def test_a_cannot_block_bs_real_payment_and_replays_are_still_ignored(self):
+        for provider, same_id in (("paystack", {"event_id": 777}), ("monnify", {"txn": "MNFY-777"})):
+            with self.subTest(provider=provider):
+                before = self._paid(self.b)
+                made_up = BODIES[provider]("NOT-A-REAL-REF", self.a.org, **same_id)
+                real = BODIES[provider](f"REF-bravo-{provider}", self.b.org, **same_id)
+                with as_app_role():
+                    first = send(provider, made_up, self.a.secret)
+                    genuine = send(provider, real, self.b.secret)
+                    replay = send(provider, real, self.b.secret)
+                self.assertEqual(first.status_code, 200, first.data)
+                self.assertNotEqual(genuine.data["status"], "duplicate")
+                self.assertEqual(replay.data["status"], "duplicate")
+                if provider == "paystack":
+                    self.assertEqual(before, Decimal("0"))
+                    self.assertEqual(self._paid(self.b), Decimal("2000.00"))

@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import _get_or_resolve_org
+from apps.core.tenant_context import bound_to, tenant_ids_for
 
 from . import services
 from .models import Conversation, ConversationParticipant, Message, MessageAttachment
@@ -418,15 +419,19 @@ class PartnerInboxView(APIView):
 
         from apps.tenancy.models import PartnerClientLink
 
-        links = PartnerClientLink.objects.filter(
-            partner=profile, is_active=True
-        ).select_related("organisation")
+        def client_links():
+            # Each link and its conversations are locked to that client's tenant.
+            for org_id in tenant_ids_for("partner_links", profile.pk):
+                with bound_to(org_id):
+                    yield from list(PartnerClientLink.objects.filter(
+                        partner=profile, organisation_id=org_id, is_active=True
+                    ).select_related("organisation"))
 
         from django.db.models import F, Sum, Value, IntegerField
         from django.db.models.functions import Greatest
 
         results = []
-        for link in links:
+        for link in client_links():
             org = link.organisation
             participants = ConversationParticipant.objects.filter(
                 organisation=org, user=request.user, left_at__isnull=True

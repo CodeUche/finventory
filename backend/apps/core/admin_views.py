@@ -2,11 +2,14 @@
 Platform admin API — superusers only.
 Provides cross-tenant aggregate statistics.
 """
+from decimal import Decimal
+
 from django.db.models import Count, Q, Sum
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 
 from apps.core.pagination import StableOrderingMixin
+from apps.core.tenant_context import bound_to
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -180,38 +183,25 @@ class PlatformStatsView(APIView):
         from apps.authentication.models import User
         from apps.subscriptions.models import Plan
         from apps.sales.models import Invoice
-        from django.db import connection as _conn
-
-        # Bypass RLS for this superuser-only, cross-tenant stats endpoint.
-        # Without this, Invoice queries run as `audity_app` with the SENTINEL
-        # GUC (no X-Organisation-ID on the request), so RLS on sales_invoice
-        # silently returns 0 rows, making invoice counts and revenue wrong.
-        # SET LOCAL scopes the bypass to the current transaction only.
-        try:
-            with _conn.cursor() as cur:
-                cur.execute("SET LOCAL row_security = OFF")
-        except Exception:
-            pass  # Non-superuser DB role — fall through, queries return what RLS allows
 
         orgs = Organisation.objects.filter(is_deleted=False)
         users = User.objects.filter(is_active=True)
-        invoices = Invoice.objects.all()
 
-        # Single annotated query — no per-org N+1.
-        # Membership.organisation FK has related_name="memberships" (defined
-        # directly on the model, not via TenantAwareModel's pattern).
-        # Invoice.organisation FK uses TenantAwareModel's pattern → "sales_invoice_set".
+        # Invoices are locked to their business, so total them one business at a
+        # time. The platform totals include every business, deleted ones too.
+        billable = Q(status__in=['paid', 'partially_paid', 'confirmed'])
+        figures = {}
+        for org_id in Organisation.objects.values_list('id', flat=True):
+            with bound_to(org_id):
+                figures[org_id] = Invoice.objects.filter(organisation_id=org_id).aggregate(
+                    count=Count('id'), revenue=Sum('total_amount', filter=billable),
+                )
+        total_revenue = sum((f['revenue'] or Decimal('0') for f in figures.values()), Decimal('0'))
+
         org_qs = (
             orgs
             .select_related('owner', 'subscription__plan')
-            .annotate(
-                member_count=Count('memberships', filter=Q(memberships__is_active=True), distinct=True),
-                invoice_count=Count('sales_invoice_set', distinct=True),
-                total_revenue=Sum(
-                    'sales_invoice_set__total_amount',
-                    filter=Q(sales_invoice_set__status__in=['paid', 'partially_paid', 'confirmed']),
-                ),
-            )
+            .annotate(member_count=Count('memberships', filter=Q(memberships__is_active=True)))
         )
 
         org_data = []
@@ -225,8 +215,8 @@ class PlatformStatsView(APIView):
                 'plan': (org.subscription.plan.name if org.subscription and org.subscription.plan else 'None'),
                 'sub_status': org.subscription.status if org.subscription else 'none',
                 'member_count': org.member_count or 0,
-                'invoice_count': org.invoice_count or 0,
-                'total_revenue': str(org.total_revenue or 0),
+                'invoice_count': figures[org.id]['count'],
+                'total_revenue': str(figures[org.id]['revenue'] or Decimal('0')),
                 'is_active': org.is_active,
                 'created_at': org.created_at.isoformat(),
             })
@@ -237,11 +227,8 @@ class PlatformStatsView(APIView):
                 'active_orgs': orgs.filter(is_active=True).count(),
                 'total_users': users.count(),
                 'superusers': users.filter(is_superuser=True).count(),
-                'total_invoices': invoices.count(),
-                'total_revenue': str(
-                    invoices.filter(status__in=['paid', 'partially_paid', 'confirmed'])
-                    .aggregate(s=Sum('total_amount'))['s'] or 0
-                ),
+                'total_invoices': sum(f['count'] for f in figures.values()),
+                'total_revenue': str(total_revenue),
                 'plans': list(Plan.objects.values('name', 'price', 'is_active').order_by('price')),
             },
             'organisations': org_data,

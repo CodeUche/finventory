@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 LOOKUP_FUNCTIONS = (
     "public.storefront_published_org_id(text)",   # storefront 0005
     "public.app_tenant_lookup(text, text)",       # core 0026
+    "public.app_partner_lookup(text, text)",      # core 0027
 )
 
 

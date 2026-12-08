@@ -4,6 +4,7 @@ import re
 
 from rest_framework import serializers
 
+from apps.core.tenant_context import bound_to
 from apps.core.validators import validate_image_upload
 
 from .models import Invitation, Membership, ModulePermission, Organisation
@@ -27,7 +28,8 @@ class OrganisationSerializer(serializers.ModelSerializer):
     def get_managing_firm_name(self, obj):
         """Return the partner firm name if this org has an active partner managing it."""
         try:
-            link = obj.partner_managers.filter(is_active=True).select_related("partner").first()
+            with bound_to(obj.id):  # links are locked to the managed business
+                link = obj.partner_managers.filter(is_active=True).select_related("partner").first()
             if link:
                 return link.partner.firm_name or link.partner.user.email
         except Exception:
@@ -37,7 +39,8 @@ class OrganisationSerializer(serializers.ModelSerializer):
     def get_managing_firm_logo(self, obj):
         """Return the partner firm logo URL if available."""
         try:
-            link = obj.partner_managers.filter(is_active=True).select_related("partner").first()
+            with bound_to(obj.id):  # links are locked to the managed business
+                link = obj.partner_managers.filter(is_active=True).select_related("partner").first()
             if link and link.partner.firm_logo:
                 request = self.context.get("request")
                 if request:
@@ -126,7 +129,9 @@ class MembershipSerializer(serializers.ModelSerializer):
         try:
             profile = obj.user.partner_profile
             # Confirm there's an active link between this partner and this org
-            if profile.clients.filter(organisation=obj.organisation, is_active=True).exists():
+            with bound_to(obj.organisation_id):
+                linked = profile.clients.filter(organisation=obj.organisation, is_active=True).exists()
+            if linked:
                 return profile.firm_name or obj.user.email
         except Exception:
             pass
