@@ -1036,7 +1036,7 @@ class OrganisationViewSet(viewsets.ModelViewSet):
                 # Only block if the PartnerClientLink actually exists — if the
                 # link was never created (e.g. RLS crash), allow regeneration.
                 link_exists = PartnerClientLink.objects.filter(
-                    partner=partner_profile, organisation=org
+                    partner=partner_profile, organisation=org, is_active=True
                 ).exists()
                 if link_exists:
                     return Response({"error": "This partner already has access to your organisation."}, status=400)
@@ -1641,7 +1641,7 @@ class PartnerViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["delete"], url_path="clients")
     def remove_client(self, request, pk=None):
-        from .models import PartnerClientLink
+        from .models import PartnerAccessRequest, PartnerClientLink
         profile = self._get_profile(request)
         link, org_id = self._find_own(profile, "partner_links", PartnerClientLink, pk)
         if link is None:
@@ -1649,6 +1649,11 @@ class PartnerViewSet(viewsets.ViewSet):
         with bound_to(org_id):
             link.is_active = False
             link.save()
+            # The approval that opened this access ends with it, so either side can start again.
+            PartnerAccessRequest.objects.filter(
+                partner=profile, organisation=link.organisation,
+                status=PartnerAccessRequest.Status.APPROVED,
+            ).update(status=PartnerAccessRequest.Status.WITHDRAWN, reviewed_at=timezone.now())
             # Revoke accountant membership in client org
             self._revoke_membership(request.user, link.organisation)
         return Response(status=204)
@@ -1691,7 +1696,7 @@ class PartnerViewSet(viewsets.ViewSet):
             return self._open_request(request, profile, org, message)
 
     def _open_request(self, request, profile, org, message):
-        from .models import PartnerAccessRequest
+        from .models import PartnerAccessRequest, PartnerClientLink
         from .serializers import PartnerAccessRequestSerializer
 
         # Upsert — if a rejected/withdrawn request exists, allow re-requesting
@@ -1700,7 +1705,12 @@ class PartnerViewSet(viewsets.ViewSet):
             if existing.status == PartnerAccessRequest.Status.PENDING:
                 return Response({"error": "A pending request already exists for this organisation."}, status=400)
             if existing.status == PartnerAccessRequest.Status.APPROVED:
-                return Response({"error": "Access to this organisation is already approved."}, status=400)
+                # Only block while access is really on. An approved request left
+                # next to a removed link must not stop a fresh request.
+                if PartnerClientLink.objects.filter(
+                    partner=profile, organisation=org, is_active=True
+                ).exists():
+                    return Response({"error": "Access to this organisation is already approved."}, status=400)
             # Re-open a rejected/withdrawn request
             existing.status = PartnerAccessRequest.Status.PENDING
             existing.request_message = message
