@@ -127,11 +127,24 @@ class PlatformTicketViewSet(viewsets.ReadOnlyModelViewSet):
         ticket = self.get_object()
         user_id = request.data.get("user_id")
         if user_id:
+            from django.core.exceptions import ValidationError
             from apps.authentication.models import User
+            from apps.core.tenant_context import bound_to
+            from apps.tenancy.models import Membership
             try:
                 assignee = User.objects.get(id=user_id)
-            except (User.DoesNotExist, ValueError, TypeError):
+            except (User.DoesNotExist, ValueError, TypeError, ValidationError):
                 return Response({"error": "User not found"}, status=404)
+            # Only someone who is an active member of the ticket's business can be given it.
+            with bound_to(ticket.organisation_id):
+                is_member = Membership.objects.filter(
+                    user=assignee, organisation_id=ticket.organisation_id, is_active=True,
+                ).exists()
+            if not is_member or not assignee.is_active:
+                return Response(
+                    {"error": "That person is not an active member of this business, so the ticket cannot be given to them."},
+                    status=400,
+                )
         else:
             assignee = request.user
         ticket.assigned_to = assignee

@@ -121,3 +121,34 @@ class PlatformInboxTests(TestCase):
         r = sc.post(f"/api/v1/platform/tickets/{tid}/assign/", {}, format="json")
         self.assertEqual(r.status_code, 200, msg=str(r.data))
         self.assertEqual(str(r.data["assigned_to"]), str(su.id))
+
+
+class AssignOnlyToMembersOfTheBusinessTests(PlatformInboxTests):
+    def _assign(self, ticket_subject, user_id):
+        if not hasattr(self, "_su"):
+            self._su = _make_superuser("hd_super_assign@example.com")
+        sc = _auth_client(self._su, self.org)
+        tid = SupportTicket.objects.get(subject=ticket_subject).id
+        return sc.post(f"/api/v1/platform/tickets/{tid}/assign/", {"user_id": str(user_id)}, format="json"), tid
+
+    def test_an_active_member_of_that_business_can_be_assigned(self):
+        r, _ = self._assign("From A", self.owner.id)
+        self.assertEqual(r.status_code, 200, msg=str(r.data))
+        self.assertEqual(str(r.data["assigned_to"]), str(self.owner.id))
+
+    def test_someone_from_another_business_is_refused(self):
+        r, tid = self._assign("From A", self.owner_b.id)
+        self.assertEqual(r.status_code, 400, msg=str(r.data))
+        self.assertIsNone(SupportTicket.objects.get(id=tid).assigned_to_id)
+
+    def test_a_member_who_was_switched_off_is_refused(self):
+        from apps.tenancy.models import Membership
+        Membership.objects.filter(user=self.owner, organisation=self.org).update(is_active=False)
+        r, tid = self._assign("From A", self.owner.id)
+        self.assertEqual(r.status_code, 400, msg=str(r.data))
+        self.assertIsNone(SupportTicket.objects.get(id=tid).assigned_to_id)
+
+    def test_an_unknown_or_badly_written_id_is_not_found(self):
+        import uuid
+        self.assertEqual(self._assign("From A", uuid.uuid4())[0].status_code, 404)
+        self.assertEqual(self._assign("From A", "not-an-id")[0].status_code, 404)
