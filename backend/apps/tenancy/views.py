@@ -86,10 +86,9 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     # DELETE: `resolve_organisation()` requires is_active=True, so it locks every
     # member — including the owner — out of all business data.
     #
-    # Everything NOT listed here (name, address, phone, currency, logo, invoice
-    # template, onboarding_completed, …) stays writable by staff and above,
-    # because the product depends on that: TopBar's currency switcher and the
-    # onboarding flow both PATCH this endpoint with no role gate of their own.
+    # Everything NOT listed here (name, tax ID, address, currency, accounting
+    # settings, …) needs owner, admin, or the Settings tick ("Enter & Save" or
+    # full). Founder decision 2026-12-08.
     #
     # Widening/narrowing either boundary is deliberately a one-line change here.
     #
@@ -137,10 +136,9 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         org = self.get_object()
         keys = request.data.keys()
 
-        # Viewers, employees and partner contacts are read-only here unless
-        # ticked for Settings.
-        if not (request.user.is_superuser or has_minimum_role(request.user, org, "staff")
-                or _effective_module_level(request.user, org, "settings") == "edit"):
+        # Owners and admins resolve to "edit"; everyone else needs the tick.
+        if not (request.user.is_superuser
+                or _effective_module_level(request.user, org, "settings") in ("write", "edit")):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("You do not have permission to change company settings.")
 

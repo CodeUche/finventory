@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
+import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { orgApi, inventoryApi, salesApi, customerApi, bypassNextGets } from '@/services/api'
 import { setActiveCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils'
 import NotificationBell from '@/components/NotificationBell'
@@ -30,6 +31,7 @@ interface TopBarProps {
 
 export default function TopBar({ onMenuClick }: TopBarProps) {
   const { organisation, updateOrganisation, user } = useAuthStore()
+  const { canWrite: canChangeSettings } = useModuleAccess('settings')
   const navigate = useNavigate()
   const [currentTheme, setCurrentTheme] = useState<Theme>(getStoredTheme)
 
@@ -354,7 +356,7 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
         <NotificationBell />
 
         {/* Currency selector */}
-        {organisation && (
+        {organisation && canChangeSettings && (
           <label className="sh-currency">
             <span>Currency</span>
             <select

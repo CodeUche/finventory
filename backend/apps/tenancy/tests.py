@@ -329,20 +329,30 @@ class OrganisationMutationPermissionTests(TestCase):
 
     # ---- regression guards: benign fields must keep working ------------
 
-    def test_staff_can_still_patch_currency(self):
-        """TopBar.handleCurrencyChange has no role gate — it must not start 403-ing."""
-        client = self._client_with_role("staff")
-        res = client.patch(self.url, {"currency": "USD"}, format="json")
-        self.assertEqual(res.status_code, 200)
-        self.org.refresh_from_db()
-        self.assertEqual(self.org.currency, "USD")
+    def test_company_details_refused_without_the_settings_tick(self):
+        for role in ("staff", "accountant", "manager"):
+            with self.subTest(role=role):
+                res = self._client_with_role(role).patch(
+                    self.url, {"currency": "USD", "address": "12 New Road"}, format="json"
+                )
+                self.assertEqual(res.status_code, 403)
 
-    def test_staff_can_still_patch_benign_profile_fields(self):
-        client = self._client_with_role("staff")
-        res = client.patch(
-            self.url, {"phone": "+2348012345678", "address": "12 New Road"}, format="json"
-        )
-        self.assertEqual(res.status_code, 200)
+    def test_settings_tick_allows_company_details_by_level(self):
+        for level, expected in (("view", 403), ("write", 200), ("edit", 200)):
+            with self.subTest(level=level):
+                user = _make_user(f"c1_tick_{level}@example.com")
+                from apps.tenancy.models import ModulePermission
+
+                row = Membership.objects.create(
+                    user=user, organisation=self.org, role="staff", is_active=True
+                )
+                ModulePermission.objects.create(
+                    membership=row, module="settings", access_level=level
+                )
+                res = _auth_client(user, self.org).patch(
+                    self.url, {"address": "12 New Road"}, format="json"
+                )
+                self.assertEqual(res.status_code, expected)
 
     def test_owner_can_still_complete_onboarding(self):
         """OnboardingPage PATCHes onboarding_completed — must remain available."""
