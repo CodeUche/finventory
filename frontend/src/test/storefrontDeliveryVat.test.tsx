@@ -64,6 +64,14 @@ describe('Storefront checkout uses the server quote', () => {
     expect(body.items).toEqual([{ product: 'p1', quantity: '1' }])
   }, 30000)
 
+  it('the basket and the placed order show the same VAT number', async () => {
+    await renderShop()
+    await waitFor(() => expect(screen.getByTestId('quote-delivery-vat')).toBeTruthy(), SLOW)
+    // 75 on the goods + 37.50 on the delivery, and the total is not changed
+    expect((await screen.findByText(/Includes VAT of/, {}, SLOW)).textContent).toContain('112.50')
+    expect(await screen.findByText('₦1,612.50', {}, SLOW)).toBeTruthy()
+  }, 30000)
+
   it('the placed order shows the delivery, the VAT on it and the total the server saved', async () => {
     placeOrder.mockResolvedValue({ data: {
       reference: 'ABC12345', status: 'placed', status_label: 'Placed', fulfilment: 'delivery', customer_name: 'Ada',

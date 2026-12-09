@@ -117,7 +117,8 @@ export default function StorefrontPage() {
   const deliveryFee = quote ? Number(quote.delivery_fee) + deliveryVatInside : 0
   const deliveryVat = quote ? Number(quote.delivery_vat) - deliveryVatInside : 0
   const total = quote ? Number(quote.total) : subtotal
-  const vatInCart = quote ? Number(quote.vat_included) + deliveryVatInside : lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
+  // All the VAT the total contains (goods plus the whole delivery VAT), the same number the order confirmation shows.
+  const vatInCart = quote ? Number(quote.vat_included) + Number(quote.delivery_vat || 0) : lines.reduce((s, l) => s + Number(l.product.vat_included) * l.qty, 0)
 
   const placeOrder = async () => {
     setProblem('')
@@ -420,7 +421,7 @@ export default function StorefrontPage() {
               </div>
               {vatInCart > 0 && (
                 <p className="-mt-2 mb-3 text-right text-xs text-slate-400">
-                  Prices include VAT of {money(shop.currency, vatInCart)}
+                  Includes VAT of {money(shop.currency, vatInCart)}
                 </p>
               )}
               {form.fulfilment === 'delivery' && fixedDeliveryCharge > 0 && deliveryFee > 0 && freeDeliveryThreshold !== null && (
