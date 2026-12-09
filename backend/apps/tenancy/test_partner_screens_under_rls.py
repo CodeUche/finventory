@@ -358,3 +358,46 @@ class PlatformStats(Base):
         rows = {o["name"]: o for o in res.data["organisations"]}
         self.assertEqual(Decimal(rows["Client A"]["total_revenue"]), Decimal("1000.00"))
         self.assertEqual(Decimal(res.data["summary"]["total_revenue"]), Decimal("1000.00"))
+
+
+class DashboardRespectsSalesAccess(Base):
+    """An owner who set an accountant's sales access to none must not leak sales figures."""
+
+    def _set_sales(self, org, level):
+        from apps.tenancy.models import ModulePermission
+        _set_org(str(org.id))
+        try:
+            membership = Membership.objects.get(organisation=org, user=self.partner)
+            ModulePermission.objects.update_or_create(
+                membership=membership, module="sales", defaults={"access_level": level})
+        finally:
+            _set_org(SENTINEL)
+
+    def test_sales_none_hides_the_figures_and_keeps_them_out_of_the_totals(self):
+        self.link(self.a)
+        self.link(self.b)
+        self._set_sales(self.a, "none")
+        res = self.call("get", f"{T}/partner/consolidated/")
+        self.assertEqual(res.status_code, 200, res.data)
+        by_name = {c["org_name"]: c for c in res.data["clients"]}
+        a = by_name["Client A"]
+        self.assertTrue(a["sales_hidden"])
+        self.assertIsNone(a["revenue_this_month"])
+        self.assertIsNone(a["outstanding_balance"])
+        self.assertIsNone(a["overdue_count"])
+        self.assertEqual(by_name["Client B"]["outstanding_balance"], 7000.0)
+        self.assertEqual(res.data["totals"]["total_outstanding"], 7000.0)
+        self.assertEqual(res.data["totals"]["total_revenue"], 7000.0)
+        self.assertEqual(res.data["totals"]["client_count"], 2)
+
+    def test_sales_view_still_shows_the_figures(self):
+        self.link(self.a)
+        self._set_sales(self.a, "view")
+        res = self.call("get", f"{T}/partner/consolidated/")
+        self.assertFalse(res.data["clients"][0]["sales_hidden"])
+        self.assertEqual(res.data["clients"][0]["outstanding_balance"], 1000.0)
+
+    def test_an_empty_dashboard_still_has_a_client_count(self):
+        res = self.call("get", f"{T}/partner/consolidated/")
+        self.assertEqual(res.data["clients"], [])
+        self.assertEqual(res.data["totals"]["client_count"], 0)

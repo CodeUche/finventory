@@ -10,6 +10,7 @@ import {
 import toast from 'react-hot-toast'
 import { partnerApi, orgApi, bypassNextGets } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
+import { clientCountLabel, anySalesShown } from '@/lib/partnerDashboard'
 import type {
   PartnerProfile, PartnerClientLink, PartnerAccessRequest, PartnerAccessRequestStatus,
 } from '@/types'
@@ -21,14 +22,16 @@ interface ConsolidatedClient {
   org_id: string
   org_name: string
   plan: string
-  revenue_this_month: number
-  outstanding_balance: number
-  overdue_count: number
+  /** Null when the business owner gave this accountant no sales access. */
+  revenue_this_month: number | null
+  outstanding_balance: number | null
+  overdue_count: number | null
+  sales_hidden?: boolean
 }
 
 interface ConsolidatedData {
   clients: ConsolidatedClient[]
-  totals: { total_revenue: number; total_outstanding: number; total_customers: number; client_count: number }
+  totals: { total_revenue?: number; total_outstanding?: number; total_customers?: number; client_count?: number }
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -176,6 +179,7 @@ export default function PartnerDashboardPage() {
     return activeClients.filter((c) => (c.org_name || '').toLowerCase().includes(q))
   }, [activeClients, search])
 
+  const salesShown = anySalesShown(consolidated?.clients ?? [])
   const consolidatedByOrgId = useMemo(() => {
     const map: Record<string, ConsolidatedClient> = {}
     consolidated?.clients.forEach((cc) => { map[cc.org_id] = cc })
@@ -407,15 +411,15 @@ export default function PartnerDashboardPage() {
         />
         <KpiTile
           label="Revenue This Month"
-          value={consolidated ? fmtMoney(consolidated.totals.total_revenue) : '—'}
-          sub={consolidated ? `across ${consolidated.totals.client_count} clients` : 'Upgrade for insights'}
+          value={consolidated && salesShown ? fmtMoney(consolidated.totals.total_revenue ?? 0) : '—'}
+          sub={consolidated ? (salesShown ? clientCountLabel(consolidated.totals, consolidated.clients.length) : 'No sales access') : 'Upgrade for insights'}
           icon={TrendingUp}
         />
         <KpiTile
           label="Outstanding Balance"
-          value={consolidated ? fmtMoney(consolidated.totals.total_outstanding) : '—'}
+          value={consolidated && salesShown ? fmtMoney(consolidated.totals.total_outstanding ?? 0) : '—'}
           icon={DollarSign}
-          accent={consolidated && consolidated.totals.total_outstanding > 0 ? 'text-red-400' : 'text-white'}
+          accent={consolidated && salesShown && (consolidated.totals.total_outstanding ?? 0) > 0 ? 'text-red-400' : 'text-white'}
         />
         <KpiTile
           label="Commission Credits"
@@ -503,10 +507,10 @@ export default function PartnerDashboardPage() {
                           {fmtDate(c.linked_at)}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-300 text-xs hidden lg:table-cell">
-                          {cc ? fmtMoney(cc.revenue_this_month) : '—'}
+                          {cc && cc.revenue_this_month != null ? fmtMoney(cc.revenue_this_month) : '—'}
                         </td>
                         <td className="px-4 py-3 text-right hidden lg:table-cell">
-                          {cc ? (
+                          {cc && cc.outstanding_balance != null ? (
                             <span className={cc.outstanding_balance > 0 ? 'text-red-400 text-xs font-medium' : 'text-slate-500 text-xs'}>
                               {fmtMoney(cc.outstanding_balance)}
                             </span>

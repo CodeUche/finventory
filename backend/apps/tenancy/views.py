@@ -1925,23 +1925,29 @@ class PartnerViewSet(viewsets.ViewSet):
             org = link.organisation
             oid = org.id
 
-            # Revenue this month
-            revenue = Invoice.objects.filter(
-                organisation=oid,
-                status__in=["paid", "partially_paid", "credit"],
-                issue_date__gte=month_start,
-            ).aggregate(total=Sum("total_amount"))["total"] or 0
+            # Sales figures only where the owner gave this accountant sales access.
+            # "None" (or no tick at all) means no sales numbers, here or anywhere.
+            sales_hidden = _effective_module_level(request.user, org, "sales") == "none"
+            if sales_hidden:
+                revenue = outstanding = overdue_count = None
+            else:
+                # Revenue this month
+                revenue = Invoice.objects.filter(
+                    organisation=oid,
+                    status__in=["paid", "partially_paid", "credit"],
+                    issue_date__gte=month_start,
+                ).aggregate(total=Sum("total_amount"))["total"] or 0
 
-            # Outstanding (overdue + credit)
-            outstanding = Invoice.objects.filter(
-                organisation=oid,
-                status__in=["overdue", "credit", "partially_paid"],
-            ).aggregate(total=Sum("amount_due"))["total"] or 0
+                # Outstanding (overdue + credit)
+                outstanding = Invoice.objects.filter(
+                    organisation=oid,
+                    status__in=["overdue", "credit", "partially_paid"],
+                ).aggregate(total=Sum("amount_due"))["total"] or 0
+                overdue_count = Invoice.objects.filter(organisation=oid, status="overdue").count()
 
             # Counts
             customers = Customer.objects.filter(organisation=oid, is_active=True).count()
             products = Product.objects.filter(organisation=oid, is_active=True).count()
-            overdue_count = Invoice.objects.filter(organisation=oid, status="overdue").count()
 
             clients_data.append({
                 "link_id": str(link.id),
@@ -1949,15 +1955,17 @@ class PartnerViewSet(viewsets.ViewSet):
                 "org_name": org.name,
                 "org_currency": org.currency,
                 "plan": (lambda s: s.plan.name if s and s.plan else "Unknown")(getattr(org, "subscription", None)),
-                "revenue_this_month": float(revenue),
-                "outstanding_balance": float(outstanding),
+                "sales_hidden": sales_hidden,
+                "revenue_this_month": None if sales_hidden else float(revenue),
+                "outstanding_balance": None if sales_hidden else float(outstanding),
                 "overdue_count": overdue_count,
                 "total_customers": customers,
                 "total_products": products,
                 "linked_at": link.linked_at.strftime("%Y-%m-%d"),
             })
-            totals["total_revenue"] += float(revenue)
-            totals["total_outstanding"] += float(outstanding)
+            if not sales_hidden:
+                totals["total_revenue"] += float(revenue)
+                totals["total_outstanding"] += float(outstanding)
             totals["total_customers"] += customers
             totals["total_products"] += products
 
@@ -1970,7 +1978,7 @@ class PartnerViewSet(viewsets.ViewSet):
                     add(link)
 
         if not clients_data:
-            return Response({"clients": [], "totals": {}})
+            return Response({"clients": [], "totals": {**totals, "client_count": 0}})
 
         totals["client_count"] = len(clients_data)
         return Response({"clients": clients_data, "totals": totals})

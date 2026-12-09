@@ -7,6 +7,7 @@ import {
 import toast from 'react-hot-toast'
 import { partnerApi } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
+import { anySalesShown } from '@/lib/partnerDashboard'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -15,9 +16,11 @@ interface ConsolidatedClient {
   org_id: string
   org_name: string
   plan: string
-  revenue_this_month: number
-  outstanding_balance: number
-  overdue_count: number
+  /** Null when the business owner gave this accountant no sales access. */
+  revenue_this_month: number | null
+  outstanding_balance: number | null
+  overdue_count: number | null
+  sales_hidden?: boolean
 }
 
 interface ConsolidatedData {
@@ -35,14 +38,15 @@ type SortDir = 'asc' | 'desc'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function fmtMoney(v: string | number) {
+function fmtMoney(v: string | number | null | undefined) {
+  if (v == null) return '—'
   const n = parseFloat(String(v))
   if (isNaN(n)) return '₦—'
   return '₦' + n.toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
 }
 
-function csvEscape(v: string | number) {
-  const s = String(v)
+function csvEscape(v: string | number | null | undefined) {
+  const s = v == null ? '' : String(v)
   return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -166,11 +170,13 @@ export default function PartnerReportPage() {
     else { setSortField(field); setSortDir('desc') }
   }
 
+  const salesShown = anySalesShown(data?.clients ?? [])
+
   const sorted = useMemo(() => {
     if (!data?.clients) return []
     return [...data.clients].sort((a, b) => {
-      const av = a[sortField]
-      const bv = b[sortField]
+      const av = a[sortField] ?? -1
+      const bv = b[sortField] ?? -1
       if (typeof av === 'string') return sortDir === 'asc' ? av.localeCompare(bv as string) : (bv as string).localeCompare(av)
       return sortDir === 'asc' ? (av as number) - (bv as number) : (bv as number) - (av as number)
     })
@@ -214,15 +220,15 @@ export default function PartnerReportPage() {
             />
             <KpiTile
               label="Revenue This Month"
-              value={fmtMoney(data.totals.total_revenue)}
+              value={salesShown ? fmtMoney(data.totals.total_revenue) : '—'}
               icon={TrendingUp}
               accent="text-green-400"
             />
             <KpiTile
               label="Outstanding Balance"
-              value={fmtMoney(data.totals.total_outstanding)}
+              value={salesShown ? fmtMoney(data.totals.total_outstanding) : '—'}
               icon={DollarSign}
-              accent={data.totals.total_outstanding > 0 ? 'text-red-400' : 'text-white'}
+              accent={salesShown && data.totals.total_outstanding > 0 ? 'text-red-400' : 'text-white'}
             />
             <KpiTile
               label="Total Customers"
@@ -275,11 +281,11 @@ export default function PartnerReportPage() {
                         <td className="px-4 py-3 font-medium text-white">{c.org_name}</td>
                         <td className="px-4 py-3 text-slate-400 capitalize text-xs">{c.plan}</td>
                         <td className="px-4 py-3 text-right text-green-400 font-mono text-xs">{fmtMoney(c.revenue_this_month)}</td>
-                        <td className={`px-4 py-3 text-right font-mono text-xs ${c.outstanding_balance > 0 ? 'text-red-400' : 'text-slate-400'}`}>
+                        <td className={`px-4 py-3 text-right font-mono text-xs ${(c.outstanding_balance ?? 0) > 0 ? 'text-red-400' : 'text-slate-400'}`}>
                           {fmtMoney(c.outstanding_balance)}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {c.overdue_count > 0
+                          {(c.overdue_count ?? 0) > 0
                             ? <span className="badge-red text-xs">{c.overdue_count}</span>
                             : <span className="text-slate-500 text-xs">—</span>}
                         </td>
