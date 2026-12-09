@@ -91,7 +91,7 @@ def _gather_financial_summary(organisation) -> dict:
         from apps.expenses.models import Expense
         expenses = Expense.objects.filter(organisation=organisation)
         expense_mtd = expenses.filter(
-            date__gte=month_start
+            expense_date__gte=month_start
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
         expense_total = expenses.aggregate(s=Sum("amount"))["s"] or Decimal("0")
 
@@ -130,11 +130,11 @@ def _gather_financial_summary(organisation) -> dict:
         from apps.sales.models import SalePayment
         cash_in = SalePayment.objects.filter(
             invoice__organisation=organisation,
-            payment_method="cash",
+            method="cash",
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
         bank_in = SalePayment.objects.filter(
             invoice__organisation=organisation,
-            payment_method__in=["bank_transfer", "pos"],
+            method__in=["bank_transfer", "pos"],
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
     except Exception:
         logger.exception("AI: failed to gather cash/payment data")
@@ -146,7 +146,7 @@ def _gather_financial_summary(organisation) -> dict:
         product_count = Product.objects.filter(organisation=organisation).count()
         low_stock_count = StockItem.objects.filter(
             product__organisation=organisation,
-            quantity__lte=models_low_stock_threshold(organisation),
+            quantity_on_hand__lte=models_low_stock_threshold(organisation),
         ).count()
     except Exception:
         logger.exception("AI: failed to gather inventory data")
