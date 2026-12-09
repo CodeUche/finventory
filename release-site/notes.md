@@ -12,4 +12,4 @@ Editing this file before a release is the difference between a user seeing
 
 ---
 
-The online shop and card payment confirmations now work. Online delivery fees follow how you price your products, with or without VAT. Returns on card-paid sales go back the way the money came in. Security of team roles and business access is tighter.
+Invoice PDFs now add up correctly when prices include VAT. Only owners, admins and people given Settings can change company details. Partner screens are safer and a removed client can be added again. Edit Invoice saves without a due date, and several small screen fixes.
