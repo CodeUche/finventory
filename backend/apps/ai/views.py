@@ -91,7 +91,7 @@ def _gather_financial_summary(organisation) -> dict:
         from apps.expenses.models import Expense
         expenses = Expense.objects.filter(organisation=organisation)
         expense_mtd = expenses.filter(
-            date__gte=month_start
+            expense_date__gte=month_start
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
         expense_total = expenses.aggregate(s=Sum("amount"))["s"] or Decimal("0")
 
@@ -130,11 +130,11 @@ def _gather_financial_summary(organisation) -> dict:
         from apps.sales.models import SalePayment
         cash_in = SalePayment.objects.filter(
             invoice__organisation=organisation,
-            payment_method="cash",
+            method="cash",
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
         bank_in = SalePayment.objects.filter(
             invoice__organisation=organisation,
-            payment_method__in=["bank_transfer", "pos"],
+            method__in=["bank_transfer", "pos"],
         ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
     except Exception:
         logger.exception("AI: failed to gather cash/payment data")
@@ -146,7 +146,7 @@ def _gather_financial_summary(organisation) -> dict:
         product_count = Product.objects.filter(organisation=organisation).count()
         low_stock_count = StockItem.objects.filter(
             product__organisation=organisation,
-            quantity__lte=models_low_stock_threshold(organisation),
+            quantity_on_hand__lte=models_low_stock_threshold(organisation),
         ).count()
     except Exception:
         logger.exception("AI: failed to gather inventory data")
@@ -277,7 +277,10 @@ def _build_system_prompt(organisation, summary: dict) -> str:
 # Groq free tier: 14,400 req/day, 30 req/min — available globally including Nigeria.
 # Get a free key at https://console.groq.com/keys
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = "llama-3.1-8b-instant"  # Fast, free, 131k context window
+# llama-3.1-8b-instant was retired by Groq for free/developer accounts on
+# 2026-08-16 (https://console.groq.com/docs/deprecations) and now 404s.
+# openai/gpt-oss-20b is Groq's own recommended replacement for it.
+GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 class AIStatusView(APIView):
@@ -384,7 +387,7 @@ class AIModelsView(APIView):
         return Response({
             "provider": "groq",
             "model": GROQ_MODEL,
-            "models": [{"name": GROQ_MODEL, "displayName": "Llama 3.1 8B (Groq)"}],
+            "models": [{"name": GROQ_MODEL, "displayName": "GPT-OSS 20B (Groq)"}],
         })
 
 

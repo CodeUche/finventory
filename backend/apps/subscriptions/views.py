@@ -66,7 +66,10 @@ def _resolve_org_for_user_raw(user, org_id_hint=None):
 
 
 _GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-_GROQ_MODEL = "llama-3.1-8b-instant"
+# llama-3.1-8b-instant was retired by Groq on 2026-08-16
+# (https://console.groq.com/docs/deprecations); gpt-oss-20b is Groq's own
+# recommended replacement for it.
+_GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 def _ai_recommend(answers: dict, plan_context: list, api_key: str) -> dict:
