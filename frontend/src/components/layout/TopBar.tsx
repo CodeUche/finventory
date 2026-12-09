@@ -6,7 +6,7 @@ import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
 import { useModuleAccess } from '@/hooks/useModuleAccess'
 import { orgApi, inventoryApi, salesApi, customerApi, bypassNextGets } from '@/services/api'
-import { setActiveCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils'
+import { setActiveCurrency, formatCurrency, SUPPORTED_CURRENCIES, apiErrorMessage } from '@/lib/utils'
 import NotificationBell from '@/components/NotificationBell'
 import MessagesBell from '@/components/MessagesBell'
 import { SyncStatusBadge } from '@/components/SyncStatusBadge'
@@ -84,14 +84,13 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
   const handleCurrencyChange = async (newCurrency: string) => {
     if (!organisation || newCurrency === organisation.currency) return
     try {
-      await orgApi.update(organisation.id, { currency: newCurrency })
+      // This handler shows the failure itself, so the global handler stays quiet: otherwise a viewer saw the refusal twice.
+      await orgApi.update(organisation.id, { currency: newCurrency }, { silentErrors: true })
       updateOrganisation({ currency: newCurrency })
       setActiveCurrency(newCurrency)
       toast.success(`Currency changed to ${newCurrency}`)
     } catch (err: unknown) {
-      const apiErr = (err as { response?: { data?: { error?: { message?: string } | string } } })?.response?.data?.error
-      const msg = typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? 'Failed to update currency')
-      toast.error(msg)
+      toast.error(apiErrorMessage(err, 'Failed to update currency'), { id: 'currency-change-failed' })
     }
   }
 
