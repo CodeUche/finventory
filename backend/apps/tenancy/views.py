@@ -13,7 +13,7 @@ from rest_framework.response import Response
 logger = logging.getLogger(__name__)
 
 from apps.core.middleware import _set_org
-from apps.core.permissions import IsOwnerOrAdmin, _effective_module_level, has_minimum_role
+from apps.core.permissions import IsOwnerOrAdmin, _effective_module_level, _get_or_resolve_org, has_minimum_role
 from apps.core.tenant_context import bound_to, tenant_ids_for, tenant_of
 from apps.core.throttles import BankResolveRateThrottle, InvitationRateThrottle
 
@@ -2036,9 +2036,10 @@ class PartnerViewSet(viewsets.ViewSet):
         from apps.subscriptions.models import Subscription
         from apps.subscriptions.services import SubscriptionService
         from .commission_service import CommissionService
+        from .models import PartnerClientLink
 
         profile = self._get_profile(request)
-        org = getattr(request, "organisation", None)
+        org = _get_or_resolve_org(request)
 
         sub_id = request.data.get("subscription_id", "")
         raw_amount = request.data.get("amount_to_apply", "")
@@ -2059,9 +2060,23 @@ class PartnerViewSet(viewsets.ViewSet):
         except Subscription.DoesNotExist:
             return Response({"error": "Subscription not found."}, status=404)
 
-        # Subscription must belong to this partner's org
-        if org and str(getattr(org, "subscription_id", "")) != str(sub.id):
-            return Response({"error": "Subscription does not belong to your organisation."}, status=403)
+        # The subscription must be the partner's own business, or belong to a
+        # client this partner is linked to. Never skipped, even with no business header.
+        target_org = None
+        if org is not None and str(getattr(org, "subscription_id", "") or "") == str(sub.id):
+            target_org = org
+        else:
+            for client_id in tenant_ids_for("partner_links", profile.pk):
+                with bound_to(client_id):
+                    link = PartnerClientLink.objects.select_related("organisation").filter(
+                        partner=profile, organisation_id=client_id, is_active=True,
+                        organisation__subscription_id=sub.id,
+                    ).first()
+                    if link is not None:
+                        target_org = link.organisation
+                        break
+        if target_org is None:
+            return Response({"error": "Subscription does not belong to your organisation or one of your clients."}, status=403)
 
         available = CommissionService.available_balance(profile)
         plan_price = Decimal(str(sub.plan.price))
@@ -2083,7 +2098,7 @@ class PartnerViewSet(viewsets.ViewSet):
                 )
                 # Path A — fully covered: activate subscription directly
                 if remainder == 0:
-                    SubscriptionService.upgrade_plan(org, sub.plan)
+                    SubscriptionService.upgrade_plan(target_org, sub.plan)
                     path = "A"
                 else:
                     path = "B"
@@ -2303,27 +2318,35 @@ class PartnerInvoiceViewSet(viewsets.ViewSet):
             f"— {invoice.partner_profile.firm_name or request.user.get_full_name()}"
         )
 
-        # Use partner's SMTP config if available, else skip
+        # Send with the partner's own email settings. They are tenant data, so
+        # load them inside the partner's business (a plain attribute read on this
+        # route found nothing, and the invoice was marked sent without an email).
+        # request.organisation is only filled in once a permission class asks for it,
+        # and this route has none, so resolve it here.
+        sender_org = _get_or_resolve_org(request)
+        smtp_config = None
+        if sender_org is not None:
+            with bound_to(sender_org.id):
+                smtp_config = EmailConfig.objects.filter(organisation_id=sender_org.id, is_active=True).first()
+        if smtp_config is None:
+            return Response({
+                "error": "Email is not set up for your business, so this invoice was not sent. "
+                         "Set up your email settings first, or download the invoice and send it yourself.",
+            }, status=400)
+
         try:
-            email_config = invoice.partner_profile.user.memberships.filter(
-                is_active=True
-            ).first()
-            smtp_config = getattr(
-                getattr(request, "organisation", None), "email_config", None
-            )
-            if smtp_config and smtp_config.is_active:
-                context = ssl.create_default_context()
-                msg = MIMEMultipart()
-                msg["From"] = f"{smtp_config.from_name} <{smtp_config.from_email}>"
-                msg["To"] = recipient_email
-                msg["Subject"] = subject
-                msg.attach(MIMEText(body, "plain"))
-                with smtplib.SMTP(smtp_config.smtp_host, smtp_config.smtp_port) as server:
-                    if smtp_config.use_tls:
-                        server.starttls(context=context)
-                    pwd = smtp_config.smtp_password if smtp_config.smtp_password else ""
-                    server.login(smtp_config.smtp_username, pwd)
-                    server.sendmail(smtp_config.from_email, recipient_email, msg.as_string())
+            context = ssl.create_default_context()
+            msg = MIMEMultipart()
+            msg["From"] = f"{smtp_config.from_name} <{smtp_config.from_email}>"
+            msg["To"] = recipient_email
+            msg["Subject"] = subject
+            msg.attach(MIMEText(body, "plain"))
+            with smtplib.SMTP(smtp_config.smtp_host, smtp_config.smtp_port) as server:
+                if smtp_config.use_tls:
+                    server.starttls(context=context)
+                pwd = smtp_config.smtp_password if smtp_config.smtp_password else ""
+                server.login(smtp_config.smtp_username, pwd)
+                server.sendmail(smtp_config.from_email, recipient_email, msg.as_string())
         except Exception as e:
             logger.warning("Failed to send partner invoice email: %s", e)
             return Response({"error": f"Email delivery failed: {e}"}, status=500)
