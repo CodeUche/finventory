@@ -195,7 +195,6 @@ export async function buildInvoicePDF(
   const taxNum         = parseFloat(inv.tax_amount ?? '0')
   // The delivery charge and the VAT on it (the VAT is inside tax_amount): their own rows, so the figures add up to the total
   const shippingNum    = parseFloat(inv.shipping_amount ?? '0') || 0
-  const shipTaxNum     = parseFloat(inv.shipping_tax_amount ?? '0') || 0
   const totalNum       = parseFloat(inv.total_amount ?? '0')
   const creditApplied  = parseFloat((inv as any).credit_applied ?? '0')
   const amtPaidNum     = parseFloat(inv.amount_paid ?? '0')
