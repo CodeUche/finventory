@@ -433,7 +433,12 @@ export default function SalesPage() {
     if (!selected) return
     setSavingEdit(true)
     try {
-      const { data } = await salesApi.updateInvoice(selected.id, editInvoiceForm)
+      const { data } = await salesApi.updateInvoice(selected.id, {
+        ...editInvoiceForm,
+        // No due date is a real choice: send nothing, not an empty text
+        due_date: editInvoiceForm.due_date || null,
+        issue_date: editInvoiceForm.issue_date || undefined,
+      })
       toast.success('Invoice updated')
       setDetail(data)
       setSelected(data)

@@ -501,3 +501,38 @@ class WhtOnVoidTests(LedgerBase):
         self.api.post(f"{URL}{a.id}/void/", {"reason_code": "entered_by_mistake", "reason_note": "Entered by mistake"}, format="json")
         from apps.sales.cash_models import SaleWithholding
         self.assertEqual([w.status for w in SaleWithholding.objects.filter(invoice=b)], ["outstanding"])
+
+
+class EditInvoiceBoxEmptyDueDateTests(LedgerBase):
+    """The Edit Invoice box sends an empty due date when there is none. That must save."""
+
+    def setUp(self):
+        super().setUp()
+        self.inv = self.sale(payment_method="credit", amount_paid="0")
+
+    def test_empty_due_date_saves_and_clears_it(self):
+        self.inv.due_date = None
+        self.inv.save(update_fields=["due_date"])
+        res = self.api.patch(f"{URL}{self.inv.id}/", {
+            "notes": "hello", "due_date": "", "issue_date": str(self.inv.issue_date), "payment_method": "",
+        }, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.inv.refresh_from_db()
+        self.assertIsNone(self.inv.due_date)
+        self.assertEqual(self.inv.notes, "hello")
+
+    def test_empty_due_date_removes_an_existing_one(self):
+        res = self.api.patch(f"{URL}{self.inv.id}/", {"due_date": ""}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.inv.refresh_from_db()
+        self.assertIsNone(self.inv.due_date)
+
+    def test_a_real_due_date_still_saves(self):
+        res = self.api.patch(f"{URL}{self.inv.id}/", {"due_date": "2031-01-31"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.inv.refresh_from_db()
+        self.assertEqual(str(self.inv.due_date), "2031-01-31")
+
+    def test_a_badly_written_date_is_still_refused(self):
+        res = self.api.patch(f"{URL}{self.inv.id}/", {"due_date": "tomorrow"}, format="json")
+        self.assertEqual(res.status_code, 400)

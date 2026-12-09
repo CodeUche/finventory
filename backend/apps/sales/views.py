@@ -460,6 +460,13 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
 
         # Filter data to only allowed fields
         filtered_data = {k: v for k, v in request.data.items() if k in ALLOWED_FIELDS}
+        # An empty due date means "no due date". An empty issue date means "leave it as it is".
+        if filtered_data.get("due_date") in ("", None):
+            if "due_date" in filtered_data:
+                filtered_data["due_date"] = None
+        for blank_means_unchanged in ("issue_date", "payment_method"):
+            if filtered_data.get(blank_means_unchanged) in ("", None):
+                filtered_data.pop(blank_means_unchanged, None)
         serializer = self.get_serializer(invoice, data=filtered_data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
