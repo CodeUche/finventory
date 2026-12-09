@@ -1,9 +1,19 @@
 import type { Invoice } from '@/types'
 import { urlToDataUrl } from '@/services/api'
 import { formatDate } from '@/lib/utils'
-import { deliveryFigures } from '@/lib/saleMath'
+import { deliveryFigures, roundMoney } from '@/lib/saleMath'
+import { invoiceItemsToReceipt } from '@/lib/receipt'
 
 export interface PdfPreview { url: string; filename: string }
+
+/** Split an invoice's goods VAT into the part added on top of the prices and the part already inside VAT-inclusive prices
+ *  (same rule as the receipt). Delivery VAT has its own rows. */
+export function invoiceVatSplit(inv: Pick<Invoice, 'items' | 'tax_amount' | 'shipping_tax_amount'>): { added: number; includedInItems: number } {
+  const tax = Number(inv.tax_amount ?? 0) || 0
+  const shipTax = Number(inv.shipping_tax_amount ?? 0) || 0
+  const included = invoiceItemsToReceipt(inv.items ?? []).taxIncluded
+  return { added: Math.max(0, roundMoney(tax - shipTax - included)), includedInItems: included }
+}
 
 /** Parse a CSS hex color into an RGB triple for jsPDF. Falls back to orange on invalid input. */
 export function hexToRgb(hex?: string): [number, number, number] {
@@ -199,13 +209,16 @@ export async function buildInvoicePDF(
   const totalRows: Array<{ label: string; value: string; bold?: boolean; color?: [number,number,number] }> = []
   totalRows.push({ label: 'Subtotal', value: pdfMoney(subtotalNum) })
   if (discountNum > 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(discountNum)}`, color: COLORS.AMBER })
-  if (taxNum - shipTaxNum > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(taxNum - shipTaxNum) })
+  // VAT that sits inside VAT-inclusive prices is not added on top: the Tax row shows only the VAT that was added, the rest is a note.
+  const vat = invoiceVatSplit(inv)
+  if (vat.added > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(vat.added) })
   const delivery = deliveryFigures(inv)
   if (shippingNum > 0) totalRows.push({
     label: delivery.vatIncluded > 0 ? `Delivery (incl. VAT ${pdfMoney(delivery.vatIncluded)})` : 'Delivery',
     value: pdfMoney(delivery.charge),
   })
   if (delivery.vatOnTop > 0) totalRows.push({ label: 'VAT on delivery', value: pdfMoney(delivery.vatOnTop) })
+  if (vat.includedInItems > 0.004) totalRows.push({ label: 'VAT included in total', value: pdfMoney(vat.includedInItems), color: MUTED })
   if (discountNum > 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)
