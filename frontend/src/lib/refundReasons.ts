@@ -80,6 +80,9 @@ export function refundDoneText(payouts: Pick<RefundPayout, 'status'>[] | null | 
  */
 export function voidBlockedHint(inv: { status: string; is_deferred?: boolean; fulfilled_at?: string | null } | null | undefined): string | null {
   if (!inv) return null
+  if (inv.status === 'returned') {
+    return 'Everything on this invoice has already been returned, so it cannot be voided.'
+  }
   const notDeliveredYet = !!inv.is_deferred && !inv.fulfilled_at
   if (inv.status === 'paid' && !notDeliveredYet) {
     return 'A fully paid invoice that was delivered cannot be voided. Use "Process Return / Credit Note" to give the money or goods back.'

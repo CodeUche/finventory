@@ -7,6 +7,9 @@ describe('voidBlockedHint', () => {
     expect(voidBlockedHint({ status: 'paid' })).toMatch(/Process Return/)
     expect(voidBlockedHint({ status: 'paid', is_deferred: true, fulfilled_at: '2026-12-01T10:00:00Z' })).toMatch(/Process Return/)
   })
+  it('blocks a returned invoice with a clear reason', () => {
+    expect(voidBlockedHint({ status: 'returned' })).toMatch(/already been returned/)
+  })
   it('allows paid but not yet delivered (fulfil later), and unpaid invoices', () => {
     expect(voidBlockedHint({ status: 'paid', is_deferred: true, fulfilled_at: null })).toBeNull()
     expect(voidBlockedHint({ status: 'credit' })).toBeNull()

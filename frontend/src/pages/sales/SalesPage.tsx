@@ -1030,6 +1030,20 @@ export default function SalesPage() {
 
               {/* Totals */}
               <div className="bg-surface-800 rounded-xl p-4 space-y-2">
+                {inv && deliveryFigures(inv).charge > 0 && (
+                  <div className="flex justify-between text-sm" data-testid="panel-delivery">
+                    <span className="text-slate-400">
+                      Delivery{deliveryFigures(inv).vatIncluded > 0 ? ` (includes VAT ${formatCurrency(deliveryFigures(inv).vatIncluded)})` : ''}
+                    </span>
+                    <span className="text-white">{formatCurrency(deliveryFigures(inv).charge)}</span>
+                  </div>
+                )}
+                {inv && deliveryFigures(inv).vatOnTop > 0 && (
+                  <div className="flex justify-between text-sm" data-testid="panel-delivery-vat">
+                    <span className="text-slate-400">VAT on delivery</span>
+                    <span className="text-white">{formatCurrency(deliveryFigures(inv).vatOnTop)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-400">Total</span>
                   <span className="font-semibold text-white">{formatCurrency(inv?.total_amount ?? 0)}</span>

@@ -66,6 +66,26 @@ describe('invoice drawer void rules', () => {
     expect((await screen.findByTestId('void-blocked-hint')).textContent).toMatch(/Process Return/)
   })
 
+  it('a returned invoice has no Void button and says why', async () => {
+    current = invoice({ status: 'returned' })
+    await openDrawer()
+    expect(screen.queryByRole('button', { name: /Void Invoice/ })).toBeNull()
+    expect((await screen.findByTestId('void-blocked-hint')).textContent).toMatch(/already been returned/)
+  })
+
+  it('the side panel shows the delivery charge, and the VAT on top of it', async () => {
+    current = invoice({ total_amount: '1612.50', shipping_amount: '500.0000', shipping_tax_amount: '37.5000' })
+    await openDrawer()
+    expect((await screen.findByTestId('panel-delivery')).textContent).toContain('500.00')
+    expect(screen.getByTestId('panel-delivery-vat').textContent).toContain('37.50')
+  })
+
+  it('no delivery row when there was no delivery', async () => {
+    current = invoice()
+    await openDrawer()
+    expect(screen.queryByTestId('panel-delivery')).toBeNull()
+  })
+
   it('a paid invoice waiting for delivery can still be voided', async () => {
     current = invoice({ is_deferred: true, fulfilled_at: null })
     await openDrawer()
