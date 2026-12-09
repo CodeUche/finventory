@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 
 from django.conf import settings
 from rest_framework import status, viewsets
@@ -41,6 +42,9 @@ from .serializers import (
 from .services import PaymentService
 
 logger = logging.getLogger(__name__)
+
+# How long one unsigned webhook may spend looking for the merchant that signed it.
+WEBHOOK_SEARCH_SECONDS = 10
 
 
 def _fail(exc, code=422):
@@ -285,7 +289,12 @@ def _handle_webhook(request, provider_slug):
     # Every candidate is tried (there used to be a cap of 50, which silently
     # dropped a genuine payment from any merchant past the 50th). Each try is one
     # indexed read and one HMAC, and the route is rate-limited.
+    deadline = time.monotonic() + WEBHOOK_SEARCH_SECONDS
     for candidate in candidates:
+        if time.monotonic() > deadline:
+            # Bounded work per unsigned request. 503 makes the provider retry.
+            logger.warning("%s webhook: search for the signing merchant ran out of time", provider_slug)
+            return Response({'status': 'busy'}, status=503)
         with bound_to(candidate):
             config = (
                 PaymentGatewayConfig.objects

@@ -916,7 +916,8 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         req.rejection_reason = reason
         req.reviewed_by = request.user
         req.reviewed_at = tz.now()
-        req.save(update_fields=["status", "rejection_reason", "reviewed_by", "reviewed_at", "updated_at"])
+        req.invite_token = None  # a rejected invite link stops working
+        req.save(update_fields=["status", "rejection_reason", "reviewed_by", "reviewed_at", "invite_token", "updated_at"])
 
         _audit_partner_event(request, org, "partner_access_rejected",
                              f"Owner {request.user.email} rejected access for {req.partner.user.email}")
@@ -1717,9 +1718,13 @@ class PartnerViewSet(viewsets.ViewSet):
             existing.rejection_reason = ""
             existing.reviewed_by = None
             existing.reviewed_at = None
+            # An old unused invite link must not survive into a request that still
+            # needs the owner's approval, or the partner could approve themselves.
+            existing.invite_token = None
+            existing.invite_token_used = False
             existing.save(update_fields=[
                 "status", "request_message", "rejection_reason",
-                "reviewed_by", "reviewed_at", "updated_at",
+                "reviewed_by", "reviewed_at", "invite_token", "invite_token_used", "updated_at",
             ])
             _audit_partner_event(request, org, "partner_access_requested",
                                  f"Partner {request.user.email} re-requested access to {org.name}")
@@ -2064,7 +2069,10 @@ class PartnerViewSet(viewsets.ViewSet):
         # client this partner is linked to. Never skipped, even with no business header.
         target_org = None
         if org is not None and str(getattr(org, "subscription_id", "") or "") == str(sub.id):
-            target_org = org
+            # The header business: only its owner or an admin may spend on it.
+            with bound_to(org.id):
+                if request.user.is_superuser or has_minimum_role(request.user, org, "admin"):
+                    target_org = org
         else:
             for client_id in tenant_ids_for("partner_links", profile.pk):
                 with bound_to(client_id):
@@ -2323,7 +2331,11 @@ class PartnerInvoiceViewSet(viewsets.ViewSet):
         # route found nothing, and the invoice was marked sent without an email).
         # request.organisation is only filled in once a permission class asks for it,
         # and this route has none, so resolve it here.
+        # Only a business the partner owns may send: a client's email account is
+        # theirs, even if the partner is a member there and names it in the header.
         sender_org = _get_or_resolve_org(request)
+        if sender_org is not None and sender_org.owner_id != request.user.id:
+            sender_org = Organisation.objects.filter(owner=request.user, is_active=True).first()
         smtp_config = None
         if sender_org is not None:
             with bound_to(sender_org.id):

@@ -45,3 +45,12 @@ class WebhookWithManyMerchants(TestCase):
         self.assertEqual(res.status_code, 400)
         _set_org(SENTINEL)
         self.assertEqual(list(SalePayment.objects.filter(invoice=self.a.invoice)), [])
+
+
+class WebhookSearchIsBounded(WebhookWithManyMerchants):
+    def test_search_stops_when_time_is_up_and_asks_for_a_retry(self):
+        ids = [str(uuid.uuid4()) for _ in range(5)]
+        with patch("apps.payments.views.tenant_ids_for", return_value=ids), \
+                patch("apps.payments.views.WEBHOOK_SEARCH_SECONDS", -1), as_app_role():
+            res = send("paystack", paystack_body("REF-alpha-paystack"), "sk_not_anyones_key")
+        self.assertEqual(res.status_code, 503)
