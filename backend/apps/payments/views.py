@@ -282,7 +282,10 @@ def _handle_webhook(request, provider_slug):
 
     # Without an org hint we must try each merchant's secret — only the one that
     # actually signed this event can verify it, so nothing is trusted blindly.
-    for candidate in candidates[:50]:
+    # Every candidate is tried (there used to be a cap of 50, which silently
+    # dropped a genuine payment from any merchant past the 50th). Each try is one
+    # indexed read and one HMAC, and the route is rate-limited.
+    for candidate in candidates:
         with bound_to(candidate):
             config = (
                 PaymentGatewayConfig.objects
