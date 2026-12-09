@@ -11,6 +11,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { CheckCircle, XCircle, Loader2, Mail } from 'lucide-react'
 import { orgApi } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
+import { refreshAfterInviteAccept } from '@/lib/afterInviteAccept'
 import toast from 'react-hot-toast'
 
 type InviteData = {
@@ -59,7 +60,9 @@ export default function AcceptInvitePage({ mode }: { mode: PageMode }) {
     }
     setActing(true)
     try {
-      await orgApi.acceptInvitation(token!)
+      const { data: joined } = await orgApi.acceptInvitation(token!)
+      // Refresh the list of businesses now, so a new user is not sent to "create your business".
+      try { await refreshAfterInviteAccept({ organisation: joined?.organisation, org_name: invite?.org_name }) } catch { /* the dashboard reloads it too */ }
       setDone('accepted')
       toast.success(`Joined ${invite?.org_name}!`)
       // Give a moment for the user to read the success state, then redirect
