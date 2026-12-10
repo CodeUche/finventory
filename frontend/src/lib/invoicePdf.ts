@@ -208,6 +208,10 @@ export async function buildInvoicePDF(
   const totalRows: Array<{ label: string; value: string; bold?: boolean; color?: [number,number,number] }> = []
   totalRows.push({ label: 'Subtotal', value: pdfMoney(subtotalNum) })
   if (discountNum > 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(discountNum)}`, color: COLORS.AMBER })
+  // The whole-invoice discount or extra charge is already in the VAT and the total: show it, or the rows do not add up.
+  const adjustmentNum = parseFloat(inv.adjustment_amount ?? '0') || 0
+  if (adjustmentNum < 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(-adjustmentNum)}`, color: COLORS.AMBER })
+  if (adjustmentNum > 0) totalRows.push({ label: 'Extra charge', value: pdfMoney(adjustmentNum) })
   // VAT that sits inside VAT-inclusive prices is not added on top: the Tax row shows only the VAT that was added, the rest is a note.
   const vat = invoiceVatSplit(inv)
   if (vat.added > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(vat.added) })
@@ -218,7 +222,7 @@ export async function buildInvoicePDF(
   })
   if (delivery.vatOnTop > 0) totalRows.push({ label: 'VAT on delivery', value: pdfMoney(delivery.vatOnTop) })
   if (vat.includedInItems > 0.004) totalRows.push({ label: 'VAT included in total', value: pdfMoney(vat.includedInItems), color: MUTED })
-  if (discountNum > 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
+  if (discountNum > 0 || adjustmentNum !== 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)
     totalRows.push({ label: 'Store Credit Applied', value: `- ${pdfMoney(creditApplied)}`, color: COLORS.GREEN })

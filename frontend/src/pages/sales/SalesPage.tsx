@@ -239,6 +239,7 @@ export default function SalesPage() {
       delivery: deliveryFigures(inv).charge,
       deliveryTax: deliveryFigures(inv).vatOnTop,
       discount: inv.discount_amount,
+      adjustment: inv.adjustment_amount,
       total: inv.total_amount,
       payments: (inv.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
       firsIrn: inv.firs_irn,

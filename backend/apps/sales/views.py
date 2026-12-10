@@ -1,5 +1,6 @@
 """Sales ViewSets."""
 
+from decimal import Decimal
 import logging
 import datetime
 import django_filters
@@ -157,6 +158,31 @@ def _create_audit_changes(invoice):
     if discounts:
         changes["line_discounts"] = {"old": None, "new": discounts}
     return changes
+
+
+def _email_summary_rows(invoice) -> list:
+    """The money rows under the items in an emailed invoice. They add up to the total:
+    subtotal - discount +/- discount or extra charge + VAT + delivery (with its VAT)."""
+    d = lambda v: Decimal(str(v or 0))
+    subtotal, discount = d(invoice.subtotal), d(invoice.discount_amount)
+    adjustment, total = d(invoice.adjustment_amount), d(invoice.total_amount)
+    delivery = d(invoice.shipping_amount) + d(invoice.shipping_tax_amount)
+    vat_added = total - (subtotal - discount + adjustment + delivery)
+    goods_vat = d(invoice.tax_amount) - d(invoice.shipping_tax_amount)
+
+    rows = [("Subtotal", subtotal)]
+    if discount:
+        rows.append(("Item discounts", -discount))
+    if adjustment:
+        rows.append(("Discount" if adjustment < 0 else "Extra charge", adjustment))
+    if vat_added:
+        rows.append(("VAT", vat_added))
+    if delivery:
+        rows.append(("Delivery", delivery))
+    rows.append(("Total", total))
+    if goods_vat - vat_added > 0:
+        rows.append(("VAT included in prices", goods_vat - vat_added))
+    return rows
 
 
 def _within_daily_email_cap(org) -> bool:
@@ -934,6 +960,10 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 for i in invoice.items.all()
             )
             customer_name = _esc(invoice.customer.name) if invoice.customer else 'Customer'
+            summary_html = "".join(
+                f"<p style='margin:4px 0'>{_esc(label)}: <strong>{amount:,.2f}</strong></p>"
+                for label, amount in _email_summary_rows(invoice)
+            )
             html = f"""
 <html><body style='font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto'>
   <div style='background:#f97316;padding:20px;text-align:center'>
@@ -953,7 +983,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
       <tbody>{items_html}</tbody>
     </table>
     <div style='text-align:right;margin-top:12px'>
-      <p style='margin:4px 0'>Subtotal: <strong>{_esc(str(invoice.total_amount))}</strong></p>
+      {summary_html}
       <p style='margin:4px 0'>Paid: <strong style='color:green'>{_esc(str(invoice.amount_paid))}</strong></p>
       <p style='margin:4px 0;font-size:18px'>Balance Due: <strong style='color:{"red" if float(invoice.amount_due) > 0 else "green"}'>{_esc(str(invoice.amount_due))}</strong></p>
     </div>

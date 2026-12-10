@@ -73,6 +73,8 @@ export interface ReceiptData {
   lines: ReceiptLine[]
   subtotal: number | string
   tax?: number | string
+  /** Signed whole-invoice discount (negative) or extra charge (positive) on the goods. */
+  adjustment?: number | string
   /** Total discount on the sale (line discounts plus any whole-sale discount). */
   discount?: number | string
   /** VAT already inside the prices (VAT-inclusive items). `tax` still holds all VAT; this part is shown as information, not added. */
@@ -162,6 +164,20 @@ const deliveryRows = (d: ReceiptData, colon = false): string => {
 const deliveryLeads = (d: ReceiptData): string =>
   (deliveryKobo(d) ? `<div class="lead"><span>Delivery</span><span class="fill"></span><span class="amt">${money(deliveryKobo(d) / 100)}</span></div>` : '')
   + (deliveryVatKobo(d) ? `<div class="lead"><span>VAT on delivery</span><span class="fill"></span><span class="amt">${money(deliveryVatKobo(d) / 100)}</span></div>` : '')
+/** The whole-invoice discount or extra charge, as its own row so the figures add up to the total. */
+const adjustmentText = (d: ReceiptData): [string, string] | null => {
+  const k = kobo(d.adjustment)
+  if (!k) return null
+  return k < 0 ? ['Discount', `-${money(-k / 100)}`] : ['Extra charge', money(k / 100)]
+}
+const adjustmentRow = (d: ReceiptData, colon = false): string => {
+  const a = adjustmentText(d)
+  return a ? `<tr><td>${a[0]}${colon ? ':' : ''}</td><td class="amt">${a[1]}</td></tr>` : ''
+}
+const adjustmentLead = (d: ReceiptData): string => {
+  const a = adjustmentText(d)
+  return a ? `<div class="lead"><span>${a[0]}</span><span class="fill"></span><span class="amt">${a[1]}</span></div>` : ''
+}
 /** VAT that is already inside the prices. Shown for information, never added. */
 const vatIncludedKobo = (d: ReceiptData) => Math.max(0, kobo(d.taxIncluded))
 
@@ -370,6 +386,7 @@ const totalsBlock = (d: ReceiptData, totalLabel = 'TOTAL') => `
   <table>
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
+    ${adjustmentRow(d)}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d)}
     <tr class="tot"><td>${totalLabel}</td><td class="amt">${money(d.total)}</td></tr>
@@ -486,6 +503,7 @@ function tplBranded(d: ReceiptData): string {
   <table>
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
+    ${adjustmentRow(d)}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d)}
   </table>
@@ -545,6 +563,7 @@ function tplSalesReceipt(d: ReceiptData): string {
   <table class="roomy">
     <tr class="b"><td>Sub Total:</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${discountRows}
+    ${adjustmentRow(d, true)}
     ${vatAddedKobo(d) ? `<tr><td>VAT:</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d, true)}
   </table>
@@ -610,6 +629,7 @@ function tplShopBarcode(d: ReceiptData): string {
   <div class="rule"></div>
   <div class="lead"><span>Subtotal</span><span class="fill"></span><span class="amt">${money(d.subtotal)}</span></div>
   ${Number(d.discount || 0) ? `<div class="lead"><span>Discount</span><span class="fill"></span><span class="amt">-${money(d.discount!)}</span></div>` : ''}
+  ${adjustmentLead(d)}
   ${vatAddedKobo(d) ? `<div class="lead"><span>VAT</span><span class="fill"></span><span class="amt">${money(vatAddedKobo(d) / 100)}</span></div>` : ''}
   ${deliveryLeads(d)}
   <div class="lead b tl"><span>Total</span><span class="fill"></span><span class="amt">${money(d.total)}</span></div>

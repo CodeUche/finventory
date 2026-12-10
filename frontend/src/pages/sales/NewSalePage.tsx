@@ -581,6 +581,7 @@ export default function NewSalePage() {
           // The saved invoice's own figures — what the customer was charged.
           subtotal: made.subtotal ?? subtotal,
           discount: made.discount_amount ?? discountTotal,
+          adjustment: made.adjustment_amount ?? adjustmentNum,
           tax: made.tax_amount ?? (taxTotal + taxIncluded),
           // VAT already inside VAT-inclusive prices: shown as information, not added.
           taxIncluded: roundMoney(taxIncluded
