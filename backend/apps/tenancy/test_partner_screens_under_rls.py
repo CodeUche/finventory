@@ -233,8 +233,11 @@ class AgencyScreens(Base):
 
     def test_an_invite_made_for_another_firm_is_refused(self):
         someone = PartnerProfile.objects.create(user=make_user("someone"))
-        res = self.call("post", f"{T}/partner/accept-invite/", data={"token": self._invite(someone)})
+        token = self._invite(someone)
+        res = self.call("post", f"{T}/partner/accept-invite/", data={"token": token})
         self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("different email address", res.data["error"])
+        self.assertEqual(self.count(PartnerAccessRequest, self.a, invite_token_used=False, status="pending"), 1)
         self.assertFalse(Membership.objects.filter(organisation=self.a, user=self.partner).exists())
 
     def test_partner_invoices(self):

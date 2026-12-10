@@ -611,6 +611,18 @@ class OrganisationViewSet(viewsets.ModelViewSet):
                 {"error": {"code": "invalid_token", "message": "Invitation not found or expired."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Only the person the invitation was sent to may use it. Sign-up and sign-in
+        # require a verified email, so this proves they own that address. Checked
+        # before anything is written: a wrong account does not use the invitation up.
+        signed_in = (request.user.email or "").strip().casefold()
+        if signed_in != invitation.email.strip().casefold():
+            return Response(
+                {"error": {"code": "email_mismatch", "message": (
+                    f"This invitation was sent to {invitation.email}, but you are signed in as "
+                    f"{request.user.email}. Sign out, then sign in or sign up with {invitation.email}."
+                )}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         membership = OrganisationService.accept_invitation(invitation, request.user)
         return Response(MembershipSerializer(membership).data)
 
@@ -1848,6 +1860,15 @@ class PartnerViewSet(viewsets.ViewSet):
                 status=PartnerAccessRequest.Status.PENDING,
             )
         except PartnerAccessRequest.DoesNotExist:
+            # A live invite that names someone else: say so, and leave it unused.
+            if PartnerAccessRequest.objects.filter(
+                invite_token=token, invite_token_used=False,
+                status=PartnerAccessRequest.Status.PENDING,
+            ).exists():
+                return Response({"error": (
+                    "This invitation was sent to a different email address. "
+                    "Sign in with the email address it was sent to, then try again."
+                )}, status=400)
             # Return a generic message to avoid leaking token validity
             return Response({"error": "Token not found, already used, or expired."}, status=400)
 
