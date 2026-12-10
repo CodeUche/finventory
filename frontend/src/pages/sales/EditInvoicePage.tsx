@@ -33,19 +33,6 @@ const STATUS_LABELS: Record<string, string> = {
 
 const LOCKED_STATUSES = new Set(['paid', 'voided'])
 
-function isoToDDMMYYYY(iso: string) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-')
-  return `${d}/${m}/${y}`
-}
-
-function ddmmyyyyToISO(dd: string) {
-  if (!dd) return ''
-  const [d, m, y] = dd.split('/')
-  if (!d || !m || !y) return dd
-  return `${y}-${m}-${d}`
-}
-
 export default function EditInvoicePage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -199,8 +186,9 @@ export default function EditInvoicePage() {
       setSelectedWarehouse((inv as any).warehouse ?? (whs.find((w) => w.is_default) ?? whs[0])?.id ?? '')
       setNotes(inv.notes ?? '')
       setPaymentMethod((inv as any).payment_method ?? 'cash')
-      setIssueDate(isoToDDMMYYYY(inv.issue_date ?? ''))
-      setDueDate(isoToDDMMYYYY((inv as any).due_date ?? ''))
+      // DateInput takes and gives YYYY-MM-DD, which is what the API sends.
+      setIssueDate(inv.issue_date ?? '')
+      setDueDate((inv as any).due_date ?? '')
       const typed = inv.delivery_charge ?? inv.shipping_amount
       setShippingAmount(typed && parseFloat(typed) > 0 ? String(typed) : '')
 
@@ -255,8 +243,8 @@ export default function EditInvoicePage() {
         })),
         notes,
         payment_method: paymentMethod,
-        issue_date: ddmmyyyyToISO(issueDate) || undefined,
-        due_date: ddmmyyyyToISO(dueDate) || undefined,
+        issue_date: issueDate || undefined,
+        due_date: dueDate || undefined,
         warehouse_id: selectedWarehouse || undefined,
         customer_id: selectedCustomer?.id ?? null,
         shipping_amount: shippingNum.toFixed(4),
