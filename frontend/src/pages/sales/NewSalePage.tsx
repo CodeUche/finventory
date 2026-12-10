@@ -442,7 +442,7 @@ export default function NewSalePage() {
       is_proforma: isProforma,
       // Signed: minus is a discount, plus an extra charge. Left out when zero so an ordinary
       // sale posts exactly as before.
-      ...(adjustmentNum !== 0 && !isProforma ? { adjustment_amount: adjustmentNum.toFixed(2) } : {}),
+      ...(adjustmentNum !== 0 ? { adjustment_amount: adjustmentNum.toFixed(2) } : {}),
       ...(isInvoice ? {
         issue_date: issueDate,
         due_date: dueDate || null,
@@ -997,11 +997,11 @@ export default function NewSalePage() {
               </div>
             )}
             <div className="ds-sum-row pt-1">
-              <label htmlFor="ns-adjust" className="text-slate-400">Total adjustment (₦)</label>
+              <label htmlFor="ns-adjust" className="text-slate-400">Discount or extra charge on goods (₦)</label>
               <input id="ns-adjust" className="input text-left w-[120px]" placeholder="0.00" inputMode="decimal" disabled={locked}
                 value={adjustment} onChange={(e) => setAdjustment(e.target.value.replace(/[^0-9.,+\-−]/g, '').replace('−', '-'))} />
             </div>
-            <p className="ds-sum-note">Use − for a discount, + for an extra charge.</p>
+            <p className="ds-sum-note">- for a discount, + for a charge. VAT applies as it does on your items. Not for delivery, deposits or tips.</p>
             {adjustmentParsed === null && <p className="text-sm ds-line-bad" role="alert">Enter a number, like -500 or 200.</p>}
             {adjustmentParsed !== null && breakdown.adjustmentError === 'bigger-than-invoice' && (
               <p className="text-sm ds-line-bad" role="alert">Adjustment is bigger than the total.</p>
