@@ -209,7 +209,7 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
             # subscription_id FK points to a deleted row — treat as no subscription
             return None
 
-    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated, IsTenantMember])
+    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated, IsTenantMember | IsOwnerOrAdmin])
     def current(self, request):
         """GET /api/v1/subscriptions/current/ — Current subscription status.
 
