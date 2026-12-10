@@ -802,7 +802,8 @@ class SaleService:
         amount_paid = invoice.amount_paid or Decimal("0")
         credit_used = Decimal(str(invoice.credit_applied or 0))
         raw_due = total - credit_used - amount_paid
-        invoice.amount_due = max(raw_due, Decimal("0"))
+        from . import balances
+        invoice.amount_due = max(raw_due - balances.returns_credit(invoice), Decimal("0"))
 
         if posted and SaleService._money_signature(invoice) != old_signature:
             # The edit changed money on an invoice already in the ledger: undo its
@@ -934,12 +935,13 @@ class SaleService:
             from . import withholding
             _row, payment.wht_warning = withholding.create_for_payment(payment, invoice, wht)
 
-            credit_used = Decimal(str(invoice.credit_applied or 0))
+            from . import balances
             invoice.amount_paid += amount
-            invoice.amount_due = invoice.total_amount - credit_used - invoice.amount_paid
+            invoice.amount_due = balances.balance_due(invoice)
 
-            if invoice.status != Invoice.Status.PROFORMA:
-                if invoice.amount_paid + credit_used >= invoice.total_amount:
+            # a returned invoice stays returned while its delivery charge is paid off
+            if invoice.status not in (Invoice.Status.PROFORMA, Invoice.Status.RETURNED):
+                if invoice.amount_due <= 0:
                     invoice.status = Invoice.Status.PAID
                 elif invoice.amount_paid > 0:
                     invoice.status = Invoice.Status.PARTIALLY_PAID
@@ -1915,6 +1917,13 @@ class SaleService:
         # Step 2 of a return that gives store credit: DR AR  CR 2050, plus the customer's ledger line.
         if sc_part > 0:
             _sc.credit_from_return(organisation, invoice, sale_return, sc_part, processed_by, entry_date=return_date)
+
+        # The invoice now says what the ledger says: the returned goods are no longer owed.
+        from . import balances
+        invoice.refresh_from_db(fields=["status"])
+        invoice.amount_due = balances.balance_due(invoice)
+        invoice.status = balances.settled_status(invoice)
+        balances.store_balance(invoice)
 
         logger.info(
             "Return %s processed for invoice %s — refund %s (VAT %s, delivery %s)",

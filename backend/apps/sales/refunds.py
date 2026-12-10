@@ -653,7 +653,8 @@ def execute_deposit_refund(invoice, actor, amount, method, refund_request=None):
     # the invoice's own figures, and what the customer owes again
     invoice.amount_paid = Decimal(str(invoice.amount_paid)) - amount
     credit_used = Decimal(str(invoice.credit_applied or 0))
-    invoice.amount_due = Decimal(str(invoice.total_amount)) - credit_used - invoice.amount_paid
+    from . import balances
+    invoice.amount_due = balances.balance_due(invoice)
     if invoice.status != Invoice.Status.PROFORMA:
         if invoice.amount_paid + credit_used >= Decimal(str(invoice.total_amount)):
             invoice.status = Invoice.Status.PAID
@@ -661,6 +662,7 @@ def execute_deposit_refund(invoice, actor, amount, method, refund_request=None):
             invoice.status = Invoice.Status.PARTIALLY_PAID
         elif invoice.status in (Invoice.Status.PAID, Invoice.Status.PARTIALLY_PAID):
             invoice.status = Invoice.Status.CONFIRMED
+        invoice.status = balances.settled_status(invoice)
     invoice.save(update_fields=["amount_paid", "amount_due", "status", "updated_at"])
     if invoice.status != Invoice.Status.PROFORMA and invoice.customer_id:
         from apps.credits.services import CreditService

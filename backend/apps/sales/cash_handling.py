@@ -208,10 +208,11 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
         organisation=org, payment=payment, status=SaleWithholding.Status.OUTSTANDING,
     ).update(status=SaleWithholding.Status.REVERSED)
 
+    from . import balances
     credit_used = Decimal(str(invoice.credit_applied or 0))
     invoice.amount_paid = Decimal(str(invoice.amount_paid)) - gross
-    invoice.amount_due = Decimal(str(invoice.total_amount)) - credit_used - invoice.amount_paid
-    if invoice.status != Invoice.Status.PROFORMA:
+    invoice.amount_due = balances.balance_due(invoice)
+    if invoice.status not in (Invoice.Status.PROFORMA, Invoice.Status.RETURNED):
         if invoice.amount_paid > Z:
             invoice.status = Invoice.Status.PARTIALLY_PAID
         elif invoice.payment_method == Invoice.PaymentMethod.CREDIT:
@@ -220,6 +221,7 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
             invoice.status = Invoice.Status.OVERDUE
         else:
             invoice.status = Invoice.Status.CONFIRMED
+        invoice.status = balances.settled_status(invoice)
     invoice.save(update_fields=["amount_paid", "amount_due", "status", "updated_at"])
     if invoice.customer_id and invoice.status != Invoice.Status.PROFORMA:
         CreditService.record_credit_debit(

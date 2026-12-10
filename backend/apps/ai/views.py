@@ -77,10 +77,8 @@ def _gather_financial_summary(organisation) -> dict:
         ).aggregate(s=Sum("total_amount"))["s"] or Decimal("0")
         revenue_total = invoices.aggregate(s=Sum("total_amount"))["s"] or Decimal("0")
         invoice_count = invoices.count()
-        overdue_count = invoices.filter(
-            due_date__lt=today,
-            status__in=["confirmed", "partially_paid", "overdue"],
-        ).count()
+        from apps.sales.balances import open_invoices
+        overdue_count = open_invoices(organisation).filter(due_date__lt=today).count()
     except Exception:
         logger.exception("AI: failed to gather invoice/revenue data")
         revenue_mtd = revenue_total = Decimal("0")

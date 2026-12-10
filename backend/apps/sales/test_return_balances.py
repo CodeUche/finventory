@@ -1,0 +1,141 @@
+"""
+A return takes the returned goods off what the invoice says is still owed.
+
+It used to credit Accounts Receivable in the ledger and leave invoice.amount_due alone, so the
+customer could still be charged for goods already back, and AR Aging overstated.
+
+The sale used here: 2 x 500 of a taxed service = 1,000 + VAT 75 = 1,075.
+"""
+from datetime import timedelta
+
+from django.utils import timezone
+
+from apps.reports.services import ReportService
+from apps.sales.test_new_sale_and_invoice import URL
+from apps.sales.test_sales_ledger import D, LedgerBase
+
+
+class ReturnBalanceBase(LedgerBase):
+    def book(self, method="credit", paid="0", **over):
+        body = {"items": [self.line(self.taxed_service, 2, "500")], "payment_method": method,
+                "amount_paid": paid}
+        body.update(over)
+        return self.ok(**body)
+
+    def give_back(self, inv, qty=1, **extra):
+        item = inv.items.get()
+        res = self.api.post(f"{URL}{inv.id}/process_return/", {
+            "items": [{"sale_item_id": str(item.id), "quantity_returned": str(qty)}], **extra}, format="json")
+        self.assertEqual(res.status_code, 201, getattr(res, "data", None))
+        inv.refresh_from_db()
+        return res
+
+    def try_pay(self, inv, amount):
+        return self.api.post(f"{URL}{inv.id}/pay/", {"amount": str(amount), "method": "cash"}, format="json")
+
+    def assert_agrees(self, inv, due, status=None):
+        """Invoice, AR Aging, Sales by Customer, statement, customer record and ledger."""
+        inv.refresh_from_db()
+        due = D(due)
+        self.assertEqual(inv.amount_due, due, "invoice amount_due")
+        if status:
+            self.assertEqual(inv.status, status)
+        self.assertEqual(D(self.api.get(f"{URL}{inv.id}/").data["amount_due"]), due, "invoice screen / PDF")
+        self.assertEqual(ReportService.ar_aging(self.org)["total_outstanding"], due, "AR Aging")
+        rows = ReportService.sales_by_customer(self.org, None, None)
+        self.assertEqual(sum(r["amount_outstanding"] for r in rows), due, "Sales by Customer")
+        today = timezone.localdate()
+        drill = ReportService.customer_invoices(self.org, self.customer.id, None, None)
+        self.assertEqual(sum(r["amount_due"] for r in drill), due, "Sales by Customer invoices")
+        res = self.api.get(f"/api/v1/customers/{self.customer.id}/statement/",
+                           {"date_from": str(today.replace(day=1)), "date_to": str(today)})
+        self.assertEqual(res.status_code, 200, getattr(res, "data", None))
+        self.assertEqual(D(res.data["invoices"][0]["amount_due"]), due, "statement invoice line")
+
+
+class ReturnReducesBalanceTests(ReturnBalanceBase):
+    def test_half_of_a_credit_sale_returned_to_account(self):
+        inv = self.book()
+        self.give_back(inv)
+        self.assert_agrees(inv, "537.50", "credit")
+        self.assert_subledgers()
+        self.assertEqual(self.gl("ar"), D("537.50"))
+
+    def test_returned_goods_cannot_be_charged_for(self):
+        inv = self.book()
+        self.give_back(inv)
+        self.assertEqual(self.try_pay(inv, "1075.00").status_code, 400)
+        self.pay(inv, "537.50")
+        self.assert_agrees(inv, "0", "paid")
+        self.assertEqual(self.gl("ar"), D("0"))
+        self.assert_subledgers()
+
+    def test_fully_returned_unpaid_credit_sale_owes_nothing(self):
+        inv = self.book()
+        self.give_back(inv, 2)
+        self.assert_agrees(inv, "0", "returned")
+        self.assert_subledgers()
+
+    def test_paid_cash_sale_returned_for_cash(self):
+        inv = self.book("cash", "1075")
+        self.give_back(inv, 2, refund_method="cash")
+        self.assert_agrees(inv, "0", "returned")
+        self.assert_subledgers()
+        self.assertEqual(self.gl("ar"), D("0"))
+
+    def test_part_paid_fully_returned_pays_back_what_was_paid_and_clears_the_rest(self):
+        inv = self.book("cash", "500")
+        self.give_back(inv, 2, refund_method="cash")
+        self.assert_agrees(inv, "0", "returned")
+        self.assertEqual(sum(p.amount for p in inv.payments.all()), D("0"))     # 500 in, 500 back
+        self.assert_subledgers()
+
+    def test_part_paid_half_returned_to_account(self):
+        inv = self.book("cash", "500")
+        self.give_back(inv, refund_method="account")
+        self.assert_agrees(inv, "37.50", "partially_paid")
+        self.assert_subledgers()
+
+    def test_part_paid_half_returned_for_cash_still_owes_for_what_was_kept(self):
+        inv = self.book("cash", "500")
+        self.give_back(inv, refund_method="cash")               # 500 back, 37.50 off the debt
+        self.assert_agrees(inv, "537.50", "partially_paid")
+        self.assert_subledgers()
+
+    def test_part_paid_half_returned_as_store_credit(self):
+        inv = self.book("cash", "500")
+        self.give_back(inv, refund_method="store_credit")       # 500 to store credit, 37.50 off the debt
+        self.assert_agrees(inv, "537.50", "partially_paid")
+
+    def test_delivery_charge_kept_is_still_owed_and_can_be_paid(self):
+        inv = self.book(shipping_amount="100")                  # + 100 delivery + 7.50 VAT
+        self.give_back(inv, 2)
+        self.assert_agrees(inv, "107.50", "returned")
+        self.assert_subledgers()
+        self.assertEqual(self.try_pay(inv, "1000").status_code, 400)
+        self.pay(inv, "107.50")
+        self.assertEqual((inv.status, inv.amount_due), ("returned", D("0")))
+        self.assert_subledgers()
+
+    def test_invoice_with_a_return_cannot_be_voided(self):
+        inv = self.book()
+        self.give_back(inv)
+        res = self.api.post(f"{URL}{inv.id}/void/", {"reason_code": "customer_cancelled",
+                                                     "reason_note": "Changed their mind"}, format="json")
+        self.assertGreaterEqual(res.status_code, 400)
+        self.assert_agrees(inv, "537.50", "credit")
+
+    def test_tax_withheld_on_a_part_payment_then_returned_for_cash(self):
+        inv = self.book()
+        res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": "537.50", "method": "bank_transfer",
+                                                    "wht_amount": "25.00"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.give_back(inv, 2, refund_method="cash")
+        self.assertEqual((inv.status, inv.amount_due), ("returned", D("0")))
+
+    def test_second_return_works_from_the_new_balance(self):
+        inv = self.book()
+        self.give_back(inv)
+        self.give_back(inv)
+        self.assert_agrees(inv, "0", "returned")
+        self.assert_subledgers()
