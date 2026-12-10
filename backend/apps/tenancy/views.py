@@ -1897,11 +1897,9 @@ class PartnerViewSet(viewsets.ViewSet):
         Aggregated metrics across all managed client organisations.
         Returns a summary per client + totals.
         """
-        from django.db.models import Sum, Count, Q
-        from apps.sales.models import Invoice
-        from apps.inventory.models import Product, StockItem
+        from apps.inventory.models import Product
         from apps.customers.models import Customer
-        import datetime
+        from apps.reports.services import ReportService, _ledger_pnl, _sales_not_in_books
 
         profile = self._get_profile(request)
 
@@ -1920,11 +1918,12 @@ class PartnerViewSet(viewsets.ViewSet):
             if oid in active_member_org_ids
         ]
 
-        today = datetime.date.today()
+        today = timezone.localdate()          # the Nigerian day, as on every report
         month_start = today.replace(day=1)
 
         clients_data = []
         totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": 0, "total_products": 0}
+        money = []                            # (currency, net sales, owed) per client we may total
 
         def add(link):
             org = link.organisation
@@ -1934,21 +1933,15 @@ class PartnerViewSet(viewsets.ViewSet):
             # "None" (or no tick at all) means no sales numbers, here or anywhere.
             sales_hidden = _effective_module_level(request.user, org, "sales") == "none"
             if sales_hidden:
-                revenue = outstanding = overdue_count = None
+                revenue = outstanding = overdue_count = not_in_books = None
             else:
-                # Revenue this month
-                revenue = Invoice.objects.filter(
-                    organisation=oid,
-                    status__in=["paid", "partially_paid", "credit"],
-                    issue_date__gte=month_start,
-                ).aggregate(total=Sum("total_amount"))["total"] or 0
-
-                # Outstanding (overdue + credit)
-                outstanding = Invoice.objects.filter(
-                    organisation=oid,
-                    status__in=["overdue", "credit", "partially_paid"],
-                ).aggregate(total=Sum("amount_due"))["total"] or 0
-                overdue_count = Invoice.objects.filter(organisation=oid, status="overdue").count()
+                # Net sales this month: excl. VAT, after returns, from the client's own books.
+                revenue = _ledger_pnl(org, month_start, today)["sales"]
+                not_in_books = _sales_not_in_books(org)
+                # Customers owe: the same figure as the client's AR Aging, incl. VAT.
+                aging = ReportService.ar_aging(org, as_of=today)
+                outstanding = aging["total_outstanding"]
+                overdue_count = sum(1 for i in aging["invoices"] if i["days_overdue"] > 0)
 
             # Counts
             customers = Customer.objects.filter(organisation=oid, is_active=True).count()
@@ -1964,13 +1957,13 @@ class PartnerViewSet(viewsets.ViewSet):
                 "revenue_this_month": None if sales_hidden else float(revenue),
                 "outstanding_balance": None if sales_hidden else float(outstanding),
                 "overdue_count": overdue_count,
+                "sales_not_in_books": not_in_books,
                 "total_customers": customers,
                 "total_products": products,
                 "linked_at": link.linked_at.strftime("%Y-%m-%d"),
             })
             if not sales_hidden:
-                totals["total_revenue"] += float(revenue)
-                totals["total_outstanding"] += float(outstanding)
+                money.append((org.currency, revenue, outstanding))
             totals["total_customers"] += customers
             totals["total_products"] += products
 
@@ -1981,6 +1974,16 @@ class PartnerViewSet(viewsets.ViewSet):
                 ).select_related("organisation").first()
                 if link:
                     add(link)
+
+        # Different currencies are never added together; no sales access anywhere means no figure.
+        currencies = {currency for currency, _, _ in money}
+        totals["mixed_currencies"] = len(currencies) > 1
+        totals["currency"] = next(iter(currencies)) if len(currencies) == 1 else None
+        if len(currencies) > 1 or (clients_data and not money):
+            totals["total_revenue"] = totals["total_outstanding"] = None
+        else:
+            totals["total_revenue"] = float(sum(revenue for _, revenue, _ in money))
+            totals["total_outstanding"] = float(sum(owed for _, _, owed in money))
 
         if not clients_data:
             return Response({"clients": [], "totals": {**totals, "client_count": 0}})
