@@ -186,9 +186,15 @@ say "Health check"
 # degraded. Any other status is a real answer from a real server and is
 # reported as-is.
 health_probe() {
-  local extra="${1:-}"
+  local extra="${1:-}" code
+  # On failure curl has already printed its own 000 for -w, so the fallback must
+  # replace that output, not add to it ("HTTP 200000" / "000000").
   # shellcheck disable=SC2086
-  curl -s -o /dev/null -w '%{http_code}' --max-time 15 $extra "$HEALTH_URL" 2>/dev/null || echo 000
+  if code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 $extra "$HEALTH_URL" 2>/dev/null)"; then
+    echo "$code"
+  else
+    echo 000
+  fi
 }
 
 for i in 1 2 3 4 5; do
