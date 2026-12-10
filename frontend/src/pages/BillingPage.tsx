@@ -113,7 +113,8 @@ export default function BillingPage() {
         subscriptionApi.payments(),
       ])
       if (plansRes.status === 'fulfilled') setPlans(plansRes.value.data.results ?? plansRes.value.data)
-      if (subRes.status === 'fulfilled') setSubscription(subRes.value.data)
+      // A member without billing access gets { restricted: true }, not a subscription.
+      if (subRes.status === 'fulfilled' && !subRes.value.data?.restricted) setSubscription(subRes.value.data)
       if (paymentsRes.status === 'fulfilled') setPayments(paymentsRes.value.data)
     } finally {
       setLoading(false)

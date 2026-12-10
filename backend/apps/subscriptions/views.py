@@ -10,7 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
+from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role, IsTenantMember
 from apps.core.tenant_context import bound_to
 
 from .models import IntegrationProduct, PaymentHistory, Plan, Subscription
@@ -209,9 +209,16 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
             # subscription_id FK points to a deleted row — treat as no subscription
             return None
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated, IsTenantMember])
     def current(self, request):
-        """GET /api/v1/subscriptions/current/ — Current subscription status."""
+        """GET /api/v1/subscriptions/current/ — Current subscription status.
+
+        The app asks this for every member. Only an owner or admin gets the billing
+        record; anyone else in the business gets a plain "not for you" with no data.
+        """
+        if not (request.user.is_superuser
+                or has_minimum_role(request.user, request.organisation, "admin")):
+            return Response({"restricted": True})
         sub = self.get_object()
         if not sub:
             return Response({"detail": "No active subscription."}, status=404)
