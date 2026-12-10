@@ -20,7 +20,7 @@ import json
 import os
 import random
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from django.test import override_settings
@@ -172,9 +172,15 @@ class ParityMatrix(ParityBase):
                     p = InvoiceJsonSerializer.build_invoice_payload(inv, "S", "B", ids)
                     self.assertEqual(D(str(p["tax_inclusive_amount"])), inv.total_amount, f"{tag}: e-invoice total")
                     self.assertEqual(D(str(p["tax_amount"])), inv.tax_amount, f"{tag}: e-invoice tax")
-                    self.assertEqual(
-                        sum((D(str(i["line_extension_amount"])) for i in p["items"]), D("0")).quantize(D("0.01")),
-                        inv.total_amount.quantize(D("0.01")), f"{tag}: e-invoice lines add up")
+                    lines_net = sum((D(str(i["line_extension_amount"])) for i in p["items"]), D("0")).quantize(D("0.01"))
+                    self.assertEqual(lines_net, D(str(p["tax_exclusive_amount"])).quantize(D("0.01")),
+                                     f"{tag}: e-invoice lines add up")
+                    self.assertEqual(lines_net + inv.tax_amount, inv.total_amount, f"{tag}: e-invoice net + VAT")
+                    for line in p["items"]:
+                        self.assertEqual(
+                            (D(str(line["quantity"])) * D(str(line["unit_price"]))).quantize(D("0.01"), ROUND_HALF_UP)
+                            - D(str(line["discount_amount"])), D(str(line["line_extension_amount"])),
+                            f"{tag}: e-invoice line arithmetic")
                     delivery_lines = [i for i in p["items"] if i.get("description") == "Delivery charge"]
                     self.assertEqual(sum((D(str(i["tax_amount"])) for i in delivery_lines), D("0")),
                                      inv.shipping_tax_amount, f"{tag}: e-invoice delivery VAT")

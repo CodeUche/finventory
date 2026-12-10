@@ -46,6 +46,8 @@ import requests
 from django.conf import settings
 from django.utils import timezone
 
+from apps.core.utils import round_money
+
 logger = logging.getLogger(__name__)
 
 
@@ -551,14 +553,15 @@ class InvoiceJsonSerializer:
             "items": cls._build_invoice_items(invoice, item_id_map),
 
             # ── Financial totals (informational — DigiTax re-calculates) ────
-            # The delivery charge is a taxable line of its own (see _delivery_lines), so the
-            # exclusive amount includes it and tax_amount (which holds the delivery VAT)
-            # reconciles with the lines and with the invoice total.
-            "tax_exclusive_amount": float(Decimal(str(invoice.subtotal)) + Decimal(str(invoice.shipping_amount or 0))),
+            # Exclusive = inclusive - tax = the sum of the lines' line_extension_amount,
+            # delivery lines included. Discounts and the whole-invoice discount or extra
+            # charge are already inside the lines.
+            "tax_exclusive_amount": float(Decimal(str(invoice.total_amount)) - Decimal(str(invoice.tax_amount))),
             "tax_inclusive_amount": float(invoice.total_amount),
             "tax_amount": float(invoice.tax_amount),
-            "discount_amount": float(invoice.discount_amount),
         }
+        payload["discount_amount"] = float(sum(
+            (Decimal(str(line["discount_amount"])) for line in payload["items"]), Decimal("0")))
 
         # Optional fields — only include if non-empty to keep payload clean
         if callback_url:
@@ -613,17 +616,41 @@ class InvoiceJsonSerializer:
             lines.append({
                 "item_id": digitax_item_id,
                 "quantity": float(sale_item.quantity),
-                "unit_price": float(sale_item.unit_price),
-                "discount_amount": float(sale_item.discount_amount),
+                **cls._line_money(sale_item),
                 "tax_category_code": tax_category,
                 "tax_rate": float(sale_item.tax_rate),
                 "tax_amount": float(sale_item.tax_amount),
-                # line_extension_amount = unit_price × qty − discount
-                "line_extension_amount": float(sale_item.line_total),
             })
 
         lines.extend(cls._delivery_lines(invoice))
         return lines
+
+    @staticmethod
+    def _line_money(sale_item) -> dict:
+        """unit_price, discount_amount and line_extension_amount of one saved line, all before VAT,
+        so that quantity x unit_price - discount_amount = line_extension_amount.
+
+        The schema has no separate allowance or charge, so the line's share of the whole-invoice
+        discount or extra charge goes into its discount (or, when the line ends up above its list
+        price, into the unit price). A VAT-inclusive price is sent without its VAT.
+        """
+        qty = Decimal(str(sale_item.quantity))
+        price = Decimal(str(sale_item.unit_price))
+        tax = Decimal(str(sale_item.tax_amount or 0))
+        total = Decimal(str(sale_item.line_total))
+        net = round_money(total - tax)
+        before_tax = (round_money(qty * price) - Decimal(str(sale_item.discount_amount or 0))
+                      + Decimal(str(sale_item.adjustment_amount or 0)))
+        if tax > 0 and round_money(total) == round_money(before_tax):      # the price includes the VAT
+            price = (price * 100 / (100 + Decimal(str(sale_item.tax_rate)))).quantize(Decimal("0.000001"))
+        discount = round_money(qty * price) - net
+        if discount < 0:
+            price, discount = (net / qty).quantize(Decimal("0.000001")), Decimal("0")
+        return {
+            "unit_price": float(price),
+            "discount_amount": float(discount),
+            "line_extension_amount": float(net),
+        }
 
     @classmethod
     def _delivery_lines(cls, invoice, shipping=None) -> list:
@@ -649,7 +676,7 @@ class InvoiceJsonSerializer:
             "description": "Delivery charge", "item_id": "", "quantity": 1,
             "unit_price": float(share), "discount_amount": 0,
             "tax_category_code": cat, "tax_rate": float(rate), "tax_amount": float(vat),
-            "line_extension_amount": float(share + vat),
+            "line_extension_amount": float(share),
         } for (cat, rate), (share, vat) in groups.items()]
 
     # ── Credit note payload builder ───────────────────────────────────────────
@@ -678,12 +705,13 @@ class InvoiceJsonSerializer:
         goods_vat = Decimal("0")
         for item in sale_return.items.select_related("product").all():
             goods_vat += Decimal(str(item.tax_refund or 0))
+            net = Decimal(str(item.refund_amount)) - Decimal(str(item.tax_refund or 0))
             items.append({
                 "item_id": item_id_map.get(str(item.product_id), ""),
                 "quantity": float(item.quantity_returned),
-                "unit_price": float(item.unit_price),
+                "unit_price": float((net / Decimal(str(item.quantity_returned))).quantize(Decimal("0.000001"))),
                 "tax_amount": float(item.tax_refund or 0),
-                "line_extension_amount": float(item.refund_amount),
+                "line_extension_amount": float(net),
             })
         # The delivery charge is credited only when it was refunded with this return ("refund the
         # delivery charge too?"). Credited, it goes back as the same taxable line(s) the invoice sent.
