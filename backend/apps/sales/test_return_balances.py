@@ -7,10 +7,14 @@ customer could still be charged for goods already back, and AR Aging overstated.
 The sale used here: 2 x 500 of a taxed service = 1,000 + VAT 75 = 1,075.
 """
 from datetime import timedelta
+from io import StringIO
 
+from django.core.management import call_command
 from django.utils import timezone
 
+from apps.core.rls_testing import as_app_role
 from apps.reports.services import ReportService
+from apps.sales.models import Invoice, SaleReturn
 from apps.sales.test_new_sale_and_invoice import URL
 from apps.sales.test_sales_ledger import D, LedgerBase
 
@@ -139,3 +143,43 @@ class ReturnReducesBalanceTests(ReturnBalanceBase):
         self.give_back(inv)
         self.assert_agrees(inv, "0", "returned")
         self.assert_subledgers()
+
+
+class RepairReturnBalancesTests(ReturnBalanceBase):
+    def run_command(self, *args):
+        out = StringIO()
+        call_command("repair_return_balances", *args, stdout=out)
+        return out.getvalue()
+
+    def test_dry_run_changes_nothing_apply_fixes_and_a_second_run_finds_nothing(self):
+        inv = self.book()
+        self.give_back(inv)
+        untouched = self.book("cash", "1075")
+        Invoice.objects.filter(pk=inv.pk).update(amount_due=D("1075"))     # as the old code left it
+
+        out = self.run_command()
+        self.assertIn(inv.invoice_number, out)
+        self.assertIn("1075.00 -> 537.50", out)
+        self.assertNotIn(untouched.invoice_number, out)
+        inv.refresh_from_db()
+        self.assertEqual(inv.amount_due, D("1075"))
+
+        with as_app_role():                      # as production runs it
+            self.run_command("--apply")
+        inv.refresh_from_db()
+        self.assertEqual((inv.amount_due, inv.status), (D("537.50"), "credit"))
+        self.assertIn("0 invoice(s)", self.run_command("--apply"))
+        self.assert_subledgers_ar(inv)
+
+    def assert_subledgers_ar(self, inv):
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.outstanding_balance, D("537.50"))     # was right all along
+        self.assertEqual(SaleReturn.objects.filter(invoice=inv).count(), 1)
+
+    def test_a_part_paid_invoice_that_nothing_is_left_on_becomes_paid(self):
+        inv = self.book("cash", "537.50")
+        self.give_back(inv, refund_method="account")
+        Invoice.objects.filter(pk=inv.pk).update(amount_due=D("537.50"), status="partially_paid")
+        self.run_command("--apply")
+        inv.refresh_from_db()
+        self.assertEqual((inv.amount_due, inv.status), (D("0"), "paid"))
