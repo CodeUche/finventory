@@ -60,4 +60,18 @@ describe('Edit Invoice on opening', () => {
     await waitFor(() => expect(editLines).toHaveBeenCalledTimes(1))
     expect(editLines.mock.calls[0][1]).toMatchObject({ issue_date: '2026-12-01', due_date: '2026-12-31' })
   })
+
+  it('does not open the customer list until the user types, and closes it after a pick', async () => {
+    await page()
+    await afterSearchDelay()
+    expect(list).not.toHaveBeenCalled()
+    expect(document.querySelector('.fixed.inset-0')).toBeNull()
+
+    fireEvent.change(screen.getByPlaceholderText(/search customer/i), { target: { value: 'Ad' } })
+    await waitFor(() => expect(document.querySelector('.fixed.inset-0')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Ada' }))
+    await afterSearchDelay()
+    expect(document.querySelector('.fixed.inset-0')).toBeNull()
+    expect(list).toHaveBeenCalledTimes(1)
+  })
 })

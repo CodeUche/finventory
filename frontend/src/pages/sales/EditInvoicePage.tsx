@@ -63,18 +63,21 @@ export default function EditInvoicePage() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [showCustomerDrop, setShowCustomerDrop] = useState(false)
+  // What the user has typed. The box also shows the invoice's customer, and that
+  // must not start a search: it opened the list over the page on load.
+  const [customerSearch, setCustomerSearch] = useState('')
 
   useEffect(() => {
-    if (!customerQuery.trim()) { setCustomers([]); return }
+    if (!customerSearch.trim()) { setCustomers([]); return }
     const t = setTimeout(async () => {
       try {
-        const { data } = await customerApi.list({ search: customerQuery })
+        const { data } = await customerApi.list({ search: customerSearch })
         setCustomers(data.results ?? data)
         setShowCustomerDrop(true)
       } catch { /* silent */ }
     }, 280)
     return () => clearTimeout(t)
-  }, [customerQuery])
+  }, [customerSearch])
 
   // Cart
   const [cart, setCart] = useState<CartItem[]>([])
@@ -472,7 +475,7 @@ export default function EditInvoicePage() {
                 <div className="relative">
                   <input
                     value={customerQuery}
-                    onChange={(e) => { setCustomerQuery(e.target.value); if (!e.target.value) { setSelectedCustomer(null) } }}
+                    onChange={(e) => { setCustomerQuery(e.target.value); setCustomerSearch(e.target.value); if (!e.target.value) { setSelectedCustomer(null) } }}
                     placeholder="Search customer…"
                     className="input text-sm"
                   />
@@ -483,7 +486,7 @@ export default function EditInvoicePage() {
                         {customers.map((cu) => (
                           <button
                             key={cu.id}
-                            onClick={() => { setSelectedCustomer(cu); setCustomerQuery(cu.name); setShowCustomerDrop(false) }}
+                            onClick={() => { setSelectedCustomer(cu); setCustomerQuery(cu.name); setCustomerSearch(''); setShowCustomerDrop(false) }}
                             className="w-full px-4 py-2.5 text-sm text-left hover:bg-surface-700 text-slate-200"
                           >
                             {cu.name}
@@ -494,7 +497,7 @@ export default function EditInvoicePage() {
                   )}
                 </div>
                 {selectedCustomer && (
-                  <button onClick={() => { setSelectedCustomer(null); setCustomerQuery('') }} className="text-xs text-red-400 hover:underline">Remove customer (walk-in)</button>
+                  <button onClick={() => { setSelectedCustomer(null); setCustomerQuery(''); setCustomerSearch('') }} className="text-xs text-red-400 hover:underline">Remove customer (walk-in)</button>
                 )}
               </div>
 
