@@ -7,7 +7,10 @@ import {
 import toast from 'react-hot-toast'
 import { partnerApi } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
-import { anySalesShown } from '@/lib/partnerDashboard'
+import {
+  anySalesShown, clientMoney, notInBooksNote, partnerReportCsv, totalMoney, NET_SALES_LABEL, NET_SALES_NOTE,
+  OWED_LABEL, OWED_NOTE, type PartnerMoneyTotals,
+} from '@/lib/partnerDashboard'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,14 +23,14 @@ interface ConsolidatedClient {
   revenue_this_month: number | null
   outstanding_balance: number | null
   overdue_count: number | null
+  org_currency?: string
+  sales_not_in_books?: number | null
   sales_hidden?: boolean
 }
 
 interface ConsolidatedData {
   clients: ConsolidatedClient[]
-  totals: {
-    total_revenue: number
-    total_outstanding: number
+  totals: PartnerMoneyTotals & {
     total_customers: number
     client_count: number
   }
@@ -38,28 +41,8 @@ type SortDir = 'asc' | 'desc'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function fmtMoney(v: string | number | null | undefined) {
-  if (v == null) return '—'
-  const n = parseFloat(String(v))
-  if (isNaN(n)) return '₦—'
-  return '₦' + n.toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
-}
-
-function csvEscape(v: string | number | null | undefined) {
-  const s = v == null ? '' : String(v)
-  return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s
-}
-
 function exportCSV(clients: ConsolidatedClient[]) {
-  const header = ['Organisation', 'Plan', 'Revenue This Month (₦)', 'Outstanding Balance (₦)', 'Overdue Invoices']
-  const rows = clients.map((c) => [
-    csvEscape(c.org_name),
-    csvEscape(c.plan),
-    csvEscape(c.revenue_this_month),
-    csvEscape(c.outstanding_balance),
-    csvEscape(c.overdue_count),
-  ])
-  const csv = [header, ...rows].map((r) => r.join(',')).join('\n')
+  const csv = partnerReportCsv(clients)
   const blob = new Blob([csv], { type: 'text/csv' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -119,12 +102,12 @@ function UpgradePrompt() {
         </div>
         <h2 className="text-lg font-semibold text-white">Consolidated Reports</h2>
         <p className="text-sm text-slate-400">
-          Get a unified view of all your clients' revenue, outstanding balances, and overdue invoices —
+          Get a unified view of all your clients' net sales, what customers owe, and overdue invoices —
           available on Partner Pro and Agency plans.
         </p>
         <ul className="text-xs text-slate-400 space-y-1 text-left list-inside">
-          <li className="flex items-start gap-2"><span className="text-brand-400 mt-0.5">✓</span> Revenue across all clients this month</li>
-          <li className="flex items-start gap-2"><span className="text-brand-400 mt-0.5">✓</span> Outstanding & overdue balances at a glance</li>
+          <li className="flex items-start gap-2"><span className="text-brand-400 mt-0.5">✓</span> Net sales across all clients this month</li>
+          <li className="flex items-start gap-2"><span className="text-brand-400 mt-0.5">✓</span> What customers owe, and overdue invoices</li>
           <li className="flex items-start gap-2"><span className="text-brand-400 mt-0.5">✓</span> Sortable table with CSV export</li>
         </ul>
         <button
@@ -219,16 +202,18 @@ export default function PartnerReportPage() {
               icon={Users}
             />
             <KpiTile
-              label="Revenue This Month"
-              value={salesShown ? fmtMoney(data.totals.total_revenue) : '—'}
+              label={NET_SALES_LABEL}
+              value={salesShown ? totalMoney(data.totals.total_revenue, data.totals) : '—'}
+              sub={NET_SALES_NOTE}
               icon={TrendingUp}
               accent="text-green-400"
             />
             <KpiTile
-              label="Outstanding Balance"
-              value={salesShown ? fmtMoney(data.totals.total_outstanding) : '—'}
+              label={OWED_LABEL}
+              value={salesShown ? totalMoney(data.totals.total_outstanding, data.totals) : '—'}
+              sub={OWED_NOTE}
               icon={DollarSign}
-              accent={salesShown && data.totals.total_outstanding > 0 ? 'text-red-400' : 'text-white'}
+              accent={salesShown && (data.totals.total_outstanding ?? 0) > 0 ? 'text-red-400' : 'text-white'}
             />
             <KpiTile
               label="Total Customers"
@@ -270,9 +255,9 @@ export default function PartnerReportPage() {
                         </span>
                       </th>
                       <th className="px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wide text-left">Plan</th>
-                      <SortTh field="revenue_this_month" label="Revenue" current={sortField} dir={sortDir} onSort={handleSort} />
-                      <SortTh field="outstanding_balance" label="Outstanding" current={sortField} dir={sortDir} onSort={handleSort} />
-                      <SortTh field="overdue_count" label="Overdue" current={sortField} dir={sortDir} onSort={handleSort} />
+                      <SortTh field="revenue_this_month" label={`${NET_SALES_LABEL} (${NET_SALES_NOTE})`} current={sortField} dir={sortDir} onSort={handleSort} />
+                      <SortTh field="outstanding_balance" label={`${OWED_LABEL} (${OWED_NOTE})`} current={sortField} dir={sortDir} onSort={handleSort} />
+                      <SortTh field="overdue_count" label="Overdue invoices" current={sortField} dir={sortDir} onSort={handleSort} />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surface-700/50">
@@ -280,9 +265,14 @@ export default function PartnerReportPage() {
                       <tr key={c.link_id} className="hover:bg-surface-700/30 transition-colors">
                         <td className="px-4 py-3 font-medium text-white">{c.org_name}</td>
                         <td className="px-4 py-3 text-slate-400 capitalize text-xs">{c.plan}</td>
-                        <td className="px-4 py-3 text-right text-green-400 font-mono text-xs">{fmtMoney(c.revenue_this_month)}</td>
+                        <td className="px-4 py-3 text-right text-green-400 font-mono text-xs">
+                          {clientMoney(c.revenue_this_month, c.org_currency)}
+                          {notInBooksNote(c.sales_not_in_books) ? (
+                            <span className="block text-[10px] text-amber-400">{notInBooksNote(c.sales_not_in_books)}</span>
+                          ) : null}
+                        </td>
                         <td className={`px-4 py-3 text-right font-mono text-xs ${(c.outstanding_balance ?? 0) > 0 ? 'text-red-400' : 'text-slate-400'}`}>
-                          {fmtMoney(c.outstanding_balance)}
+                          {clientMoney(c.outstanding_balance, c.org_currency)}
                         </td>
                         <td className="px-4 py-3 text-right">
                           {(c.overdue_count ?? 0) > 0
