@@ -54,29 +54,51 @@ COA_SEED = [
 ]
 
 
+# Roles strict GL mode insists on before a sale, bill, expense or payroll is recorded.
+STRICT_GL_REQUIRED_ROLES = (
+    'revenue_account', 'cogs_account', 'inventory_account', 'accounts_receivable',
+    'cash_account', 'bank_account', 'accounts_payable',
+)
+
+# Mapping role -> the account the standard chart (COA_SEED) creates for it.
+SEEDED_ROLE_CODES = {
+    'revenue_account': '4001', 'cogs_account': '5001', 'inventory_account': '1200',
+    'accounts_receivable': '1100', 'cash_account': '1001', 'bank_account': '1002',
+    'accounts_payable': '2001', 'vat_output_account': '2100', 'vat_input_account': '1400',
+    'paye_account': '2200', 'pension_account': '2300', 'nhf_account': '2600',
+    'wht_account': '2400', 'salary_expense_account': '6001',
+    'general_expense_account': '6700', 'bank_charges_account': '6500',
+}
+
+
+def missing_strict_gl_roles(mapping):
+    """The required roles that have no account (all of them when there is no mapping)."""
+    if mapping is None:
+        return list(STRICT_GL_REQUIRED_ROLES)
+    return [r for r in STRICT_GL_REQUIRED_ROLES if getattr(mapping, f'{r}_id') is None]
+
+
 def check_strict_gl_mode(organisation):
     """
     Raises ValueError if strict_gl_mode is enabled and any required mapping roles are null.
     Called at the start of business event creation (sale, bill, expense, payroll).
+
+    A business that never got its mapping (older businesses, seeded data) is first
+    completed from the standard chart's own accounts. Nothing is guessed: anything
+    that cannot be identified that way is still refused, by name.
     """
     if not getattr(organisation, 'strict_gl_mode', False):
         return
-    try:
-        mapping = AccountMapping.objects.get(organisation=organisation)
-    except AccountMapping.DoesNotExist:
-        raise ValueError(
-            "Strict GL mode is enabled but no account mapping exists for this organisation. "
-            "Go to Settings → GL Mapping to configure accounts."
-        )
-    REQUIRED_ROLES = [
-        'revenue_account', 'cogs_account', 'inventory_account', 'accounts_receivable',
-        'cash_account', 'bank_account', 'accounts_payable',
-    ]
-    missing = [r for r in REQUIRED_ROLES if getattr(mapping, f'{r}_id') is None]
+    mapping = AccountMapping.objects.filter(organisation=organisation).first()
+    if missing_strict_gl_roles(mapping):
+        mapping = AccountMappingService.complete_from_seeded_chart(organisation)
+    missing = missing_strict_gl_roles(mapping)
     if missing:
+        from .serializers import MAPPING_ROLE_LABELS
+        names = ', '.join(MAPPING_ROLE_LABELS.get(r, r) for r in missing)
         raise ValueError(
-            f"Strict GL mode is enabled but the following accounts are not mapped: "
-            f"{', '.join(missing)}. Go to Settings → GL Mapping to configure them."
+            f"This cannot be saved yet because these accounts are not mapped: {names}. "
+            "Go to Settings > GL Mapping and choose an account for each."
         )
 
 
@@ -174,6 +196,55 @@ class AccountMappingService:
             # 0.4.3 roles: map to accounts the chart already has (never creates).
             from .foundation_accounts import fill_foundation_roles
             fill_foundation_roles(mapping, organisation)
+            mapping.save()
+        return mapping
+
+    @classmethod
+    def complete_from_seeded_chart(cls, organisation) -> 'AccountMapping | None':
+        """Fill empty roles with the standard chart's own account, and only that.
+
+        An account qualifies when it sits on the standard code with the standard
+        type AND is a system account or still carries the standard name. A mapping
+        that has never had any role set is filled for every role; one the business
+        has worked on only gets the roles strict GL mode cannot run without.
+        Never replaces an account that is already set. Safe to run repeatedly.
+        Returns the mapping, or None when there is none and nothing to put in one.
+        """
+        from .foundation_accounts import FOUNDATION_ACCOUNTS
+        wanted = {code: name for code, name, _ in COA_SEED}
+        types = {code: kind for code, _, kind in COA_SEED}
+        specs = {role: (code, wanted[code], types[code]) for role, code in SEEDED_ROLE_CODES.items()}
+        for f in FOUNDATION_ACCOUNTS:
+            specs.setdefault(f.role, (f.code, f.name, f.account_type))
+
+        mapping = AccountMapping.objects.filter(organisation=organisation).first()
+        untouched = mapping is None or all(getattr(mapping, f'{r}_id') is None for r in specs)
+        roles = specs if untouched else STRICT_GL_REQUIRED_ROLES
+
+        accounts = {
+            a.code: a for a in Account.objects.filter(
+                organisation=organisation, is_deleted=False, is_active=True,
+                children__isnull=True,
+            )
+        }
+        found = {}
+        for role in roles:
+            if mapping is not None and getattr(mapping, f'{role}_id') is not None:
+                continue
+            code, name, kind = specs[role]
+            acct = accounts.get(code)
+            if acct is None or acct.account_type != kind:
+                continue
+            if acct.is_system or acct.name.strip().lower() == name.lower():
+                found[role] = acct
+        if not found:
+            return mapping
+        if mapping is None:
+            mapping, _ = AccountMapping.objects.get_or_create(organisation=organisation)
+        changed = [r for r in found if getattr(mapping, f'{r}_id') is None]
+        for role in changed:
+            setattr(mapping, role, found[role])
+        if changed:
             mapping.save()
         return mapping
 

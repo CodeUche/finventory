@@ -581,6 +581,8 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         from apps.accounting.models import Account
         before = Account.objects.filter(organisation=org).count()
         AccountingService.seed_chart_of_accounts(org)
+        from apps.accounting.services import AccountMappingService
+        AccountMappingService.complete_from_seeded_chart(org)
         after = Account.objects.filter(organisation=org).count()
         return Response({
             "detail": f"COA reseeded for '{org.name}'.",
