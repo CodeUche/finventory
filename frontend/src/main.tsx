@@ -1,3 +1,5 @@
+// First on purpose: it must run before the toast library builds any CSS.
+import '@/lib/toastStyles'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
