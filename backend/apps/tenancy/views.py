@@ -1926,7 +1926,7 @@ class PartnerViewSet(viewsets.ViewSet):
         month_start = today.replace(day=1)
 
         clients_data = []
-        totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": 0, "total_products": 0}
+        totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": None, "total_products": None}
 
         def add(link):
             org = link.organisation
@@ -1952,9 +1952,15 @@ class PartnerViewSet(viewsets.ViewSet):
                 ).aggregate(total=Sum("amount_due"))["total"] or 0
                 overdue_count = Invoice.objects.filter(organisation=oid, status="overdue").count()
 
-            # Counts
-            customers = Customer.objects.filter(organisation=oid, is_active=True).count()
-            products = Product.objects.filter(organisation=oid, is_active=True).count()
+            # Counts follow the same ticks as the screens they summarise: no access
+            # to Customers (or Inventory) means no figure is sent at all.
+            customers = products = None
+            if _effective_module_level(request.user, org, "customers") != "none":
+                customers = Customer.objects.filter(organisation=oid, is_active=True).count()
+                totals["total_customers"] = (totals["total_customers"] or 0) + customers
+            if _effective_module_level(request.user, org, "inventory") != "none":
+                products = Product.objects.filter(organisation=oid, is_active=True).count()
+                totals["total_products"] = (totals["total_products"] or 0) + products
 
             clients_data.append({
                 "link_id": str(link.id),
@@ -1973,8 +1979,6 @@ class PartnerViewSet(viewsets.ViewSet):
             if not sales_hidden:
                 totals["total_revenue"] += float(revenue)
                 totals["total_outstanding"] += float(outstanding)
-            totals["total_customers"] += customers
-            totals["total_products"] += products
 
         for org_id in org_ids:
             with bound_to(org_id):
@@ -1985,7 +1989,8 @@ class PartnerViewSet(viewsets.ViewSet):
                     add(link)
 
         if not clients_data:
-            return Response({"clients": [], "totals": {**totals, "client_count": 0}})
+            return Response({"clients": [], "totals": {
+                **totals, "total_customers": 0, "total_products": 0, "client_count": 0}})
 
         totals["client_count"] = len(clients_data)
         return Response({"clients": clients_data, "totals": totals})

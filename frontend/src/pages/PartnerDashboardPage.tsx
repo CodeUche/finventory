@@ -31,7 +31,7 @@ interface ConsolidatedClient {
 
 interface ConsolidatedData {
   clients: ConsolidatedClient[]
-  totals: { total_revenue?: number; total_outstanding?: number; total_customers?: number; client_count?: number }
+  totals: { total_revenue?: number; total_outstanding?: number; total_customers?: number | null; client_count?: number }
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────

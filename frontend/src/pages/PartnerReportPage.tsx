@@ -28,7 +28,8 @@ interface ConsolidatedData {
   totals: {
     total_revenue: number
     total_outstanding: number
-    total_customers: number
+    /** Null when no client shares customer access. */
+    total_customers: number | null
     client_count: number
   }
 }
@@ -232,7 +233,7 @@ export default function PartnerReportPage() {
             />
             <KpiTile
               label="Total Customers"
-              value={data.totals.total_customers}
+              value={data.totals.total_customers ?? '—'}
               icon={Users}
             />
           </div>

@@ -397,6 +397,38 @@ class DashboardRespectsSalesAccess(Base):
         self.assertFalse(res.data["clients"][0]["sales_hidden"])
         self.assertEqual(res.data["clients"][0]["outstanding_balance"], 1000.0)
 
+    def _tick(self, org, module, level):
+        _set_org(str(org.id))
+        try:
+            ModulePermission.objects.update_or_create(
+                membership=Membership.objects.get(organisation=org, user=self.partner),
+                module=module, defaults={"access_level": level})
+        finally:
+            _set_org(SENTINEL)
+
+    def test_customer_and_product_counts_follow_their_own_ticks(self):
+        self.link(self.a)
+        self.link(self.b)
+        self._tick(self.a, "customers", "none")
+        self._tick(self.b, "inventory", "none")
+        res = self.call("get", f"{T}/partner/consolidated/")
+        self.assertEqual(res.status_code, 200, res.data)
+        by_name = {c["org_name"]: c for c in res.data["clients"]}
+        self.assertIsNone(by_name["Client A"]["total_customers"])
+        self.assertEqual(by_name["Client A"]["total_products"], 1)
+        self.assertEqual(by_name["Client B"]["total_customers"], 1)
+        self.assertIsNone(by_name["Client B"]["total_products"])
+        self.assertEqual(res.data["totals"]["total_customers"], 1)
+        self.assertEqual(res.data["totals"]["total_products"], 1)
+
+    def test_totals_are_blank_when_no_client_shares_the_counts(self):
+        self.link(self.a)
+        self._tick(self.a, "customers", "none")
+        self._tick(self.a, "inventory", "none")
+        res = self.call("get", f"{T}/partner/consolidated/")
+        self.assertIsNone(res.data["totals"]["total_customers"])
+        self.assertIsNone(res.data["totals"]["total_products"])
+
     def test_an_empty_dashboard_still_has_a_client_count(self):
         res = self.call("get", f"{T}/partner/consolidated/")
         self.assertEqual(res.data["clients"], [])
