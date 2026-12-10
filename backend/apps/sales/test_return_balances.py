@@ -13,6 +13,8 @@ from django.core.management import call_command
 from django.utils import timezone
 
 from apps.core.rls_testing import as_app_role
+from apps.payments.providers import PaymentProviderError
+from apps.payments.services import PaymentService
 from apps.reports.services import ReportService
 from apps.sales.models import Invoice, SaleReturn
 from apps.sales.test_new_sale_and_invoice import URL
@@ -120,6 +122,14 @@ class ReturnReducesBalanceTests(ReturnBalanceBase):
         self.pay(inv, "107.50")
         self.assertEqual((inv.status, inv.amount_due), ("returned", D("0")))
         self.assert_subledgers()
+
+    def test_online_payment_is_offered_only_while_something_is_owed(self):
+        inv = self.book(shipping_amount="100")
+        self.give_back(inv, 2)
+        PaymentService._assert_payable(inv)                     # delivery still owed
+        self.pay(inv, "107.50")
+        with self.assertRaises(PaymentProviderError):
+            PaymentService._assert_payable(inv)
 
     def test_invoice_with_a_return_cannot_be_voided(self):
         inv = self.book()
