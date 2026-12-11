@@ -23,7 +23,8 @@ import {
   type Message,
   type MessageAttachment,
 } from '@/services/messagingApi'
-import { teamApi } from '@/services/api'
+import { teamApi, isSavedOffline } from '@/services/api'
+import { syncEngine, type SyncItem } from '@/lib/syncEngine'
 import { useAuthStore } from '@/store/authStore'
 import { cn, formatDate } from '@/lib/utils'
 import { useSearchParams } from 'react-router-dom'
@@ -72,6 +73,30 @@ function displayName(p: { user_full_name?: string | null; user_email?: string | 
   return p?.user_full_name || p?.user_email || 'Conversation'
 }
 
+/** A message in the thread; `pending` / `failed` mean it is still only on this device. */
+type ThreadMessage = Message & { pending?: boolean; failed?: boolean }
+
+/** Messages for this conversation that are waiting in the offline queue. */
+function queuedMessages(items: SyncItem[], conversationId: string, me: ThreadMessage['sender']): ThreadMessage[] {
+  const url = `/messaging/conversations/${conversationId}/messages/`
+  return items
+    .filter((i) => i.url === url && i.method.toLowerCase() === 'post')
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map((i) => {
+      let sent: { body?: string; client_nonce?: string } = {}
+      try {
+        sent = typeof i.data === 'string' ? JSON.parse(i.data) : ((i.data ?? {}) as typeof sent)
+      } catch { /* unreadable item: show an empty bubble rather than crash */ }
+      const at = new Date(i.timestamp).toISOString()
+      return {
+        id: `queued-${i.id}`, conversation: conversationId, sender: me, sender_email: null, sender_name: null,
+        body: sent.body ?? '', seq: 0, client_nonce: sent.client_nonce ?? null, attachments: [],
+        is_deleted: false, created_at: at, updated_at: at,
+        pending: i.status !== 'conflict', failed: i.status === 'conflict',
+      }
+    })
+}
+
 type FilterTab = 'team' | 'accountant'
 
 function isCrossOrgThread(conv: Conversation): boolean {
@@ -87,7 +112,8 @@ export default function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('c'))
-  const [messages, setMessages] = useState<Message[]>([])
+  const [messages, setMessages] = useState<ThreadMessage[]>([])
+  const [queue, setQueue] = useState<SyncItem[]>([])
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [filter, setFilter] = useState<FilterTab>('team')
@@ -123,13 +149,33 @@ export default function MessagesPage() {
     if (!silent) setLoadingThread(true)
     try {
       const { data } = await messagingApi.messages(conversationId, { limit: 50 })
-      setMessages(data.results ?? [])
+      const fresh = data.results ?? []
+      // Keep messages still waiting to be sent: the server does not have them yet.
+      setMessages(prev => {
+        const known = new Set(fresh.map(m => m.client_nonce).filter(Boolean))
+        const waiting = (prev as ThreadMessage[]).filter(m => (m.pending || m.failed) && !(m.client_nonce && known.has(m.client_nonce)))
+        return waiting.length ? [...fresh, ...waiting] : fresh
+      })
     } catch {
       if (!silent) toast.error('Failed to load messages')
     } finally {
       if (!silent) setLoadingThread(false)
     }
   }, [])
+
+  // Messages waiting to be sent stay visible, also after leaving the page or restarting.
+  useEffect(() => {
+    syncEngine.snapshot().then(setQueue).catch(() => {})
+    return syncEngine.subscribe(setQueue)
+  }, [])
+
+  // A queued message has just been sent: fetch the server's copy now, not at the next poll.
+  useEffect(() => {
+    if (!selectedId) return
+    const onChanged = () => { refreshThread(selectedId, true) }
+    window.addEventListener('audity:data-changed', onChanged)
+    return () => window.removeEventListener('audity:data-changed', onChanged)
+  }, [selectedId, refreshThread])
 
   // Initial + periodic conversation list refresh
   useEffect(() => {
@@ -147,9 +193,13 @@ export default function MessagesPage() {
     return () => clearInterval(id)
   }, [selectedId, refreshThread])
 
+  const queued = selectedId ? queuedMessages(queue, selectedId, user?.id ?? null) : []
+  const known = new Set(messages.map((m) => m.client_nonce).filter(Boolean))
+  const thread = [...messages, ...queued.filter((q) => !known.has(q.client_nonce))]
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [messages])
+  }, [messages, thread.length])
 
   const selectConversation = (id: string) => {
     setSelectedId(id)
@@ -209,10 +259,12 @@ export default function MessagesPage() {
     setDraft('')
     setPendingAttachment(null)
     try {
-      const { data } = await messagingApi.send(
+      const res = await messagingApi.send(
         selectedId, body, nonce, attachment ? [attachment.id] : undefined
       )
-      setMessages((prev) => prev.map((m) => (m.id === optimistic.id ? data : m)))
+      // Offline the answer is a stand-in with only what was sent: keep our own copy, marked pending.
+      const shown: ThreadMessage = isSavedOffline(res) ? { ...optimistic, pending: true } : res.data
+      setMessages((prev) => prev.map((m) => (m.id === optimistic.id ? shown : m)))
       refreshList()
     } catch (err: unknown) {
       // If this was queued offline, api.ts's interceptor already resolved it
@@ -249,8 +301,10 @@ export default function MessagesPage() {
       await refreshList()
       selectConversation(data.id)
     } catch (err: unknown) {
-      const apiErr = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error
-      const msg = typeof apiErr === 'string' ? apiErr : (apiErr as { message?: string })?.message ?? 'Failed to start conversation'
+      const response = (err as { response?: { data?: { error?: unknown } } })?.response
+      const apiErr = response?.data?.error
+      const msg = typeof apiErr === 'string' ? apiErr : (apiErr as { message?: string })?.message
+        ?? (response ? 'Failed to start conversation' : 'You need to be online to start a new conversation')
       toast.error(msg)
     } finally {
       setStartingWith(null)
@@ -410,10 +464,10 @@ export default function MessagesPage() {
               <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
                 {loadingThread ? (
                   <p className="text-xs text-slate-500 text-center py-6">Loading messages…</p>
-                ) : messages.length === 0 ? (
+                ) : thread.length === 0 ? (
                   <p className="text-xs text-slate-500 text-center py-6">No messages yet — say hello.</p>
                 ) : (
-                  messages.map((msg, idx) => {
+                  thread.map((msg, idx) => {
                     const mine = msg.sender === user?.id
                     // Delivered/Read — single mark on the most recent message
                     // of mine, WhatsApp-style. "Delivered" is the default the
@@ -423,14 +477,15 @@ export default function MessagesPage() {
                     // — already on every conversation via
                     // ConversationSerializer.participants, no per-message
                     // receipt scheme.
-                    const isLastMessage = idx === messages.length - 1
+                    const isLastMessage = idx === thread.length - 1
                     const other = selectedConv ? otherParticipant(selectedConv, user?.id) : undefined
-                    const read = mine && isLastMessage && (other?.last_read_seq ?? 0) >= msg.seq
-                    const delivered = mine && isLastMessage && !read
+                    const unsent = !!(msg.pending || msg.failed)
+                    const read = mine && !unsent && isLastMessage && (other?.last_read_seq ?? 0) >= msg.seq
+                    const delivered = mine && !unsent && isLastMessage && !read
                     // Name label only on the first message of a consecutive
                     // run from the other person — repeating it on every
                     // bubble in a 1:1 thread is just noise.
-                    const showName = !mine && (idx === 0 || messages[idx - 1].sender !== msg.sender)
+                    const showName = !mine && (idx === 0 || thread[idx - 1].sender !== msg.sender)
                     const senderColor = colorForUser(msg.sender)
                     return (
                       <div key={msg.id} className={cn('flex flex-col', mine ? 'items-end' : 'items-start')}>
@@ -449,7 +504,7 @@ export default function MessagesPage() {
                           ) : (
                             <>
                               {msg.body && <p>{msg.body}</p>}
-                              {msg.attachments.map((att) => (
+                              {(msg.attachments ?? []).map((att) => (
                                 <a
                                   key={att.id}
                                   href={att.download_url ?? undefined}
@@ -472,6 +527,8 @@ export default function MessagesPage() {
                           <span className="text-[10px] text-slate-500">{formatMessageTime(msg.created_at)}</span>
                           {read && <span className="text-[10px] text-brand-400">Read</span>}
                           {delivered && <span className="text-[10px] text-slate-500">Delivered</span>}
+                          {msg.pending && <span className="text-[10px] text-slate-500">Pending: will send when back online</span>}
+                          {msg.failed && <span className="text-[10px] text-red-400">Not sent</span>}
                         </div>
                       </div>
                     )

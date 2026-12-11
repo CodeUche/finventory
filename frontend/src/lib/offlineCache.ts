@@ -152,6 +152,26 @@ export const offlineCache = {
   },
 
   /**
+   * Mark entries under urlPrefix as old, so the next GET asks the server, while
+   * keeping them to read from if the device goes offline.
+   */
+  async expirePrefix(urlPrefix: string, olderThanMs: number): Promise<void> {
+    try {
+      const db = await getDB()
+      const orgPrefix = scopePrefix()
+      const all = (await db.getAll(STORE)) as CacheEntry[]
+      const tx = db.transaction(STORE, 'readwrite')
+      const staleAt = Date.now() - olderThanMs
+      for (const entry of all) {
+        if (!entry.key.startsWith(orgPrefix)) continue
+        if (!entry.key.slice(orgPrefix.length).startsWith(urlPrefix)) continue
+        tx.store.put({ ...entry, cachedAt: Math.min(entry.cachedAt, staleAt) })
+      }
+      await tx.done
+    } catch { /* non-fatal */ }
+  },
+
+  /**
    * Delete all cache entries for the current org whose URL starts with urlPrefix.
    * Call this after successful mutations so the next GET hits the network for fresh data.
    */
