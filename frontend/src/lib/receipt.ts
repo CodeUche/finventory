@@ -1,3 +1,4 @@
+import { printHtml } from '@/lib/printDoc'
 /**
  * Thermal receipt printing.
  *
@@ -771,9 +772,8 @@ function inlineStyles(bodyHtml: string): { body: string; bodyStyle: string } {
 export function buildReceiptHtml(d: ReceiptData): string {
   const { body, bodyStyle } = inlineStyles((BODIES[d.template as ReceiptTemplate] ?? tplCompact)(d))
 
-  // Only the page size lives in a <style> block. Where a policy blocks it the
-  // receipt still lays out correctly: the body is 80mm wide on its own, and the
-  // printer driver then sets the paper.
+  // Only the page size lives in a <style> block. The desktop policy blocks it, so printHtml
+  // applies it again from script; without it the browser prints its header and footer.
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escape(d.invoiceNumber)}</title>
 <style>@page { size: 80mm auto; margin: 0; }</style></head>
@@ -797,31 +797,5 @@ export async function printReceipt(d: ReceiptData): Promise<void> {
     try { logoDataUrl = await toMonoDataUrl(d.logoDataUrl) } catch { logoDataUrl = null }
   }
 
-  const html = buildReceiptHtml({ ...d, logoDataUrl })
-  const frame = document.createElement('iframe')
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;'
-  document.body.appendChild(frame)
-
-  const cleanup = () => { if (frame.parentNode) frame.parentNode.removeChild(frame) }
-
-  frame.onload = () => {
-    let cleaned = false
-    const cleanupOnce = () => { if (!cleaned) { cleaned = true; cleanup() } }
-    try {
-      // Tear the frame down only once printing has finished. On the desktop (WebView2) the
-      // print dialog stays open after print() returns, and removing the frame under it
-      // (the old fixed 1.5 s timer) can crash the renderer. A long timer is the fallback
-      // for shells that never raise `afterprint`.
-      frame.contentWindow?.addEventListener('afterprint', () => window.setTimeout(cleanupOnce, 500))
-      frame.contentWindow?.focus()
-      frame.contentWindow?.print()
-    } finally {
-      window.setTimeout(cleanupOnce, 120_000)
-    }
-  }
-
-  const doc = frame.contentDocument
-  if (!doc) { cleanup(); return }
-  doc.open(); doc.write(html); doc.close()
+  printHtml(buildReceiptHtml({ ...d, logoDataUrl }))
 }

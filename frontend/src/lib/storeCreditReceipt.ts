@@ -1,3 +1,4 @@
+import { BLANK_MARGIN_BOXES, printHtml } from '@/lib/printDoc'
 /** The store credit receipt (SC-0007): A4 page or 80mm till roll. Pure markup, printed from a hidden frame. */
 export interface StoreCreditReceipt {
   receipt_number: string
@@ -47,26 +48,12 @@ export function buildStoreCreditReceiptHtml(r: StoreCreditReceipt, paper: Receip
     <p class="fine">This credit can be used on a future purchase. It is not cash.</p>`
   const css = thermal
     ? `@page{size:80mm auto;margin:0}body{width:72mm;margin:0 auto;padding:4mm 0;font:12px Roboto,Arial,sans-serif;color:#000}h1{font-size:15px;text-align:center;margin:0 0 2mm}h2{font-size:12px;text-align:center;margin:0 0 3mm}`
-    : `@page{size:A4;margin:18mm}body{max-width:170mm;margin:0 auto;font:14px Roboto,Arial,sans-serif;color:#000}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 14px}`
+    : `@page{size:A4;margin:18mm;${BLANK_MARGIN_BOXES}}body{max-width:170mm;margin:0 auto;font:14px Roboto,Arial,sans-serif;color:#000}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 14px}`
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(r.receipt_number)}</title><style>${css}
 table{width:100%;border-collapse:collapse;margin:8px 0}td{padding:3px 0;vertical-align:top}.k{color:#444;width:34%}
 .big{font-size:${thermal ? 14 : 18}px;font-weight:700;margin:10px 0 2px}.bal{margin:0 0 8px}.fine{font-size:11px;color:#444}</style></head><body>${body}</body></html>`
 }
 
 export function printStoreCreditReceipt(r: StoreCreditReceipt, paper: ReceiptPaper): void {
-  const frame = document.createElement('iframe')
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;'
-  document.body.appendChild(frame)
-  const cleanup = () => { if (frame.parentNode) frame.parentNode.removeChild(frame) }
-  frame.onload = () => {
-    try {
-      frame.contentWindow?.addEventListener('afterprint', () => window.setTimeout(cleanup, 500))
-      frame.contentWindow?.focus()
-      frame.contentWindow?.print()
-    } finally { window.setTimeout(cleanup, 120_000) }
-  }
-  const doc = frame.contentDocument
-  if (!doc) { cleanup(); return }
-  doc.open(); doc.write(buildStoreCreditReceiptHtml(r, paper)); doc.close()
+  printHtml(buildStoreCreditReceiptHtml(r, paper), { margin: paper === '80mm' ? undefined : '18mm' })
 }

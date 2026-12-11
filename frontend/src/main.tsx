@@ -14,11 +14,13 @@ import { checkForUpdates } from './lib/updater'
 import { retryPendingWipe, migrateLegacySavedData } from './lib/localDataGuard'
 import './styles/fonts.css'
 import { startDrawerToastOffset } from '@/lib/drawerToastOffset'
+import { installPrintFallback } from '@/lib/printDoc'
 import './index.css'
 import './styles/ds.css'
 
 // Apply stored theme before first render to avoid flash
 initTheme()
+installPrintFallback()
 
 // Recover from stale lazy-chunk loads. On the web build, a new deployment
 // replaces the hashed asset filenames; a still-open older session that then

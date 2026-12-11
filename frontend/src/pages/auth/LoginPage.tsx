@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff, Loader2, AlertCircle, ShieldCheck, WifiOff } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, authApi, bypassNextGets } from '@/services/api'
@@ -9,9 +9,11 @@ import { identifyUser } from '@/lib/analytics'
 import { tryOfflineLogin, storeVerifier, hasVerifierStored } from '@/lib/offlineVerifier'
 import { stashRefreshAtLogin, unlockRefreshOffline } from '@/lib/offlineResume'
 import AuthShell from '@/components/auth/AuthShell'
+import { safeNextPath } from '@/lib/safeNext'
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { initSession, setOrganisation, startOfflineSession } = useAuthStore()
   const [form, setForm] = useState({ email: '', password: '' })
   const [showPw, setShowPw] = useState(false)
@@ -137,7 +139,11 @@ export default function LoginPage() {
 
     const onboardingDone = user.is_superuser || !!firstOrg
     toast.success(onboardingDone ? 'Welcome back!' : 'Signed in! Let\'s finish setting up your account.')
-    if (user.is_superuser && !firstOrg) {
+    // Someone sent here to sign in first (an invitation link) goes back to where they were.
+    const next = safeNextPath(searchParams.get('next'))
+    if (next) {
+      navigate(next)
+    } else if (user.is_superuser && !firstOrg) {
       navigate('/platform-admin')
     } else {
       navigate(onboardingDone ? '/dashboard' : '/onboarding')
