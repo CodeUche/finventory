@@ -143,6 +143,8 @@ export interface Product {
   is_active: boolean
   is_taxable: boolean
   tax_class: string | null
+  /** What a sale of this product charges, worked out by the server. */
+  vat_rate?: string
   /** Scanned at the till to add straight to the basket. */
   barcode?: string
   inventory_account?: string | null

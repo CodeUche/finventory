@@ -21,8 +21,8 @@ import { printReceipt, formatReceiptTime } from '@/lib/receipt'
 import type { ReceiptData } from '@/lib/receipt'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { useTaxRates } from '@/hooks/useTaxRates'
-import { productTaxRate, saleTotals, saleTaxIncluded, type SaleLineInput } from '@/lib/saleMath'
+import { useProductTaxRate } from '@/hooks/useTaxRates'
+import { saleTotals, saleTaxIncluded, type SaleLineInput } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 import { registerHeldKey, stripProductSecrets } from '@/lib/localUserData'
 import { confirmDialog } from '@/lib/dialog'
@@ -219,17 +219,17 @@ export default function PosRegisterPage() {
       if (def) setWarehouseId(def.id)
     }).catch(() => {})
   }, [])
-  const taxRates = useTaxRates()
+  const taxRateFor = useProductTaxRate()
 
   // VAT is charged server-side from each product's tax class, so it has to be
   // in what the cashier collects — see lib/saleMath.
   const totals = useMemo(() => {
     const inputs = lines.map((l): SaleLineInput => ({
       unitPrice: l.unit_price, quantity: l.quantity,
-      taxRate: productTaxRate(l.product, taxRates), inclusive: l.product.tax_type === 'inclusive',
+      taxRate: taxRateFor(l.product), inclusive: l.product.tax_type === 'inclusive',
     }))
     return { ...saleTotals(inputs), taxIncluded: saleTaxIncluded(inputs) }
-  }, [lines, taxRates])
+  }, [lines, taxRateFor])
   const total = totals.total
   const change = Math.max(0, (parseFloat(tendered) || 0) - total)
 

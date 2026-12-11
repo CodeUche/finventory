@@ -102,7 +102,7 @@ class ProductViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.Model
     """
     unique_error_message = "A product with that SKU already exists in your organisation."
 
-    queryset = Product.objects.select_related("category", "tax_class")
+    queryset = Product.objects.select_related("category", "tax_class", "organisation")
     serializer_class = ProductSerializer
     # The register (sales write) may only READ the list / one product, so a
     # cashier can sell without a separate inventory permission.

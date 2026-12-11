@@ -220,6 +220,9 @@ class Command(BaseCommand):
         # No post_save signal creates a COA, so seed it explicitly, with the same
         # call reseed_coa uses. get_or_create inside makes it safe to repeat.
         AccountingService.seed_chart_of_accounts(org)
+        from apps.tax.defaults import add_missing_vat_classes
+        from apps.tax.models import TaxClass
+        add_missing_vat_classes(TaxClass, org.id)
         # Strict GL mode (on by default) refuses sales until the mapping exists.
         AccountMappingService.complete_from_seeded_chart(org)
         self.stdout.write(f"  chart of accounts: {Account.objects.filter(organisation=org).count()} accounts")

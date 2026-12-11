@@ -20,6 +20,7 @@ from django.db.models import F, Sum
 from django.utils import timezone
 
 from apps.core.utils import round_money
+from apps.tax.defaults import class_rate, standard_rate
 from apps.inventory.models import Product, Warehouse
 from apps.inventory.services import InventoryService
 
@@ -468,13 +469,14 @@ class SaleService:
 
     @staticmethod
     def default_tax_rate(product) -> Decimal:
-        """The VAT rate a product carries by default: its tax class's, when taxable
-        and the business charges VAT at all."""
-        if not product.organisation.charges_vat:
+        """The VAT rate a product carries by default: 0 when the business does not
+        charge VAT or the product is not taxable; otherwise its VAT class's rate
+        (0 for zero-rated and exempt), or the standard rate when it has no class."""
+        if not product.organisation.charges_vat or not product.is_taxable:
             return Decimal("0")
-        if product.is_taxable and product.tax_class:
-            return Decimal(str(product.tax_class.rate))
-        return Decimal("0")
+        if product.tax_class:
+            return class_rate(product.tax_class)
+        return standard_rate()
 
     @staticmethod
     def apply_tax(product, after_discount: Decimal, tax_rate: Decimal):
@@ -535,7 +537,7 @@ class SaleService:
                 id=class_override_id, organisation=organisation, is_active=True
             ).first()
             if override_class:
-                tax_rate = override_class.rate
+                tax_rate = class_rate(override_class)
                 resolved_override = True
         if not resolved_override:
             tax_rate = SaleService.default_tax_rate(product)
@@ -734,6 +736,19 @@ class SaleService:
                         reference=f"EDIT:{invoice.invoice_number}",
                         created_by=updated_by,
                     )
+
+        # An issued invoice keeps the VAT rate each line was billed at: a change
+        # to the product or the default rule never re-taxes it through an edit.
+        # New lines, drafts and proformas take today's rule.
+        if invoice.status not in {Invoice.Status.DRAFT, Invoice.Status.PROFORMA}:
+            billed = {}
+            for old_item in invoice.items.all():
+                billed.setdefault(str(old_item.product_id), []).append(old_item.tax_rate)
+            items = [dict(item) for item in items]
+            for item in items:
+                rates = billed.get(str(item["product_id"]))
+                if rates and item.get("tax_rate") is None and not item.get("tax_class_id"):
+                    item["tax_rate"] = rates.pop(0)
 
         # Delete old line items
         invoice.items.all().delete()

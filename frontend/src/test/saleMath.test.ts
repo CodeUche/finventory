@@ -55,9 +55,14 @@ describe('saleTotals', () => {
 
 describe('productTaxRate', () => {
   const rates = { vat: 7.5 }
-  it('uses the tax class rate only when the product is taxable', () => {
+  it('class rate when taxable, 7.5 with no class, 0 when unticked or not charging VAT', () => {
     expect(productTaxRate({ is_taxable: true, tax_class: 'vat' }, rates)).toBe(7.5)
     expect(productTaxRate({ is_taxable: false, tax_class: 'vat' }, rates)).toBe(0)
-    expect(productTaxRate({ is_taxable: true, tax_class: null }, rates)).toBe(0)
+    expect(productTaxRate({ is_taxable: true, tax_class: null }, rates)).toBe(7.5)
+    expect(productTaxRate({ is_taxable: true, tax_class: null }, rates, false)).toBe(0)
+    // the rate the server sent wins over the class list (a till role cannot read the list)
+    expect(productTaxRate({ is_taxable: true, tax_class: 'x', vat_rate: '0' }, {})).toBe(0)
+    expect(productTaxRate({ is_taxable: true, tax_class: 'x', vat_rate: '7.5' }, {})).toBe(7.5)
+    expect(productTaxRate({ is_taxable: true, tax_class: null, vat_rate: '7.5' }, {}, false)).toBe(0)
   })
 })

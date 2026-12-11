@@ -17,7 +17,7 @@ import { customerApi, inventoryApi, locationApi, salesApi, savedMessage, taxApi,
 import { printReceipt, formatReceiptTime } from '@/lib/receipt'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
-import { saleBreakdown, saleLine, roundMoney, deliveryFigures, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, saleLine, roundMoney, deliveryFigures, productTaxRate, STANDARD_VAT_RATE, type SaleLineInput } from '@/lib/saleMath'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { useNotifications } from '@/contexts/NotificationsContext'
@@ -163,9 +163,11 @@ export default function NewSalePage() {
   const filled = lines.filter((l) => l.product)
   const lineRate = (l: Line) => {
     // The VAT tick box is the master switch: unticked is always zero.
-    if (!l.vatOn) return 0
+    if (!chargesVat || !l.vatOn) return 0
     if (l.manualRate !== '') return parseFloat(l.manualRate) || 0
-    return l.taxClass ? taxRates[l.taxClass] ?? 0 : 0
+    // Untouched line: the product's own rate. Ticked with no class: the standard rate.
+    if (l.product && l.product.is_taxable && l.taxClass === l.product.tax_class) return productTaxRate(l.product, taxRates)
+    return l.taxClass ? taxRates[l.taxClass] ?? 0 : STANDARD_VAT_RATE
   }
   const toSaleLine = (l: Line): SaleLineInput => ({
     unitPrice: parseFloat(stripCommas(l.price)) || 0,
@@ -466,7 +468,11 @@ export default function NewSalePage() {
           discount_percent: Math.min(100, Math.max(0, parseFloat(l.disc) || 0)).toFixed(2),
           ...(overridden ? {
             tax_class_id: !l.vatOn || l.manualRate !== '' ? null : (l.taxClass || null),
-            tax_rate: !l.vatOn ? '0.00' : (l.manualRate !== '' ? (parseFloat(l.manualRate) || 0).toFixed(2) : null),
+            // Ticked with no class on a product that is not taxable: the server would take the
+            // product's own 0, so the standard rate is sent.
+            tax_rate: !l.vatOn ? '0.00'
+              : l.manualRate !== '' ? (parseFloat(l.manualRate) || 0).toFixed(2)
+              : l.taxClass ? null : STANDARD_VAT_RATE.toFixed(2),
           } : {}),
         }
       }),
@@ -858,6 +864,7 @@ export default function NewSalePage() {
                         value={l.disc} disabled={locked} onFocus={(e) => e.target.select()}
                         onChange={(e) => updateLine(l.key, { disc: e.target.value })} />
                       <VatCell line={l} classes={taxClasses} disabled={locked || !l.product}
+                        rate={l.product ? lineRate(l) : 0}
                         vatAmount={a.tax} inclusive={l.product?.tax_type === 'inclusive'}
                         onChange={(patch) => updateLine(l.key, patch)} />
                       <div className="ds-amount" aria-label={`Amount, line ${i + 1}`}>
@@ -1213,10 +1220,11 @@ function ProductCell({ line, disabled, onPick, onClear }: {
 }
 
 // ── VAT cell: tick box, plus the class / own-rate choice the old invoice screen had ──
-function VatCell({ line, classes, disabled, vatAmount, inclusive, onChange }: {
+function VatCell({ line, classes, disabled, rate, vatAmount, inclusive, onChange }: {
   line: Line
   classes: TaxClass[]
   disabled: boolean
+  rate: number
   vatAmount: number
   inclusive: boolean
   onChange: (patch: Partial<Line>) => void
@@ -1235,6 +1243,7 @@ function VatCell({ line, classes, disabled, vatAmount, inclusive, onChange }: {
           onChange={(e) => onChange(e.target.checked
             ? { vatOn: true, taxClass: line.taxClass ?? p?.tax_class ?? null }
             : { vatOn: false })} />
+        {line.vatOn && rate > 0 && <span className="text-slate-400">VAT {rate}%</span>}
         {line.vatOn && vatAmount > 0 && (
           <span className="text-slate-400" title={inclusive ? 'VAT already inside the price' : 'VAT added on top'}>
             {formatCurrency(vatAmount)}

@@ -4,8 +4,8 @@ import { Plus, Minus, Trash2, ClipboardCheck, GitBranch, CreditCard, X, Loader2,
 import toast from 'react-hot-toast'
 import { inventoryApi, posApi } from '@/services/api'
 import { formatCurrency } from '@/lib/utils'
-import { useTaxRates } from '@/hooks/useTaxRates'
-import { productTaxRate, saleTotals } from '@/lib/saleMath'
+import { useProductTaxRate } from '@/hooks/useTaxRates'
+import { saleTotals } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 
 interface Product {
@@ -79,10 +79,10 @@ export default function RestaurantPOSPage() {
 
   // VAT is charged when the order becomes an invoice, so it belongs in the
   // total the diners are asked for — see lib/saleMath and POSOrder.amount_due.
-  const taxRates = useTaxRates()
+  const taxRateFor = useProductTaxRate()
   const totals = saleTotals(cart.map((l) => ({
     unitPrice: l.unit_price, quantity: l.quantity,
-    taxRate: productTaxRate(l.product, taxRates), inclusive: l.product.tax_type === 'inclusive',
+    taxRate: taxRateFor(l.product), inclusive: l.product.tax_type === 'inclusive',
   })))
   const subtotal = totals.subtotal
   const vatAdded = totals.total - totals.subtotal

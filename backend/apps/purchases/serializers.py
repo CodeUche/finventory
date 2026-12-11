@@ -33,8 +33,9 @@ class PurchaseOrderItemSerializer(serializers.ModelSerializer):
         # marked tax-inclusive means unit_cost already contains the tax.
         product = attrs.get("product")
         tax_rate = Decimal("0")
-        if product is not None and product.is_taxable and product.tax_class:
-            tax_rate = product.tax_class.rate
+        if product is not None:
+            from apps.sales.services import SaleService
+            tax_rate = SaleService.default_tax_rate(product)
         if product is not None and product.tax_type == product.TaxType.INCLUSIVE and tax_rate > 0:
             tax_amount = (after_discount * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.01"))
             line_total = after_discount

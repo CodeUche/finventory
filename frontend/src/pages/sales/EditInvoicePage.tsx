@@ -16,6 +16,8 @@ interface CartItem {
   quantity: number
   unit_price: number
   discount_percent: number
+  /** The rate this line was billed at on an issued invoice; the server keeps it. */
+  billedRate?: number
 }
 
 const PAYMENT_METHODS = ['cash', 'pos', 'bank_transfer', 'credit']
@@ -135,9 +137,11 @@ export default function EditInvoicePage() {
   const [shippingAmount, setShippingAmount] = useState('')
   const shippingNum = parseFloat(stripCommas(shippingAmount)) || 0
 
+  const lineRate = (c: CartItem) =>
+    chargesVat ? c.billedRate ?? productTaxRate(c.product, taxRates) : 0
   const toSaleLine = (c: CartItem): SaleLineInput => ({
     unitPrice: c.unit_price, quantity: c.quantity, discountPercent: c.discount_percent,
-    taxRate: productTaxRate(c.product, taxRates), inclusive: c.product.tax_type === 'inclusive',
+    taxRate: lineRate(c), inclusive: c.product.tax_type === 'inclusive',
   })
   // An invoice keeps the delivery-VAT treatment it was raised with: one raised before the rule was on is
   // not quietly given VAT by an edit, one raised under it keeps it. The server decides; we read it.
@@ -208,7 +212,9 @@ export default function EditInvoicePage() {
         } catch { /* walk-in */ }
       }
 
-      // Pre-populate cart from invoice items
+      // Pre-populate cart from invoice items. An issued invoice keeps each line's VAT rate
+      // (as the server does); a draft or proforma takes today's.
+      const issued = !['draft', 'proforma'].includes((inv as any).status)
       const lineItems: CartItem[] = []
       for (const item of ((inv as any).items ?? [])) {
         try {
@@ -218,6 +224,7 @@ export default function EditInvoicePage() {
             quantity: parseFloat(item.quantity),
             unit_price: parseFloat(item.unit_price),
             discount_percent: parseFloat(item.discount_percent ?? '0'),
+            ...(issued && item.tax_rate != null ? { billedRate: parseFloat(item.tax_rate) } : {}),
           })
         } catch { /* skip items whose product was deleted */ }
       }
@@ -408,8 +415,13 @@ export default function EditInvoicePage() {
                                   className="input text-right w-16 text-sm py-1.5"
                                 />
                               </td>
-                              <td className="py-2.5 text-right text-slate-400" title={c.product.is_taxable && c.product.tax_class ? `${(taxRates[c.product.tax_class] ?? 0)}% VAT` : 'Not taxable'}>
-                                {c.product.is_taxable && c.product.tax_class ? formatCurrency(lineVat(c)) : '—'}
+                              <td className="py-2.5 text-right text-slate-400" title={lineRate(c) > 0 ? `${lineRate(c)}% VAT` : 'No VAT'}>
+                                {lineRate(c) > 0 ? (
+                                  <>
+                                    {formatCurrency(lineVat(c))}
+                                    <span className="block text-[11px]">VAT {lineRate(c)}%</span>
+                                  </>
+                                ) : '—'}
                               </td>
                               <td className="py-2.5 text-right font-medium text-white">
                                 {formatCurrency(lineTotal)}

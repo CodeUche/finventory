@@ -417,7 +417,8 @@ export default function ProductsPage() {
     // that lands after switching from Edit to Create can still pass the
     // "same product" guard in openEdit and wipe out images just staged here.
     editReqRef.current = ''
-    setForm({ ...BLANK })
+    // A business that charges VAT starts new products ticked.
+    setForm({ ...BLANK, is_taxable: organisation?.charges_vat !== false })
     setBatchForm({ ...BLANK_BATCH })
     setGalleryImages([])
     pendingImages.forEach((p) => URL.revokeObjectURL(p.previewUrl))
@@ -635,6 +636,10 @@ export default function ProductsPage() {
         name: newVariant.name.trim(),
         product_type: 'physical',
         parent_product: editId,
+        // A variant is taxed like its template.
+        is_taxable: form.is_taxable,
+        tax_class: form.tax_class || null,
+        tax_type: form.tax_type,
         variant_attributes: attributes,
         cost_price: stripCommas(newVariant.cost_price) || '0',
         selling_price: stripCommas(newVariant.selling_price) || '0',
@@ -1690,7 +1695,7 @@ This will permanently delete ${n} product${n !== 1 ? 's' : ''} from your catalog
                       value={form.tax_class}
                       onChange={upd('tax_class')}
                     >
-                      <option value="">— No VAT class —</option>
+                      <option value="">Standard 7.5% (default)</option>
                       {taxClasses.map((tc) => (
                         <option key={tc.id} value={tc.id}>
                           {tc.name} ({parseFloat(tc.rate).toFixed(1)}%)

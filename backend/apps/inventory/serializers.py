@@ -136,6 +136,8 @@ class ProductSerializer(serializers.ModelSerializer):
     parent_product_sku = serializers.CharField(source="parent_product.sku", read_only=True, default=None)
     parent_product_name = serializers.CharField(source="parent_product.name", read_only=True, default=None)
     variants = serializers.SerializerMethodField()
+    # What a sale of this product charges, so a screen needs no tax-module access.
+    vat_rate = serializers.SerializerMethodField()
     combo_components = ComboComponentSerializer(many=True, read_only=True)
 
     class Meta:
@@ -146,7 +148,7 @@ class ProductSerializer(serializers.ModelSerializer):
             "cost_price", "owner_cost_price", "selling_price", "wholesale_price",
             "reorder_level", "max_stock_level", "reorder_quantity", "quantity_in_pack",
             "barcode", "barcode_symbology",
-            "is_active", "is_taxable", "tax_class", "tax_type", "costing_method",
+            "is_active", "is_taxable", "tax_class", "vat_rate", "tax_type", "costing_method",
             # Storefront visibility. Was missing, so no screen could set it and
             # every shop stayed empty: only published products are listed.
             "is_published",
@@ -160,6 +162,10 @@ class ProductSerializer(serializers.ModelSerializer):
             "total_stock", "quantity_incoming", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "total_stock", "quantity_incoming", "created_at", "updated_at", "image"]
+
+    def get_vat_rate(self, obj) -> str:
+        from apps.sales.services import SaleService
+        return str(SaleService.default_tax_rate(obj))
 
     def get_variants(self, obj):
         if obj.product_type != Product.ProductType.VARIABLE:
@@ -305,7 +311,7 @@ class ProductListSerializer(ProductSerializer):
             "brand", "unit_of_measure", "product_type",
             "alcohol_percentage", "volume_ml",
             "cost_price", "owner_cost_price", "selling_price",
-            "reorder_level", "is_active", "is_taxable", "tax_class", "tax_type",
+            "reorder_level", "is_active", "is_taxable", "tax_class", "vat_rate", "tax_type",
             "total_stock",
         ]
         read_only_fields = ["id", "total_stock"]

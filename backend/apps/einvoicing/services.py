@@ -482,13 +482,14 @@ class InvoiceJsonSerializer:
             empty string — DigiTax will return a ValidationError, which is
             surfaced to the UI so the user can add the code to the product.
         """
+        from apps.sales.services import SaleService
         is_service = product.product_type in ("service", "digital")
         return {
             "item_name": product.name,
             "description": product.description or product.name,
             "tax_category_code": InvoiceJsonSerializer.map_tax_category(
                 product.is_taxable,
-                product.tax_class.rate if (product.tax_class and hasattr(product.tax_class, "rate")) else Decimal("0"),
+                SaleService.default_tax_rate(product),
             ),
             # Product category — DigiTax accepts "GENERAL" as a catch-all
             "product_category": "SERVICES" if is_service else "GOODS",

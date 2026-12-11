@@ -416,3 +416,42 @@ describe('saleTotals with a signed adjustment', () => {
     expect(saleTotals([{ unitPrice: 0.1, quantity: 3 }], 0.2, -0.05).total).toBe(0.45)
   })
 })
+
+describe('default VAT: ticked with no VAT class is 7.5%', () => {
+  const noClass = (extra: P = {}) => product('n', '10000.00', { is_taxable: true, ...extra })
+  beforeEach(() => {
+    sellable = []
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { id: 'u1', first_name: 'Test', last_name: 'Cashier', email: 't@example.com' },
+      organisation: { id: 'o1', charges_vat: true },
+    } as never)
+  })
+
+  it('adds 750 to 10,000 and says VAT 7.5% on the line', async () => {
+    const got = await runCase([noClass()])
+    expect(got.lines).toMatchObject({ vat: '+ ₦750.00', grandTotal: '₦10,750.00' })
+    expect(screen.getByText('VAT 7.5%')).toBeInTheDocument()
+    expect(JSON.parse(got.body).items[0].tax_rate).toBeUndefined()
+  }, 20000)
+
+  it('takes 750 out of an inclusive 10,750', async () => {
+    const got = await runCase([noClass({ selling_price: '10750.00', tax_type: 'inclusive' })])
+    expect(got.lines).toMatchObject({ vatIncluded: '₦750.00', grandTotal: '₦10,750.00' })
+  }, 20000)
+
+  it('sends 7.5 when the cashier ticks VAT on an unticked product', async () => {
+    await setup([noClass({ is_taxable: false })])
+    fireEvent.click(screen.getByLabelText('Apply VAT to this line'))
+    expect(grand()).toBe('₦10,750.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].items[0].tax_rate).toBe('7.50')
+  }, 20000)
+
+  it('is 0 for a business that does not charge VAT', async () => {
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: false } } as never)
+    const got = await runCase([noClass()])
+    expect(got.lines.grandTotal).toBe('₦10,000.00')
+  }, 20000)
+})
