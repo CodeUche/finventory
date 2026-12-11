@@ -808,11 +808,11 @@ class YearEndCloseTests(TestCase):
         from datetime import date
         bank, rev, exp = self._acct('1002'), self._acct('4001'), self._acct('6100')
         AccountingService.post_journal_entry(
-            self.org, "Rev", date(2026, 3, 1),
+            self.org, "Rev", date(2025, 3, 1),
             [(bank, Decimal('100000'), Decimal('0')), (rev, Decimal('0'), Decimal('100000'))],
             self.user, ref='T1')
         AccountingService.post_journal_entry(
-            self.org, "Exp", date(2026, 4, 1),
+            self.org, "Exp", date(2025, 4, 1),
             [(exp, Decimal('30000'), Decimal('0')), (bank, Decimal('0'), Decimal('30000'))],
             self.user, ref='T2')
 
@@ -820,10 +820,10 @@ class YearEndCloseTests(TestCase):
         from datetime import date
         self._post_pl_activity()
         re_before = AccountingService._ledger_balance(self._acct('3100'))
-        result = AccountingService.close_year(self.org, 2026, created_by=self.user)
+        result = AccountingService.close_year(self.org, 2025, created_by=self.user)
         self.assertIsNotNone(result)
         self.assertEqual(result['net_profit'], Decimal('70000'))
-        ye = date(2026, 12, 31)
+        ye = date(2025, 12, 31)
         # P&L accounts zeroed as of year-end (ledger balance incl. the closing entry).
         self.assertEqual(AccountingService._ledger_balance(self._acct('4001'), as_of=ye), Decimal('0'))
         self.assertEqual(AccountingService._ledger_balance(self._acct('6100'), as_of=ye), Decimal('0'))
@@ -834,16 +834,16 @@ class YearEndCloseTests(TestCase):
     def test_close_is_idempotent(self):
         from datetime import date
         self._post_pl_activity()
-        AccountingService.close_year(self.org, 2026, created_by=self.user)
-        AccountingService.close_year(self.org, 2026, created_by=self.user)
+        AccountingService.close_year(self.org, 2025, created_by=self.user)
+        AccountingService.close_year(self.org, 2025, created_by=self.user)
         # RE holds the profit exactly once, not doubled.
-        re = AccountingService._ledger_balance(self._acct('3100'), as_of=date(2026, 12, 31))
+        re = AccountingService._ledger_balance(self._acct('3100'), as_of=date(2025, 12, 31))
         self.assertEqual(re, Decimal('70000'))
 
     def test_endpoint_closes_year(self):
         client = _auth_client(self.user, self.org)
         self._post_pl_activity()
-        res = client.post("/api/v1/accounting/year-end-close/", {"fiscal_year": 2026}, format="json")
+        res = client.post("/api/v1/accounting/year-end-close/", {"fiscal_year": 2025}, format="json")
         self.assertEqual(res.status_code, 201, msg=str(res.data))
         self.assertEqual(float(res.data['net_profit']), 70000.0)
 
@@ -4012,7 +4012,7 @@ class BankReconciliationEscapeHatchTests(TestCase):
             organisation=self.org, account=self.bank,
             period_start=datetime.date(2026, 7, 1),
             period_end=datetime.date(2026, 7, 31),
-            statement_closing_balance=Decimal("100000"),
+            statement_opening_balance=Decimal("0"), statement_closing_balance=Decimal("100000"),
         )
         self.line = self._line("Duplicated row", "2026-07-03", "250000")
 
@@ -4151,7 +4151,7 @@ class BankReconciliationBookBalanceAndPickerTests(TestCase):
         return BankReconciliation.objects.create(
             organisation=self.org, account=self.bank,
             period_start=self.d(2026, 7, 1), period_end=self.d(2026, 7, 31),
-            statement_closing_balance=Decimal(closing),
+            statement_opening_balance=Decimal("0"), statement_closing_balance=Decimal(closing),
         )
 
     # ── book_balance ────────────────────────────────────────────────────────────
@@ -4266,7 +4266,7 @@ class LedgerDrivenReconciliationTests(TestCase):
         self.recon = BankReconciliation.objects.create(
             organisation=self.org, account=self.bank,
             period_start=self.d(2026, 7, 1), period_end=self.d(2026, 7, 31),
-            statement_closing_balance=Decimal("170000"),
+            statement_opening_balance=Decimal("0"), statement_closing_balance=Decimal("170000"),
         )
 
     def _post(self, amount, day, inflow=True, desc="entry"):
@@ -4430,7 +4430,7 @@ class LedgerDrivenReconciliationTests(TestCase):
             "account": str(self.bank.id),
             "period_start": "2026-07-01",
             "period_end": "2026-07-31",
-            "statement_closing_balance": "311500.32",
+            "statement_opening_balance": "0", "statement_closing_balance": "311500.32",
         }
         first = self.client.post("/api/v1/accounting/reconciliations/", payload, format="json")
         self.assertIn(first.status_code, (200, 201), msg=str(first.data))
@@ -4451,7 +4451,7 @@ class LedgerDrivenReconciliationTests(TestCase):
             "account": str(self.bank.id),
             "period_start": "2026-07-01",
             "period_end": "2026-07-31",
-            "statement_closing_balance": "100.00",
+            "statement_opening_balance": "0", "statement_closing_balance": "100.00",
         }
         first = self.client.post("/api/v1/accounting/reconciliations/", payload, format="json")
         recon_id = first.data["id"]
@@ -4477,7 +4477,7 @@ class LedgerDrivenReconciliationTests(TestCase):
             "account": str(self.bank.id),
             "period_start": "2026-07-01",
             "period_end": "2026-07-31",
-            "statement_closing_balance": "170000.00",
+            "statement_opening_balance": "0", "statement_closing_balance": "170000.00",
         }
         first = self.client.post("/api/v1/accounting/reconciliations/", payload, format="json")
         self.client.delete(f"/api/v1/accounting/reconciliations/{first.data['id']}/")
@@ -5162,9 +5162,9 @@ class ManualJournalRulesTests(TestCase):
         self.assertEqual(entry.status, JournalEntry.DRAFT)
 
     def test_posting_into_a_locked_period_is_refused(self):
-        FinancialPeriod.objects.create(organisation=self.org, year=2026, month=1, is_locked=True)
         res = self._create("250.00", "0", "0", "250.00")
         self.assertEqual(res.status_code, 201, res.data)
+        FinancialPeriod.objects.create(organisation=self.org, year=2026, month=1, is_locked=True)
         for path in ("post_entry/", "approve/"):
             payload = {"post": True} if path == "approve/" else {}
             res2 = self.client.post(f"/api/v1/accounting/journal/{res.data['id']}/{path}", payload, format="json")

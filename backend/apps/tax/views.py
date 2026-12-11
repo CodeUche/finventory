@@ -802,12 +802,17 @@ class DeferredTaxItemViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
+        from django.utils import timezone
+        from apps.accounting.exceptions import PeriodLockedError
+        from apps.accounting.services import AccountingService
         org = self._get_organisation()
+        AccountingService.assert_period_open(org, timezone.localdate(), self.request.user, source='deferred_tax')
         instance = serializer.save(organisation=org)
         # Auto-post deferred tax GL journal (non-blocking)
         try:
-            from apps.accounting.services import AccountingService
             AccountingService.post_deferred_tax_journal(org, instance, self.request.user)
+        except PeriodLockedError:
+            raise
         except Exception as exc:
             import logging
             logging.getLogger(__name__).error("post_deferred_tax_journal failed: %s", exc)

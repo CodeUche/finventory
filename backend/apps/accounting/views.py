@@ -31,6 +31,7 @@ from .serializers import (
     MAPPING_ROLE_MODULES, MAPPING_ROLE_LABELS, ItemClassGLDefaultSerializer,
 )
 from .services import AccountingService, AccountMappingService, safe_post_gl
+from .exceptions import PeriodLockedError
 
 
 class AccountViewSet(TenantFilterMixin, viewsets.ModelViewSet):
@@ -225,6 +226,8 @@ class AccountViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
         try:
             entry = AccountingService.set_opening_balances(org, as_of, entries, created_by=request.user)
+        except PeriodLockedError as e:
+            return Response({'error': str(e)}, status=422)
         except Exception as e:
             return Response({'error': f'[{type(e).__name__}] {e}'}, status=422)
         if entry is None:
@@ -246,6 +249,8 @@ class AccountViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 org, account, request.data.get('amount', 0),
                 request.data.get('side'), as_of, created_by=request.user,
             )
+        except PeriodLockedError as e:
+            return Response({'error': str(e)}, status=422)
         except Exception as e:
             return Response({'error': f'[{type(e).__name__}] {e}'}, status=422)
         return Response(AccountSerializer(account).data)
@@ -271,6 +276,8 @@ class AccountViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 items=request.data.get('items'),
                 created_by=request.user,
             )
+        except PeriodLockedError as e:
+            return Response({'error': str(e)}, status=422)
         except Exception as e:
             return Response({'error': f'[{type(e).__name__}] {e}'}, status=422)
         if entry is None:
@@ -618,7 +625,11 @@ class JournalEntryViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             )
         prior = tagged.count()
         reversal_ref = str(original.id) if prior == 0 else f'{original.id}:{prior + 1}'
-        reversal_date = request.data.get('reversal_date', original.entry_date)
+        reversal_date = request.data.get('reversal_date')
+        if not reversal_date:
+            reversal_date = original.entry_date
+            if AccountingService.is_period_locked(org, reversal_date, user=request.user):
+                reversal_date = timezone.localdate()
 
         def _safe_desc(text, max_len=200):
             """Strip CSV-injection lead chars and cap length."""
@@ -785,6 +796,10 @@ class FixedAssetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         Posting failure is non-fatal and recorded on the asset (acquisition_error)."""
         org = getattr(self.request, 'organisation', None) or self._get_organisation()
         from .services import CapitalisationService
+        # refused before the register gets a row it could never post
+        purchase_date = serializer.validated_data.get('purchase_date')
+        if purchase_date:
+            AccountingService.assert_period_open(org, purchase_date, self.request.user, source='asset')
         # Auto-generate the asset code when the user leaves it blank ("auto if blank").
         if not (serializer.validated_data.get('asset_code') or '').strip():
             serializer.validated_data['asset_code'] = CapitalisationService._next_asset_code(org)
@@ -842,6 +857,8 @@ class FixedAssetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 proceeds_funding=request.data.get('proceeds_funding', 'bank'),
                 created_by=request.user,
             )
+        except PeriodLockedError as e:
+            return Response({'error': str(e)}, status=422)
         except Exception as e:
             return Response({'error': f'[{type(e).__name__}] {e}'}, status=422)
         if result is None:
@@ -935,6 +952,8 @@ class FixedAssetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 reference=request.data.get('reference', ''), notes=request.data.get('notes', ''),
                 created_by=request.user,
             )
+        except PeriodLockedError as e:
+            return Response({'error': str(e)}, status=422)
         except Exception as e:
             return Response({'error': f'[{type(e).__name__}] {e}'}, status=422)
         return Response({
@@ -1028,6 +1047,21 @@ class FinancialPeriodViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         org = self._get_organisation()
         return FinancialPeriod.objects.filter(organisation=org)
+
+    def perform_update(self, serializer):
+        self._refuse_if_locked(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._refuse_if_locked(instance)
+        instance.delete()
+
+    @staticmethod
+    def _refuse_if_locked(period):
+        if period.is_locked:
+            from .exceptions import PeriodLockedError
+            raise PeriodLockedError(
+                'A locked period cannot be edited or deleted. Ask the owner to unlock it first.')
 
     def create(self, request, *args, **kwargs):
         from django.db import IntegrityError
@@ -1248,11 +1282,14 @@ class BankReconciliationViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 BankReconciliationLine.objects.filter(reconciliation=archived).delete()
                 archived.statement_closing_balance = v.get(
                     'statement_closing_balance', archived.statement_closing_balance)
+                archived.statement_opening_balance = v.get('statement_opening_balance')
+                archived.outstanding_line_ids = None
                 archived.is_reconciled = False
                 archived.reconciled_by = None
                 archived.reconciled_at = None
                 archived.save(update_fields=[
-                    'statement_closing_balance', 'is_reconciled',
+                    'statement_closing_balance', 'statement_opening_balance',
+                    'outstanding_line_ids', 'is_reconciled',
                     'reconciled_by', 'reconciled_at',
                 ])
                 ReconciliationMatchingService.refresh_book_balance(archived)
@@ -1285,17 +1322,51 @@ class BankReconciliationViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def mark_reconciled(self, request, pk=None):
         from django.utils import timezone as tz
-        recon = self.get_object()
-        if recon.is_reconciled:
-            return Response({'error': 'Already reconciled'}, status=400)
-        # Snapshot the book balance at sign-off, then freeze it.
-        from apps.accounting.services import ReconciliationMatchingService
-        ReconciliationMatchingService.refresh_book_balance(recon)
-        recon.is_reconciled = True
-        recon.reconciled_by = request.user
-        recon.reconciled_at = tz.now()
-        recon.save()
+        from apps.accounting.services import ReconciliationCheckService, ReconciliationMatchingService
+        pk = self.get_object().pk
+        with transaction.atomic():
+            recon = BankReconciliation.objects.select_for_update().get(
+                pk=pk, organisation=self._get_organisation())
+            if recon.is_reconciled:
+                return Response({'error': 'Already reconciled'}, status=400)
+            result = ReconciliationCheckService.check(recon)
+            if not result['ok']:
+                # No force option: it stays a draft until it agrees.
+                public = {k: v for k, v in result.items() if not k.startswith('_')}
+                return Response({
+                    'error': ' '.join(result['problems']),
+                    'difference': result['difference'],
+                    'offending_lines': result['offending_lines'],
+                    'check': public,
+                }, status=400)
+            # Snapshot the figures at sign-off, then freeze them.
+            ReconciliationMatchingService.refresh_book_balance(recon)
+            recon.lines.filter(id__in=result['_matched_line_ids']).update(is_cleared=True)
+            recon.statement_opening_balance = result['_opening']
+            recon.outstanding_line_ids = result['_outstanding_ids']
+            recon.is_reconciled = True
+            recon.reconciled_by = request.user
+            recon.reconciled_at = tz.now()
+            recon.save()
         return Response(BankReconciliationSerializer(recon).data)
+
+    @action(detail=True, methods=['post'])
+    def balance_check(self, request, pk=None):
+        """The figures and unmet rules for the sheet as ticked on screen. Writes nothing.
+        Body (optional): {"cleared_ids": [...]}."""
+        from apps.accounting.services import ReconciliationCheckService
+        recon = self.get_object()
+        cleared = request.data.get('cleared_ids')
+        if cleared is not None and not isinstance(cleared, list):
+            return Response({'error': 'cleared_ids must be a list.'}, status=400)
+        result = ReconciliationCheckService.check(recon, cleared_ids=cleared)
+        return Response({k: v for k, v in result.items() if not k.startswith('_')})
+
+    def perform_update(self, serializer):
+        if serializer.instance.is_reconciled:
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError('This reconciliation is completed. Re-open it before changing it.')
+        serializer.save()
 
     @action(detail=True, methods=['post'])
     def add_line(self, request, pk=None):
@@ -1389,7 +1460,14 @@ class BankReconciliationViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 {'error': 'This reconciliation is already completed. Re-open it first.'},
                 status=400,
             )
-        summary = ReconciliationMatchingService.populate_from_ledger(recon)
+        include_earlier = request.data.get('include_earlier') is True
+        if include_earlier:
+            from apps.accounting.services import ReconciliationCheckService
+            if ReconciliationCheckService.previous_completed(recon):
+                return Response(
+                    {'error': 'Earlier outstanding items are already carried from the last reconciliation.'},
+                    status=400)
+        summary = ReconciliationMatchingService.populate_from_ledger(recon, include_earlier=include_earlier)
         ReconciliationMatchingService.refresh_book_balance(recon)
         return Response({
             **summary,
@@ -1937,6 +2015,8 @@ RESPONSE FORMAT — Return ONLY valid JSON, nothing else:
                 )
                 bank_line.is_cleared = True
                 bank_line.save(update_fields=['is_cleared'])
+                match.book_line = je.lines.filter(account=recon.account).first()
+                match.save(update_fields=['book_line'])
                 posted.append(str(je.id))
             except Exception as e:
                 errors.append({'bank_line_id': str(bank_line.id), 'error': str(e)})
@@ -2102,15 +2182,16 @@ class YearEndCloseView(APIView):
         fiscal_year = request.data.get('fiscal_year')
         if not fiscal_year:
             return Response({'error': 'fiscal_year is required'}, status=400)
+        from .exceptions import PeriodLockedError
         try:
             result = AccountingService.close_year(org, int(fiscal_year), created_by=request.user)
-        except (ValueError, _PermissionDenied) as e:
+        except (ValueError, PeriodLockedError, _PermissionDenied) as e:
             return Response({'error': str(e)}, status=422)
-        if result is None:
-            return Response({'message': 'Nothing to close — no P&L activity for this year.',
+        if result['entry'] is None:
+            return Response({'message': f"Nothing to post for {result['fiscal_year']}. The year is closed and locked.",
                              'net_profit': '0'})
         return Response({
-            'message': f"Year {result['fiscal_year']} closed to Retained Earnings.",
+            'message': f"Year {result['fiscal_year']} closed to Retained Earnings and locked.",
             'net_profit': str(result['net_profit']),
             'journal_entry_id': str(result['entry'].id),
         }, status=201)

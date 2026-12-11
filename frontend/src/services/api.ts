@@ -490,7 +490,9 @@ async function _mergeLocalStore(orgId: string, url: string, cacheData: unknown):
  * never saved offline and replayed later: they fail visibly instead (the screens say why).
  * Plain cash and card SALES keep today's offline behaviour.
  */
-const CASH_ONLINE_ONLY = ['/sales/withholding/', '/sales/cheques/', '/sales/bank-deposits/', '/payments/gateway-settlements/']
+const CASH_ONLINE_ONLY = ['/sales/withholding/', '/sales/cheques/', '/sales/bank-deposits/', '/payments/gateway-settlements/',
+  // Signing off a reconciliation or closing a year is judged by the server: never queued as done.
+  '/mark_reconciled/', '/balance_check/', '/accounting/year-end-close/']
 
 /**
  * Build an Axios adapter that applies the mutation optimistically and queues it.
@@ -1850,8 +1852,12 @@ export const accountingApi = {
     api.post(`/accounting/reconciliations/${id}/delete_line/`, { line_id: lineId }),
   deleteReconciliation: (id: string) => api.delete(`/accounting/reconciliations/${id}/`),
   reopenReconciliation: (id: string) => api.post(`/accounting/reconciliations/${id}/reopen/`),
-  populateFromLedger: (id: string) =>
-    api.post(`/accounting/reconciliations/${id}/populate_from_ledger/`),
+  populateFromLedger: (id: string, includeEarlier = false) =>
+    api.post(`/accounting/reconciliations/${id}/populate_from_ledger/`, includeEarlier ? { include_earlier: true } : undefined),
+  reconciliationCheck: (id: string, clearedIds: string[]) =>
+    api.post(`/accounting/reconciliations/${id}/balance_check/`, { cleared_ids: clearedIds }),
+  updateReconciliation: (id: string, data: { statement_opening_balance: string }) =>
+    api.patch(`/accounting/reconciliations/${id}/`, data),
   bulkSetCleared: (id: string, data: { line_ids?: string[]; all?: boolean; is_cleared: boolean }) =>
     api.post(`/accounting/reconciliations/${id}/bulk_set_cleared/`, data),
   importStatement: (id: string, file: File) => _importPost(`/accounting/reconciliations/${id}/import_statement/`, file),

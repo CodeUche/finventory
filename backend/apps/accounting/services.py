@@ -83,9 +83,11 @@ def check_strict_gl_mode(organisation):
 def safe_post_gl(post_fn, *args, model_instance=None, **kwargs):
     """
     Wraps any post_*_journal call. Updates gl_post_status on the model instance.
-    Never raises — logs errors and returns (success: bool, error: str|None).
+    Logs errors and returns (success: bool, error: str|None). The one thing it
+    lets through is PeriodLockedError: a locked month or closed year refuses the
+    whole operation, so no document is kept that never reached the books.
     """
-    from .exceptions import GLAccountNotConfigured
+    from .exceptions import GLAccountNotConfigured, PeriodLockedError
     try:
         post_fn(*args, **kwargs)
         if model_instance and hasattr(model_instance, 'gl_post_status'):
@@ -101,6 +103,8 @@ def safe_post_gl(post_fn, *args, model_instance=None, **kwargs):
             model_instance.gl_post_error = err
             model_instance.save(update_fields=['gl_post_status', 'gl_post_error'])
         return False, err
+    except PeriodLockedError:
+        raise
     except Exception as e:
         err = str(e)
         logger.error("safe_post_gl failed: %s", err, exc_info=True)
@@ -430,6 +434,7 @@ class AccountingService:
         balances — the Sage/QuickBooks take-on pattern. Re-running for the same date
         reverses the prior take-on entries first so corrections are non-destructive.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         as_of_date = AccountingService._coerce_date(as_of_date)
         suspense = AccountingService.get_or_create_suspense_account(organisation)
 
@@ -500,6 +505,7 @@ class AccountingService:
         not disturb the batch take-on) and posts DR/CR account + offsetting Take-On
         Suspense so it balances. Passing amount<=0 clears the opening entry.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         as_of_date = AccountingService._coerce_date(as_of_date)
         amount = Decimal(str(amount or 0))
         side = (side or account.effective_normal_balance).lower()
@@ -554,6 +560,7 @@ class AccountingService:
         so adjusting one customer never disturbs any other customer, supplier,
         item, or the wizard's own date-scoped take-on.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         as_of_date = AccountingService._coerce_date(as_of_date)
         amount = Decimal(str(amount or 0))
         side = AccountingService._normalise_side(side, 'debit')
@@ -603,6 +610,7 @@ class AccountingService:
         an advance). Supplier.opening_balance is positive when we owe them, the
         reverse convention from Customer.outstanding_balance.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         as_of_date = AccountingService._coerce_date(as_of_date)
         amount = Decimal(str(amount or 0))
         side = AccountingService._normalise_side(side, 'credit')
@@ -673,6 +681,7 @@ class AccountingService:
         Re-running for the same date reverses the prior take-on journal and posts
         only the NET stock delta, so a correction never doubles stock or the GL.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         from apps.customers.models import Customer
         from apps.suppliers.models import Supplier
         from apps.inventory.models import Product, Warehouse, StockMovement
@@ -865,6 +874,7 @@ class AccountingService:
         Passing quantity<=0 clears the item's opening balance (backs out the stock
         and reverses the journal) without posting a new one.
         """
+        AccountingService.assert_period_open(organisation, AccountingService._coerce_date(as_of_date), created_by)
         from apps.inventory.models import StockMovement
 
         as_of_date = AccountingService._coerce_date(as_of_date)
@@ -1434,6 +1444,7 @@ class AccountingService:
     @staticmethod
     @transaction.atomic
     def run_depreciation(organisation, year, month, created_by=None, draft=False):
+        from .exceptions import PeriodLockedError
         import calendar
         from datetime import date as _date
 
@@ -1478,6 +1489,10 @@ class AccountingService:
             accumulated = accumulated_so_far + monthly_dep
             nbv = max(asset.residual_value, asset.purchase_cost - accumulated)
 
+            # refuse before the schedule row exists: it would never reach the books
+            AccountingService.assert_period_open(
+                organisation, period_last_day, created_by, source='depreciation')
+
             entry = DepreciationEntry.objects.create(
                 organisation=organisation,
                 asset=asset,
@@ -1495,6 +1510,8 @@ class AccountingService:
                 AccountingService.post_depreciation_journal(
                     organisation, asset, monthly_dep, period_last_day, created_by=created_by, draft=draft
                 )
+            except PeriodLockedError:
+                raise
             except Exception:
                 logger.warning(
                     "Depreciation GL post skipped for asset %s %s-%s",
@@ -1590,6 +1607,8 @@ class AccountingService:
             entry_date=last_day,
         )
         count = 0
+        if drafts:
+            AccountingService.assert_period_open(organisation, last_day, user, source='depreciation')
         for je in drafts:
             je.status = 'posted'
             je.approval_status = 'approved'
@@ -1750,7 +1769,28 @@ class AccountingService:
             except Exception:
                 pass
             return
-        raise PeriodLockedError(f"Period {locked_period} is locked. Unlock it before posting.")
+        raise PeriodLockedError(AccountingService.period_lock_message(locked_period))
+
+    @staticmethod
+    def _closed_message(period):
+        fy = period.fiscal_year if period.fiscal_year_id else None
+        if fy is None or not fy.is_closed:
+            return None
+        return f"{fy.year} is closed. Date it in the open year, or ask the owner to reopen the period."
+
+    @staticmethod
+    def period_lock_message(period) -> str:
+        return (AccountingService._closed_message(period)
+                or f"Period {period} is locked. Unlock it before posting.")
+
+    @staticmethod
+    def closed_year_message(organisation, on):
+        """The closed-year wording for a date, or None if its year is not closed."""
+        on = AccountingService._coerce_date(on)
+        period = FinancialPeriod.objects.filter(
+            organisation=organisation, year=on.year, month=on.month, is_locked=True,
+        ).first()
+        return AccountingService._closed_message(period) if period else None
 
     @staticmethod
     def validate_manual_lines(amounts):
@@ -3274,7 +3314,12 @@ class AccountingService:
         1 January to 31 December and the requested year has no record, the close is
         refused rather than guessed at 31 December.
 
-        Non-destructive: re-running for the same year reverses the prior close first.
+        A successful close then locks every month of the year and marks it closed
+        (one transaction with the journal). A year that has not ended is refused,
+        and so is re-closing while the year-end month is still locked.
+
+        Non-destructive: re-running for the same year reverses the prior close first,
+        on the prior close's own date.
         P&L account balances are computed EXCLUDING this year's own close entries (and
         their reversals), so the gross result is used regardless of re-closes, while
         earlier years' closes stay in force and are not counted again.
@@ -3302,6 +3347,16 @@ class AccountingService:
                     f"1 January to 31 December, so create fiscal year {fiscal_year} in "
                     f"Accounting, Periods first. The year was not closed.")
             year_end = _date(int(fiscal_year), 12, 31)
+        from django.utils import timezone as _tz
+        if year_end >= _tz.localdate():
+            raise ValueError(
+                f"{fiscal_year} has not ended yet (it runs to {year_end:%d %B %Y}). "
+                f"You can close it after that date. The year was not closed.")
+        if AccountingService.is_period_locked(organisation, year_end, user=created_by):
+            closed = fy_record is not None and fy_record.is_closed
+            raise ValueError(
+                (f"{fiscal_year} is already closed. " if closed else "")
+                + f"Unlock {year_end:%B %Y} first (Accounting, Periods), then close the year again.")
         # Unique per-attempt source_ref (post_journal_entry dedupes by exact source_ref,
         # so re-closing must NOT reuse the same ref) + prefix match to find prior closes.
         ref_prefix = f'year-end-close-{fiscal_year}'
@@ -3311,7 +3366,15 @@ class AccountingService:
             organisation=organisation, source_type='year_end_close',
             source_ref__startswith=ref_prefix, status='posted',
         )
-        AccountingService._reverse_prior_entries(prior, actor=created_by)
+        # Reversed on the prior close's own date, not today: otherwise the books at
+        # year end would carry both the old close and the new one.
+        reversed_ids = set(JournalEntry.objects.filter(
+            organisation=organisation, source_type='reversal',
+            source_ref__in=[str(e.id) for e in prior],
+        ).values_list('source_ref', flat=True))
+        for old in prior:
+            if str(old.id) not in reversed_ids:
+                AccountingService.reverse_journal_entry(old, actor=created_by, entry_date=old.entry_date)
 
         re_acct = AccountingService._get_account_by_code(organisation, '3100')
         if re_acct is None:
@@ -3362,7 +3425,8 @@ class AccountingService:
                 net -= bal
 
         if not lines:
-            return None
+            AccountingService._lock_year(organisation, int(fiscal_year), year_end, created_by)
+            return {'entry': None, 'net_profit': zero, 'fiscal_year': int(fiscal_year)}
 
         if net > 0:
             lines.append((re_acct, zero, net))    # profit → CR Retained Earnings
@@ -3374,11 +3438,68 @@ class AccountingService:
             lines, created_by,
             ref=f'YEC-{fiscal_year}', source_type='year_end_close', source_ref=source_ref,
         )
+        AccountingService._lock_year(organisation, int(fiscal_year), year_end, created_by)
         return {'entry': entry, 'net_profit': net, 'fiscal_year': int(fiscal_year)}
+
+    @staticmethod
+    def _lock_year(organisation, year, year_end, user=None):
+        """Create any missing monthly periods of a fiscal year, lock them all and
+        mark the year closed. Runs inside close_year's transaction."""
+        import calendar
+        from datetime import date as _date
+        from django.utils import timezone as _tz
+        from .models import FiscalYear
+
+        fy = FiscalYear.all_objects.filter(organisation=organisation, year=year).first()
+        if fy is None:
+            fy = FiscalYear.objects.create(
+                organisation=organisation, year=year,
+                start_date=_date(year, 1, 1), end_date=year_end)
+        elif fy.is_deleted:
+            fy.restore()
+
+        now = _tz.now()
+        y, m, number = fy.start_date.year, fy.start_date.month, 1
+        while (y, m) <= (fy.end_date.year, fy.end_date.month):
+            period = FinancialPeriod.all_objects.filter(organisation=organisation, year=y, month=m).first()
+            if period is None:
+                period = FinancialPeriod(
+                    organisation=organisation, year=y, month=m, period_number=number,
+                    start_date=max(fy.start_date, _date(y, m, 1)),
+                    end_date=min(fy.end_date, _date(y, m, calendar.monthrange(y, m)[1])))
+            elif period.is_deleted:
+                period.restore()
+            period.fiscal_year = fy
+            if not period.is_locked:
+                period.is_locked, period.locked_by, period.locked_at = True, user, now
+            period.save()
+            m, number = m + 1, number + 1
+            if m > 12:
+                y, m = y + 1, 1
+
+        fy.is_closed = True
+        fy.save(update_fields=['is_closed'])
+        try:
+            from apps.core.models import AuditLog
+            AuditLog.log(
+                action=AuditLog.UPDATE, user=user, organisation=organisation,
+                model_name='FiscalYear', object_id=str(fy.id), object_repr=str(fy),
+                changes={'event': 'fiscal_year_closed', 'year': year}, is_owner_action=True,
+            )
+        except Exception:
+            logger.warning("Failed to write year close audit log", exc_info=True)
 
     @staticmethod
     def retry_gl_post(organisation, model_name: str, object_id: str, user=None):
         """Retry a failed GL post for a given model/id."""
+        from .exceptions import PeriodLockedError
+        try:
+            return AccountingService._retry_gl_post(organisation, model_name, object_id, user)
+        except PeriodLockedError as e:
+            return False, str(e)
+
+    @staticmethod
+    def _retry_gl_post(organisation, model_name: str, object_id: str, user=None):
         from .exceptions import GLAccountNotConfigured
 
         model_name = model_name.lower()
@@ -3849,6 +3970,7 @@ class CapitalisationService:
         if asset.disposal_date:
             return None
         disposal_date = AccountingService._coerce_date(disposal_date) if disposal_date else _tz.localdate()
+        AccountingService.assert_period_open(organisation, disposal_date, created_by, source='asset_disposal')
         proceeds = Decimal(str(proceeds or 0))
         gross = Decimal(str(asset.purchase_cost or 0))
         accum = Decimal(str(asset.accumulated_depreciation or 0))
@@ -3903,6 +4025,7 @@ class CapitalisationService:
         from .models import AssetTransfer
         transfer_date = (AccountingService._coerce_date(transfer_date)
                          if transfer_date else _tz.localdate())
+        AccountingService.assert_period_open(organisation, transfer_date, created_by, source='asset_transfer')
         xfer = AssetTransfer.objects.create(
             organisation=organisation, asset=asset, transfer_date=transfer_date,
             from_location=asset.location, to_location=to_location,
@@ -3945,6 +4068,7 @@ class CapitalisationService:
         zero = Decimal('0')
         revaluation_date = (AccountingService._coerce_date(revaluation_date)
                             if revaluation_date else _tz.localdate())
+        AccountingService.assert_period_open(organisation, revaluation_date, created_by, source='asset_revaluation')
         new_value = Decimal(str(new_value))
         gross = Decimal(str(asset.purchase_cost or 0))
         accum = Decimal(str(asset.accumulated_depreciation or 0))
@@ -4234,7 +4358,7 @@ class ReconciliationMatchingService:
 
     @staticmethod
     @transaction.atomic
-    def populate_from_ledger(reconciliation):
+    def populate_from_ledger(reconciliation, include_earlier=False):
         """Bring the account's posted book entries into the reconciliation as lines.
 
         This is how Sage One/50/200 actually work: you tick off the transactions you
@@ -4278,9 +4402,10 @@ class ReconciliationMatchingService:
             journal_entry__organisation=org,
             journal_entry__status='posted',
             account=reconciliation.account,
-            journal_entry__entry_date__gte=reconciliation.period_start,
             journal_entry__entry_date__lte=reconciliation.period_end,
         ).select_related('journal_entry')
+        if not include_earlier:
+            book = book.filter(journal_entry__entry_date__gte=reconciliation.period_start)
 
         created = 0
         covered_by_statement = 0
@@ -4423,3 +4548,195 @@ class ReconciliationMatchingService:
             summary['matched'] += 1
 
         return summary
+
+
+class ReconciliationCheckService:
+    """
+    The rules a bank reconciliation must pass before it can be completed:
+
+    1. With a statement (imported or hand-added lines): opening balance plus all
+       statement lines equals the closing balance.
+    2. Every statement line is matched to a book entry of the same signed amount.
+    3. Book balance at period end, less book deposits not on the statement, plus
+       book payments not on it, equals the statement closing balance (this
+       includes items still outstanding from earlier periods).
+    """
+
+    TOLERANCE = Decimal('0.01')
+    # A book entry may be dated this many days after the statement line it pairs with.
+    BOOKED_LATE_DAYS = 7
+
+    @staticmethod
+    def previous_completed(recon):
+        from .models import BankReconciliation
+        return BankReconciliation.objects.filter(
+            organisation=recon.organisation, account=recon.account, is_reconciled=True,
+            period_end__lt=recon.period_end,
+        ).exclude(pk=recon.pk).order_by('-period_end', '-reconciled_at').first()
+
+    @staticmethod
+    def check(recon, cleared_ids=None) -> dict:
+        """Evaluate without writing. `cleared_ids` are the ticks on screen; the
+        saved ticks are used when it is None."""
+        from datetime import timedelta
+        from .models import AIReconMatch, JournalLine
+
+        zero = Decimal('0')
+        cls = ReconciliationCheckService
+        signed = ReconciliationMatchingService._book_signed
+        lines = list(recon.lines.all())
+        ticked = ({str(i) for i in cleared_ids} if cleared_ids is not None
+                  else {str(l.id) for l in lines if l.is_cleared})
+        statement = [l for l in lines if l.journal_line_id is None]
+        sheet = [l for l in lines if l.journal_line_id is not None]
+
+        previous = cls.previous_completed(recon)
+        opening = previous.statement_closing_balance if previous else recon.statement_opening_balance
+        closing = recon.statement_closing_balance
+
+        book = {
+            jl.id: jl for jl in JournalLine.objects.filter(
+                journal_entry__organisation=recon.organisation,
+                journal_entry__status='posted', journal_entry__is_deleted=False,
+                journal_entry__entry_date__lte=recon.period_end + timedelta(days=cls.BOOKED_LATE_DAYS),
+                account=recon.account,
+            ).select_related('journal_entry')
+        }
+        in_period = {i for i, jl in book.items() if jl.journal_entry.entry_date <= recon.period_end}
+        on_sheet = {l.journal_line_id for l in sheet}
+        ticked_sheet = {l.journal_line_id for l in sheet if str(l.id) in ticked}
+
+        # `pool`: book entries not yet on any earlier statement.
+        if previous is None:
+            # Nothing reconciled before: entries older than the period are what the
+            # opening balance is made of, unless the user lists them on the sheet.
+            pool = set(book)
+            may_be_outstanding = {
+                i for i in in_period
+                if book[i].journal_entry.entry_date >= recon.period_start or i in on_sheet
+            }
+        else:
+            if previous.outstanding_line_ids is None:
+                carried = set(previous.lines.filter(is_cleared=False, journal_line__isnull=False)
+                              .values_list('journal_line_id', flat=True))
+            else:
+                carried = {i for i in book if str(i) in set(previous.outstanding_line_ids)}
+            pool = {
+                i for i, jl in book.items()
+                if i in carried
+                or jl.journal_entry.entry_date > previous.period_end
+                or (previous.reconciled_at and jl.journal_entry.created_at > previous.reconciled_at)
+            }
+            may_be_outstanding = pool & in_period
+
+        used, matched, unmatched = set(), {}, []
+
+        def _take(line, jl_id):
+            jl = book.get(jl_id)
+            if jl is None or jl_id in used or jl_id not in pool or signed(jl) != line.amount:
+                return False
+            used.add(jl_id)
+            matched[line.id] = jl_id
+            return True
+
+        confirmed = dict(AIReconMatch.objects.filter(
+            reconciliation=recon, status='confirmed', book_line__isnull=False,
+        ).values_list('bank_line_id', 'book_line_id'))
+        recorded = dict(
+            (ref, i) for ref, i in JournalLine.objects.filter(
+                journal_entry__organisation=recon.organisation, journal_entry__status='posted',
+                journal_entry__source_type='bank_recon',
+                journal_entry__source_ref__in=[str(l.id) for l in statement],
+                account=recon.account,
+            ).values_list('journal_entry__source_ref', 'id')
+        )
+        # Explicit links first, so a tick cannot take an entry another line was matched to.
+        for line in statement:
+            if line.id in confirmed:
+                _take(line, confirmed[line.id])
+            elif str(line.id) in recorded:
+                _take(line, recorded[str(line.id)])
+        for line in statement:
+            if line.id in matched:
+                continue
+            if str(line.id) in ticked:
+                latest = line.transaction_date + timedelta(days=cls.BOOKED_LATE_DAYS)
+                options = sorted(
+                    (i for i in pool - used
+                     if signed(book[i]) == line.amount and book[i].journal_entry.entry_date <= latest),
+                    key=lambda i: (i not in ticked_sheet,
+                                   abs((book[i].journal_entry.entry_date - line.transaction_date).days),
+                                   str(i)))
+                if options and _take(line, options[0]):
+                    continue
+            unmatched.append(line)
+
+        on_statement = used | (ticked_sheet & pool)
+        outstanding = sorted(
+            (book[i] for i in may_be_outstanding - on_statement),
+            key=lambda jl: (jl.journal_entry.entry_date, str(jl.id)))
+        deposits = sum((signed(j) for j in outstanding if signed(j) > 0), zero)
+        payments = -sum((signed(j) for j in outstanding if signed(j) < 0), zero)
+
+        book_balance = ReconciliationMatchingService.compute_book_balance(recon)
+        adjusted = book_balance - deposits + payments
+        book_difference = closing - adjusted
+        statement_total = sum((l.amount for l in statement), zero)
+        statement_difference = None
+        if statement and opening is not None:
+            statement_difference = closing - (opening + statement_total)
+
+        problems, difference = [], book_difference
+        overlaps = recon.__class__.objects.filter(
+            organisation=recon.organisation, account=recon.account, is_reconciled=True,
+            period_end__gte=recon.period_start, period_start__lte=recon.period_end,
+        ).exclude(pk=recon.pk).exists()
+        if overlaps:
+            problems.append('This period overlaps a completed reconciliation of the same account.')
+        if opening is None:
+            problems.append('Enter the opening balance on the bank statement.')
+        if statement_difference is not None and abs(statement_difference) >= cls.TOLERANCE:
+            difference = statement_difference
+            problems.append(
+                f'Opening balance plus the statement lines is {opening + statement_total:,.2f}, but the '
+                f'closing balance is {closing:,.2f} (difference {statement_difference:,.2f}).')
+        if unmatched:
+            problems.append(
+                f'{len(unmatched)} statement line(s) are not matched. Record each in your books, '
+                f'then match or tick it.')
+        if abs(book_difference) >= cls.TOLERANCE:
+            problems.append(
+                f'Your books, adjusted for items not on the statement, show {adjusted:,.2f}, but the '
+                f'statement closes at {closing:,.2f} (difference {book_difference:,.2f}).')
+
+        def _money(v):
+            return None if v is None else str(Decimal(v).quantize(Decimal('0.01')))
+
+        return {
+            'ok': not problems,
+            'problems': problems,
+            'has_statement': bool(statement),
+            'opening_balance': _money(opening),
+            'opening_is_carried': previous is not None,
+            'statement_lines_total': _money(statement_total),
+            'statement_closing_balance': _money(closing),
+            'book_balance': _money(book_balance),
+            'outstanding_deposits': _money(deposits),
+            'outstanding_payments': _money(payments),
+            'adjusted_book_balance': _money(adjusted),
+            'difference': _money(difference),
+            'offending_lines': [{
+                'id': str(l.id), 'transaction_date': l.transaction_date.isoformat(),
+                'description': l.description, 'amount': _money(l.amount),
+            } for l in unmatched],
+            'outstanding_count': len(outstanding),
+            'outstanding_items': [{
+                'id': str(j.id), 'transaction_date': j.journal_entry.entry_date.isoformat(),
+                'description': j.description or j.journal_entry.description,
+                'reference': j.journal_entry.reference, 'amount': _money(signed(j)),
+            } for j in outstanding[:100]],
+            # for completion only
+            '_opening': opening,
+            '_outstanding_ids': [str(j.id) for j in outstanding],
+            '_matched_line_ids': list(matched),
+        }

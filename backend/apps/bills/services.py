@@ -97,7 +97,9 @@ class BillService:
         issue_date = validated_data.get('issue_date') or timezone.now().date()
         if AccountingService.is_period_locked(organisation, issue_date, user=user):
             from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+            raise PermissionDenied(
+                AccountingService.closed_year_message(organisation, issue_date)
+                or f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
 
         line_vat = BillService._line_vat_total(items_data)
         if line_vat is not None:
@@ -133,9 +135,13 @@ class BillService:
         """Replace bill header fields and line items atomically."""
         from apps.accounting.services import AccountingService
         issue_date = validated_data.get('issue_date') or bill.issue_date
-        if AccountingService.is_period_locked(organisation, issue_date):
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+        # both the date it has and the date it is moving to
+        for on in (bill.issue_date, issue_date):
+            if AccountingService.is_period_locked(organisation, on):
+                from django.core.exceptions import PermissionDenied
+                raise PermissionDenied(
+                    AccountingService.closed_year_message(organisation, on)
+                    or f"The period {on.year}-{on.month:02d} is locked.")
 
         # Capture old status before applying changes
         old_status = bill.status

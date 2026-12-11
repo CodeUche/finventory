@@ -51,12 +51,35 @@ interface Reconciliation {
   account_name?: string
   period_start: string
   period_end: string
+  statement_opening_balance: string | null
   statement_closing_balance: string
   book_balance: string
   is_reconciled: boolean
   lines: ReconLine[]
   ai_matches: AIMatch[]
 }
+
+/** The server's verdict on the sheet. Both tabs show these figures; nothing is
+ *  re-added up here, so what the screen says is what completion will enforce. */
+interface ReconCheck {
+  ok: boolean
+  problems: string[]
+  has_statement: boolean
+  opening_balance: string | null
+  opening_is_carried: boolean
+  statement_lines_total: string
+  statement_closing_balance: string
+  book_balance: string
+  outstanding_deposits: string
+  outstanding_payments: string
+  adjusted_book_balance: string
+  difference: string
+  offending_lines: { id: string; transaction_date: string; description: string; amount: string }[]
+  outstanding_count: number
+  outstanding_items: { id: string; transaction_date: string; description: string; reference: string; amount: string }[]
+}
+
+const money = (v: string | null | undefined) => (v == null ? '—' : formatCurrency(parseFloat(v)))
 
 interface AIMatch {
   id: string
@@ -112,6 +135,8 @@ export default function BankReconciliationPage() {
   const [periodStart, setPeriodStart] = useState(firstOfMonth)
   const [periodEnd, setPeriodEnd] = useState(today)
   const [statementBalance, setStatementBalance] = useState('')
+  const [openingBalance, setOpeningBalance] = useState('')
+  const [check, setCheck] = useState<ReconCheck | null>(null)
   const [creating, setCreating] = useState(false)
 
   // ── Active reconciliation ──
@@ -170,18 +195,44 @@ export default function BankReconciliationPage() {
   useEffect(() => { load() }, [])
   useDataRefresh(load)
 
+  // ─── Server check (same figures on both tabs) ──────────────────────────────
+
+  useEffect(() => {
+    if (!activeRecon || activeRecon.is_reconciled) { setCheck(null); return }
+    let stale = false
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await accountingApi.reconciliationCheck(activeRecon.id, [...clearedIds])
+        if (!stale) setCheck(data as ReconCheck)
+      } catch {
+        if (!stale) setCheck(null)   // offline or refused: completion stays disabled
+      }
+    }, 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [activeRecon, clearedIds, aiMatches])
+
+  // The last completed reconciliation of the chosen account before this period
+  // fixes the opening balance.
+  const carriedFrom = reconciliations
+    .filter((r) => r.is_reconciled && r.account === selectedAccountId && r.period_end < periodEnd)
+    .sort((a, b) => b.period_end.localeCompare(a.period_end))[0]
+
   // ─── Create reconciliation ─────────────────────────────────────────────────
 
   const handleCreate = async () => {
     if (!selectedAccountId) { toast.error('Select an account'); return }
     if (!statementBalance) { toast.error('Enter statement closing balance'); return }
+    if (!carriedFrom && !openingBalance) { toast.error('Enter the opening balance on the statement'); return }
     setCreating(true)
     try {
       const { data } = await accountingApi.createReconciliation({
         account: selectedAccountId,
         period_start: periodStart,
         period_end: periodEnd,
-        statement_closing_balance: parseFloat(statementBalance.replace(/,/g, '')),
+        statement_opening_balance: carriedFrom
+          ? carriedFrom.statement_closing_balance
+          : openingBalance.replace(/,/g, ''),
+        statement_closing_balance: statementBalance.replace(/,/g, ''),
       })
       toast.success('Reconciliation started')
       const recon = data as Reconciliation
@@ -302,7 +353,8 @@ export default function BankReconciliationPage() {
     try {
       const { data } = await accountingApi.postConfirmedGL(activeRecon.id)
       toast.success(`${data.posted} GL entr${data.posted !== 1 ? 'ies' : 'y'} posted`)
-      if (data.errors?.length) toast.error(`${data.errors.length} entries failed — check GL Health`)
+      if (data.errors?.length) toast.error(String(data.errors[0]?.error ?? `${data.errors.length} entries failed`))
+      await refreshActiveRecon()
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: unknown } } }
       const apiErr = e?.response?.data?.error
@@ -322,6 +374,12 @@ export default function BankReconciliationPage() {
       const { data } = await accountingApi.confirmMatch(activeRecon.id, { match_id: matchId, action })
       const updated = data as AIMatch
       setAiMatches((prev) => prev.map((m) => (m.id === matchId ? updated : m)))
+      setClearedIds((prev) => {
+        const next = new Set(prev)
+        if (action === 'confirm') next.add(updated.bank_line)
+        else next.delete(updated.bank_line)
+        return next
+      })
       toast.success(action === 'confirm' ? 'Match confirmed' : 'Match rejected')
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: unknown } } }
@@ -376,11 +434,24 @@ export default function BankReconciliationPage() {
 
   // ─── Load the account's own book entries (Sage-style ledger reconciliation) ──
 
-  const handlePopulateFromLedger = async () => {
+  const handleSaveOpening = async (value: string) => {
+    if (!activeRecon) return
+    try {
+      await accountingApi.updateReconciliation(activeRecon.id, {
+        statement_opening_balance: value.replace(/,/g, ''),
+      })
+      toast.success('Opening balance saved')
+      await refreshActiveRecon()
+    } catch {
+      toast.error('Could not save the opening balance')
+    }
+  }
+
+  const handlePopulateFromLedger = async (includeEarlier = false) => {
     if (!activeRecon) return
     setPopulating(true)
     try {
-      const { data } = await accountingApi.populateFromLedger(activeRecon.id)
+      const { data } = await accountingApi.populateFromLedger(activeRecon.id, includeEarlier)
       if (data.created) toast.success(`Loaded ${data.created} ledger transaction${data.created !== 1 ? 's' : ''}`)
       else toast('No new ledger transactions for this period', { icon: 'ℹ️' })
       // Explain the ones deliberately left out, so "why did nothing appear?" has
@@ -407,7 +478,7 @@ export default function BankReconciliationPage() {
   const handleDeleteLine = async (line: ReconLine) => {
     if (!activeRecon) return
     const ok = await confirmDialog(
-      `Delete “${line.description}” (${formatCurrency(Math.abs(parseFloat(line.amount)))})? This only removes the statement line — your ledger is untouched.`,
+      `Delete “${line.description}” (${formatCurrency(parseFloat(line.amount))})? This only removes the statement line — your ledger is untouched.`,
       { title: 'Delete statement line', confirmText: 'Delete', danger: true },
     )
     if (!ok) return
@@ -498,7 +569,8 @@ export default function BankReconciliationPage() {
       setActiveRecon(null)
       load()
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: unknown } } }
+      const e = err as { response?: { data?: { error?: unknown; check?: ReconCheck } } }
+      if (e?.response?.data?.check) setCheck(e.response.data.check)
       const msg = e?.response?.data?.error ?? 'Failed to reconcile'
       toast.error(typeof msg === 'string' ? msg : 'Failed to reconcile')
     } finally {
@@ -517,28 +589,21 @@ export default function BankReconciliationPage() {
     (m) => m.match_type !== 'exact' || m.confidence < 0.85
   )
   const unmatchedBank = aiMatches.filter((m) => m.book_line === null && m.status !== 'rejected')
-  const confirmedMatches = aiMatches.filter((m) => m.status === 'confirmed')
 
-  const statementBal = parseFloat(activeRecon?.statement_closing_balance ?? '0')
-  const confirmedTotal = confirmedMatches.reduce((s, m) => s + Math.abs(parseFloat(m.bank_line_amount)), 0)
-  const aiDifference = statementBal - confirmedTotal
-  const aiCanReconcile = Math.abs(aiDifference) < 0.01
+  const canReconcile = !!check?.ok
 
-  // Manual tab calcs
-  const clearedTotal = activeRecon
-    ? activeRecon.lines.filter((l) => clearedIds.has(l.id)).reduce((s, l) => s + parseFloat(l.amount), 0)
-    : 0
-  const manualDiff = statementBal - clearedTotal
-  const manualCanReconcile = Math.abs(manualDiff) < 0.01
-
-  // Sage-style presentation: the un-ticked items are what explains the gap between
-  // the statement and the books, so show them explicitly rather than leaving the
-  // user to work out why "Difference" is non-zero.
-  const outstandingLines = activeRecon
-    ? activeRecon.lines.filter((l) => !clearedIds.has(l.id))
-    : []
-  const outstandingTotal = outstandingLines.reduce((s, l) => s + parseFloat(l.amount), 0)
-  const bookBal = parseFloat(activeRecon?.book_balance ?? '0')
+  const summary = activeRecon && (
+    <ReconSummary
+      key={activeRecon.id}
+      check={check}
+      busy={reconciling}
+      populating={populating}
+      onSaveOpening={handleSaveOpening}
+      onLoadEarlier={() => handlePopulateFromLedger(true)}
+      onComplete={handleManualReconcile}
+      canComplete={canReconcile}
+    />
+  )
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -553,7 +618,7 @@ export default function BankReconciliationPage() {
       {!activeRecon && (
         <div className="card p-6">
           <h2 className="text-base font-semibold text-white mb-4">Start New Reconciliation</h2>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="text-xs text-slate-400 mb-1 block">Account *</label>
               <select
@@ -574,6 +639,24 @@ export default function BankReconciliationPage() {
             <div>
               <label className="text-xs text-slate-400 mb-1 block">Period End</label>
               <DateInput value={periodEnd} onChange={setPeriodEnd} />
+            </div>
+            <div>
+              <label className="text-xs text-slate-400 mb-1 block">Statement Opening Balance *</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="input disabled:opacity-60"
+                aria-label="Statement opening balance"
+                placeholder="e.g. 100,000"
+                disabled={!!carriedFrom}
+                value={carriedFrom ? carriedFrom.statement_closing_balance : openingBalance}
+                onChange={(e) => setOpeningBalance(e.target.value)}
+              />
+              {carriedFrom && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Closing balance of the reconciliation to {formatDate(carriedFrom.period_end)}
+                </p>
+              )}
             </div>
             <div>
               <label className="text-xs text-slate-400 mb-1 block">Statement Closing Balance *</label>
@@ -814,7 +897,7 @@ export default function BankReconciliationPage() {
                                     <div className="flex-1 min-w-0">
                                       <p className="text-sm text-white font-medium truncate">{m.bank_line_description}</p>
                                       <p className="text-xs text-slate-500">
-                                        {formatDate(m.bank_line_date)} &middot; {formatCurrency(Math.abs(parseFloat(m.bank_line_amount)))}
+                                        {formatDate(m.bank_line_date)} &middot; {formatCurrency(parseFloat(m.bank_line_amount))}
                                       </p>
                                       {m.ai_advice && (
                                         <p className="text-xs text-amber-400 mt-1 flex items-start gap-1">
@@ -867,81 +950,18 @@ export default function BankReconciliationPage() {
                         )}
                       </div>
 
-                      {/* ── Summary card ── */}
-                      <div className={`card p-5 border ${aiCanReconcile ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-surface-600'}`}>
-                        <h3 className="text-sm font-semibold text-white mb-3">Reconciliation Summary</h3>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm mb-4">
-                          <div>
-                            <p className="text-xs text-slate-400">Statement Balance</p>
-                            <p className="text-white font-semibold">{formatCurrency(statementBal)}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-400">Bank lines total</p>
-                            <p className="text-white font-semibold">{activeRecon.lines.length}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-400">Confirmed matches</p>
-                            <p className="text-emerald-400 font-semibold">{confirmedMatches.length}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-400">Unresolved</p>
-                            <p className={`font-semibold ${exactMatches.length + uncertainMatches.length + unmatchedBank.length > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                              {exactMatches.length + uncertainMatches.length + unmatchedBank.length}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          onClick={handleManualReconcile}
-                          disabled={!aiCanReconcile || reconciling}
-                          className="btn-primary flex items-center gap-2 disabled:opacity-50"
-                        >
-                          <CheckCircle2 size={15} />
-                          {reconciling ? 'Reconciling…' : 'Mark as Fully Reconciled'}
-                        </button>
-                        {!aiCanReconcile && (
-                          <p className="text-xs text-slate-500 mt-2">
-                            Confirm all matches and resolve unmatched items to enable reconciliation.
-                          </p>
-                        )}
-                      </div>
-
                     </div>
                   )}
                 </>
               )}
+              {summary}
             </div>
           )}
 
           {/* ══════════════════════════ MANUAL TAB ══════════════════════════ */}
           {activeTab === 'manual' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                <div className="card p-5">
-                  <p className="text-xs text-slate-400">Statement Balance</p>
-                  <p className="text-xl font-bold text-white mt-1">{formatCurrency(statementBal)}</p>
-                </div>
-                <div className="card p-5">
-                  <p className="text-xs text-slate-400">Cleared Items Total</p>
-                  <p className="text-xl font-bold text-brand-400 mt-1">{formatCurrency(clearedTotal)}</p>
-                </div>
-                <div className="card p-5">
-                  <p className="text-xs text-slate-400">Outstanding ({outstandingLines.length})</p>
-                  <p className="text-xl font-bold text-amber-400 mt-1">{formatCurrency(Math.abs(outstandingTotal))}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Not yet ticked</p>
-                </div>
-                <div className="card p-5">
-                  <p className="text-xs text-slate-400">Book Balance</p>
-                  <p className="text-xl font-bold text-white mt-1">{formatCurrency(bookBal)}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Per your ledger</p>
-                </div>
-                <div className={`card p-5 border ${manualCanReconcile ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-red-500/30 bg-red-500/5'}`}>
-                  <p className="text-xs text-slate-400">Difference</p>
-                  <p className={`text-xl font-bold mt-1 ${manualCanReconcile ? 'text-emerald-400' : 'text-red-400'}`}>
-                    {formatCurrency(Math.abs(manualDiff))}
-                    {manualCanReconcile && <span className="text-sm font-normal ml-2">Balanced</span>}
-                  </p>
-                </div>
-              </div>
+              {summary}
 
               <div className="card p-0 overflow-hidden">
                 <div className="px-5 py-4 border-b border-surface-700 flex items-center justify-between flex-wrap gap-3">
@@ -956,7 +976,7 @@ export default function BankReconciliationPage() {
                       </>
                     )}
                     <button
-                      onClick={handlePopulateFromLedger}
+                      onClick={() => handlePopulateFromLedger()}
                       disabled={populating}
                       title="Bring in the transactions already recorded against this account"
                       className="btn-ghost text-sm px-3 flex items-center gap-1.5 disabled:opacity-50"
@@ -970,14 +990,6 @@ export default function BankReconciliationPage() {
                     >
                       <Plus size={14} />
                       Add Transaction
-                    </button>
-                    <button
-                      onClick={handleManualReconcile}
-                      disabled={reconciling || !manualCanReconcile}
-                      className="btn-primary text-sm px-4 disabled:opacity-50 flex items-center gap-2"
-                    >
-                      <CheckCircle2 size={15} />
-                      {reconciling ? 'Reconciling…' : 'Mark as Reconciled'}
                     </button>
                   </div>
                 </div>
@@ -1019,7 +1031,7 @@ export default function BankReconciliationPage() {
                             </p>
                           </div>
                           <span className={`font-semibold text-sm ${parseFloat(line.amount) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                            {formatCurrency(Math.abs(parseFloat(line.amount)))}
+                            {formatCurrency(parseFloat(line.amount))}
                           </span>
                           {/* Escape hatch — correct or remove a bad row */}
                           <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -1152,6 +1164,115 @@ export default function BankReconciliationPage() {
   )
 }
 
+// ─── Summary: the three rules, on both tabs ───────────────────────────────────
+
+interface ReconSummaryProps {
+  check: ReconCheck | null
+  busy: boolean
+  populating: boolean
+  canComplete: boolean
+  onSaveOpening: (value: string) => void
+  onLoadEarlier: () => void
+  onComplete: () => void
+}
+
+function ReconSummary({ check, busy, populating, canComplete, onSaveOpening, onLoadEarlier, onComplete }: ReconSummaryProps) {
+  const [opening, setOpening] = useState<string | null>(null)
+  const figures: [string, string | null | undefined][] = [
+    ['Opening balance', check?.opening_balance],
+    ...(check?.has_statement ? [['Statement lines', check.statement_lines_total] as [string, string]] : []),
+    ['Statement closing balance', check?.statement_closing_balance],
+    ['Book balance', check?.book_balance],
+    ['Deposits not on statement', check?.outstanding_deposits],
+    ['Payments not on statement', check?.outstanding_payments],
+    ['Adjusted book balance', check?.adjusted_book_balance],
+    ['Difference', check?.difference],
+  ]
+  return (
+    <div className={`card p-5 border ${canComplete ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-surface-600'}`}>
+      <h3 className="text-sm font-semibold text-white mb-3">Reconciliation Summary</h3>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm mb-4">
+        {figures.map(([label, value]) => (
+          <div key={label}>
+            <p className="text-xs text-slate-400">{label}</p>
+            <p className="text-white font-semibold">{money(value)}</p>
+          </div>
+        ))}
+      </div>
+
+      {check && !check.opening_is_carried && (
+        <div className="flex items-end gap-2 mb-3">
+          <div>
+            <label className="text-xs text-slate-400 mb-1 block">Opening balance on the statement</label>
+            <input
+              className="input"
+              inputMode="decimal"
+              aria-label="Opening balance on the statement"
+              value={opening ?? check.opening_balance ?? ''}
+              onChange={(e) => setOpening(e.target.value)}
+            />
+          </div>
+          <button
+            onClick={() => opening !== null && onSaveOpening(opening)}
+            disabled={opening === null || opening.trim() === ''}
+            className="btn-ghost text-sm px-3 disabled:opacity-50"
+          >
+            Save
+          </button>
+          <button
+            onClick={onLoadEarlier}
+            disabled={populating}
+            title="List book entries from before this period, so that any not yet on the statement can be left unticked"
+            className="btn-ghost text-sm px-3 disabled:opacity-50"
+          >
+            Load earlier items
+          </button>
+        </div>
+      )}
+
+      {check?.problems.map((p) => (
+        <p key={p} className="text-xs text-amber-400 mb-1 flex items-start gap-1">
+          <AlertTriangle size={11} className="shrink-0 mt-0.5" />
+          {p}
+        </p>
+      ))}
+
+      {!!check?.offending_lines.length && (
+        <div className="mt-2 mb-3">
+          <p className="text-xs font-semibold text-slate-400 mb-1">Statement lines not matched</p>
+          {check.offending_lines.map((l) => (
+            <p key={l.id} className="text-xs text-slate-300">
+              {formatDate(l.transaction_date)} · {l.description} · {money(l.amount)}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {!!check?.outstanding_count && (
+        <details className="mb-3">
+          <summary className="text-xs text-slate-400 cursor-pointer">
+            Book entries not on the statement ({check.outstanding_count})
+          </summary>
+          {check.outstanding_items.map((i) => (
+            <p key={i.id} className="text-xs text-slate-300 mt-1">
+              {formatDate(i.transaction_date)} · {i.reference} {i.description} · {money(i.amount)}
+            </p>
+          ))}
+        </details>
+      )}
+
+      <button
+        onClick={onComplete}
+        disabled={!canComplete || busy}
+        className="btn-primary flex items-center gap-2 disabled:opacity-50"
+      >
+        <CheckCircle2 size={15} />
+        {busy ? 'Reconciling…' : 'Mark as Reconciled'}
+      </button>
+    </div>
+  )
+}
+
 // ─── Edit-line modal ──────────────────────────────────────────────────────────
 // Lets a mis-imported or mis-typed statement row be corrected in place, so a bad
 // import never leaves the reconciliation permanently unbalanceable.
@@ -1233,7 +1354,7 @@ function AIMatchRow({ match, showReasoning, confirming, onAction }: AIMatchRowPr
       </td>
       <td className="px-4 py-3 whitespace-nowrap">
         <span className={`text-sm font-semibold ${parseFloat(match.bank_line_amount) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-          {formatCurrency(Math.abs(parseFloat(match.bank_line_amount)))}
+          {formatCurrency(parseFloat(match.bank_line_amount))}
         </span>
       </td>
       <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap">

@@ -141,8 +141,16 @@ class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
         expense_date = serializer.validated_data.get('expense_date')
         if expense_date and AccountingService.is_period_locked(org, expense_date, user=self.request.user):
             from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {expense_date.year}-{expense_date.month:02d} is locked.")
+            raise PermissionDenied(
+                AccountingService.closed_year_message(org, expense_date)
+                or f"The period {expense_date.year}-{expense_date.month:02d} is locked.")
 
+        from django.db import transaction
+        with transaction.atomic():
+            self._create_and_post(serializer, org)
+
+    def _create_and_post(self, serializer, org):
+        from apps.accounting.services import AccountingService
         label = serializer.validated_data.pop('category_label', '')
         is_income = serializer.validated_data.get('is_income', False)
         try:
@@ -165,8 +173,10 @@ class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
     _LEDGER_FIELDS = ('amount', 'expense_date', 'category_id', 'payment_method', 'is_income')
 
     @staticmethod
-    def _locked_message(date):
-        return (f"The period {date.year}-{date.month:02d} is locked, so this expense cannot be "
+    def _locked_message(date, organisation=None):
+        from apps.accounting.services import AccountingService
+        closed = organisation and AccountingService.closed_year_message(organisation, date)
+        return closed or (f"The period {date.year}-{date.month:02d} is locked, so this expense cannot be "
                 f"changed or deleted. Ask an administrator to unlock it first.")
 
     def perform_update(self, serializer):
@@ -200,7 +210,7 @@ class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 user = self.request.user
                 for d in {old_date, expense.expense_date}:
                     if AccountingService.is_period_locked(org, d, user=user):
-                        raise PermissionDenied(self._locked_message(d))
+                        raise PermissionDenied(self._locked_message(d, org))
                 # Reverse the old entry and post the corrected one as ONE unit with
                 # the save above. If the new entry cannot be posted, the whole edit
                 # rolls back: the old entry and the old figures stay exactly as they
@@ -209,7 +219,7 @@ class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                     AccountingService.reverse_expense_journal(org, expense, user)
                     AccountingService.post_expense_journal(org, expense, user)
                 except PeriodLockedError:
-                    raise PermissionDenied(self._locked_message(old_date))
+                    raise PermissionDenied(self._locked_message(old_date, org))
                 except GLAccountNotConfigured as exc:
                     raise serializers.ValidationError(
                         f"This change could not be recorded in your books because the "
@@ -238,12 +248,12 @@ class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
         org = self._get_organisation()
         user = self.request.user
         if AccountingService.is_period_locked(org, instance.expense_date, user=user):
-            raise PermissionDenied(self._locked_message(instance.expense_date))
+            raise PermissionDenied(self._locked_message(instance.expense_date, org))
         with transaction.atomic():
             try:
                 AccountingService.reverse_expense_journal(org, instance, user)
             except PeriodLockedError:
-                raise PermissionDenied(self._locked_message(instance.expense_date))
+                raise PermissionDenied(self._locked_message(instance.expense_date, org))
             except Exception:
                 raise serializers.ValidationError(
                     "This expense could not be taken out of your books, so it was not deleted. "

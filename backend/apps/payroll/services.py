@@ -1077,6 +1077,11 @@ class RemittanceService:
         """Record a payment against an obligation and clear the GL liability."""
         from django.utils import timezone
 
+        from apps.accounting.services import AccountingService
+        AccountingService.assert_period_open(
+            remittance.organisation, remittance_date or timezone.localdate(), user,
+            ref=str(remittance.id), source='remittance')
+
         paid = _d(amount) if amount is not None else _d(remittance.amount_due)
         remittance.amount_paid = _d(remittance.amount_paid) + paid
         remittance.reference = reference or remittance.reference

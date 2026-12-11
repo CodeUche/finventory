@@ -9,7 +9,7 @@ class GLAccountNotConfigured(Exception):
         super().__init__(f"GL account not configured for role: {role}")
 
 
-class PeriodLockedError(Exception):
+class PeriodLockedError(ValueError):
     """Raised when attempting to post to a locked financial period."""
 
     def __init__(self, message: str = ""):
