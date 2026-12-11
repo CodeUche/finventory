@@ -134,7 +134,7 @@ class PartnerMoneyFigures(Base):
         _set_org(str(self.c.id))
         ModulePermission.objects.update_or_create(
             membership=Membership.objects.get(organisation=self.c, user=self.partner),
-            module="sales", defaults={"level": "none"})
+            module="sales", defaults={"access_level": "none"})
         _set_org(SENTINEL)
         row = self.figures()
         for key in ("revenue_this_month", "outstanding_balance", "overdue_count", "sales_not_in_books"):

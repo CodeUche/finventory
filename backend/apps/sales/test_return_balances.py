@@ -70,7 +70,7 @@ class ReturnReducesBalanceTests(ReturnBalanceBase):
     def test_returned_goods_cannot_be_charged_for(self):
         inv = self.book()
         self.give_back(inv)
-        self.assertEqual(self.try_pay(inv, "1075.00").status_code, 400)
+        self.assertEqual(self.try_pay(inv, "1075.00").status_code, 422)
         self.pay(inv, "537.50")
         self.assert_agrees(inv, "0", "paid")
         self.assertEqual(self.gl("ar"), D("0"))
@@ -118,7 +118,7 @@ class ReturnReducesBalanceTests(ReturnBalanceBase):
         self.give_back(inv, 2)
         self.assert_agrees(inv, "107.50", "returned")
         self.assert_subledgers()
-        self.assertEqual(self.try_pay(inv, "1000").status_code, 400)
+        self.assertEqual(self.try_pay(inv, "1000").status_code, 422)
         self.pay(inv, "107.50")
         self.assertEqual((inv.status, inv.amount_due), ("returned", D("0")))
         self.assert_subledgers()
@@ -142,7 +142,7 @@ class ReturnReducesBalanceTests(ReturnBalanceBase):
     def test_tax_withheld_on_a_part_payment_then_returned_for_cash(self):
         inv = self.book()
         res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": "537.50", "method": "bank_transfer",
-                                                    "wht_amount": "25.00"}, format="json")
+                                                    "wht_rate_percent": "5", "wht_amount": "25.00"}, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         self.give_back(inv, 2, refund_method="cash")
         self.assertEqual((inv.status, inv.amount_due), ("returned", D("0")))
