@@ -335,6 +335,66 @@ class SalaryAdvanceAccessTests(TestCase):
         self.assertEqual(self.advance.status, "pending")
 
 
+class HRAnalyticsAndOffboardingAccessTests(TestCase):
+    """
+    HR analytics (pay totals per department) and offboarding (reasons for leaving,
+    confidential exit interviews) checked role and plan only, so a manager with
+    HR unticked could still read them.
+    """
+
+    URLS = (
+        "/api/v1/payroll/hr-analytics/cost_by_department/",
+        "/api/v1/payroll/offboarding-cases/",
+        "/api/v1/payroll/tax-authorities/",
+    )
+
+    def setUp(self):
+        from apps.accounting.tests import _upgrade_to_business
+
+        self.owner = _make_user("hra_owner@example.com")
+        self.org = _make_org(self.owner, "HR Analytics Org")
+        _upgrade_to_business(self.org)
+        self.owner_client = _auth_client(self.owner, self.org)
+
+    def test_manager_without_the_hr_tick_is_refused(self):
+        _, client, _ = _member(self.org, "hra_none@example.com", "manager")
+        for url in self.URLS:
+            self.assertEqual(client.get(url).status_code, 403, url)
+
+    def test_manager_with_the_hr_tick_and_the_owner_still_can(self):
+        _, client, _ = _member(self.org, "hra_view@example.com", "manager", "payroll", "view")
+        for url in self.URLS:
+            self.assertEqual(client.get(url).status_code, 200, url)
+            self.assertEqual(self.owner_client.get(url).status_code, 200, url)
+
+
+class PosAndTillAccessTests(TestCase):
+    """POS orders and till sessions sit under Sales in the app but checked role only."""
+
+    def setUp(self):
+        from apps.accounting.tests import _upgrade_to_business
+        from apps.inventory.models import Warehouse
+
+        self.owner = _make_user("pos_acc_owner@example.com")
+        self.org = _make_org(self.owner, "POS Access Org")
+        _upgrade_to_business(self.org)
+        Warehouse.objects.get_or_create(organisation=self.org, name="Main", defaults={"is_default": True})
+
+    def test_staff_without_the_sales_tick_is_refused(self):
+        _, client, _ = _member(self.org, "pos_acc_none@example.com", "staff")
+        self.assertEqual(client.get("/api/v1/pos/orders/").status_code, 403)
+        self.assertEqual(client.get("/api/v1/pos/till-sessions/current/").status_code, 403)
+        res = client.post("/api/v1/pos/till-sessions/open/", {"opening_float": "100"}, format="json")
+        self.assertEqual(res.status_code, 403)
+
+    def test_a_cashier_with_enter_and_save_can_still_work_the_till(self):
+        _, client, _ = _member(self.org, "pos_acc_cashier@example.com", "staff", "sales", "write")
+        self.assertEqual(client.get("/api/v1/pos/orders/").status_code, 200)
+        res = client.post("/api/v1/pos/till-sessions/open/", {"opening_float": "100"}, format="json")
+        self.assertEqual(res.status_code, 201, getattr(res, "data", None))
+        self.assertTrue(client.get("/api/v1/pos/till-sessions/current/").data["open"])
+
+
 class IntegrationManagementAccessTests(TestCase):
     """Webhooks send the organisation's events to any URL; staff must not set one up."""
 

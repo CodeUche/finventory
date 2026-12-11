@@ -2192,7 +2192,7 @@ class StatutoryRemittanceViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 class TaxAuthorityViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """GET/PATCH /payroll/tax-authorities/ — the State IRS registry."""
     serializer_class = TaxAuthoritySerializer
-    permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
     def get_queryset(self):
         org = self._get_organisation()
@@ -2830,7 +2830,7 @@ class AdvancePolicyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 class OffboardingCaseViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     serializer_class = OffboardingCaseSerializer
-    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
     def get_queryset(self):
         org = self._get_organisation()
@@ -2946,7 +2946,7 @@ class HRAnalyticsViewSet(TenantFilterMixin, viewsets.ViewSet):
     report class has a documented prior 6.7s N+1 incident on exactly this
     shape elsewhere in the codebase; the same mistake is not repeated here).
     """
-    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
     # NDPR-motivated: demographic/tenure buckets under this size are suppressed.
     MIN_BUCKET_SIZE = 5

@@ -4,9 +4,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.mixins import TenantFilterMixin
-from apps.core.permissions import IsStaff
+from apps.core.permissions import IsStaff, requires_module
 
 from .models import RestaurantTable, POSOrder, KitchenOrderTicket
+
+# The POS screens sit under Sales in the app; the server must ask for the same tick.
+_ModAccess_sales = requires_module("sales")
 from .serializers import (
     RestaurantTableSerializer, POSOrderSerializer, KitchenOrderTicketSerializer,
 )
@@ -27,7 +30,7 @@ class RestaurantTableViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 class POSOrderViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     serializer_class = POSOrderSerializer
-    permission_classes = [IsAuthenticated, IsStaff]
+    permission_classes = [IsAuthenticated, IsStaff, _ModAccess_sales]
     filterset_fields = ["status", "order_type", "table"]
     search_fields = ["order_number"]
 

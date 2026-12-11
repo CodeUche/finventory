@@ -8,7 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.mixins import TenantFilterMixin
-from apps.core.permissions import IsStaff
+from apps.core.permissions import IsStaff, requires_module
 from apps.inventory.models import Warehouse
 
 from .models import TillSession
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 class TillSessionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     serializer_class = TillSessionSerializer
-    permission_classes = [IsAuthenticated, IsStaff]
+    permission_classes = [IsAuthenticated, IsStaff, requires_module("sales")]
     http_method_names = ["get", "post", "head", "options"]
     filterset_fields = ["status", "location"]
 
