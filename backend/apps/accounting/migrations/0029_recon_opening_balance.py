@@ -19,6 +19,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='bankreconciliation',
             name='statement_opening_balance',
-            field=apps.core.models.MoneyField(blank=True, decimal_places=4, default=0, max_digits=15, null=True),
+            field=apps.core.models.MoneyField(blank=True, decimal_places=4, default=None, max_digits=15, null=True),
         ),
     ]

@@ -18,7 +18,7 @@ from apps.core.rls_testing import as_app_role, rls_available
 from apps.accounting.services import AccountingService, CapitalisationService, safe_post_gl
 from apps.accounting.tests import _upgrade_to_business
 from apps.bills.models import Bill, BillPayment
-from apps.expenses.models import Expense
+from apps.expenses.models import Expense, ExpenseCategory
 from apps.inventory.models import StockMovement
 from apps.inventory.services import InventoryService
 from apps.sales.models import Invoice, SalePayment, SaleReturn
@@ -78,7 +78,7 @@ class YearCloseLocksTests(CloseBase):
         self.assertEqual(sorted(p.month for p in periods), list(range(1, 13)))
         self.assertTrue(all(p.is_locked for p in periods))
         self.assertTrue(FiscalYear.objects.get(organisation=self.org, year=self.year).is_closed)
-        self.assertEqual(res.data["net_profit"], "1000.00")
+        self.assertEqual(D(res.data["net_profit"]), D("1000"))
 
     def test_a_year_that_has_not_ended_is_refused(self):
         self.post_pnl(on=self.today)
@@ -111,7 +111,7 @@ class YearCloseLocksTests(CloseBase):
         self.unlock(12)
         res = self.close()
         self.assertEqual(res.status_code, 201, res.content)
-        self.assertEqual(res.data["net_profit"], "1250.00")
+        self.assertEqual(D(res.data["net_profit"]), D("1250"))
         self.assertTrue(self.period(6).is_locked and self.period(12).is_locked)
         # as at year end: one close in force, retained earnings 1,250, revenue nil
         as_at = date(self.year, 12, 31)
@@ -177,6 +177,7 @@ class ClosedYearWritePathTests(CloseBase):
         body.update(issue_date=str(self.today), due_date=str(self.today))
         bill = self.api.post("/api/v1/bills/", body, format="json")
         self.assertEqual(bill.status_code, 201, bill.content)
+        Bill.objects.filter(id=bill.data["id"]).update(status=Bill.APPROVED)
         before = self.counts()
         res = self.api.post(f"/api/v1/bills/{bill.data['id']}/pay/", {
             "amount": "100", "payment_date": str(self.old), "method": "cash"}, format="json")
@@ -209,14 +210,14 @@ class ClosedYearWritePathTests(CloseBase):
         res = self.api.post(f"{ACC}/accounts/{self.acct('1001').id}/set_opening_balance/",
                             {"amount": "500", "as_of_date": str(self.old)}, format="json")
         self.assert_refused(res, before)
-        res = self.api.post(f"/api/v1/customers/{self.customer.id}/set_opening_balance/",
+        res = self.api.post(f"/api/v1/customers/{self.customer.id}/set-opening-balance/",
                             {"amount": "500", "as_of_date": str(self.old)}, format="json")
         self.assert_refused(res, before)
 
     def test_fixed_asset_purchase_depreciation_and_disposal(self):
         before = self.counts()
         res = self.api.post(f"{ACC}/assets/", {
-            "name": "Van", "category": "motor_vehicle", "purchase_date": str(self.old),
+            "name": "Van", "category": "vehicle", "purchase_date": str(self.old),
             "purchase_cost": "1200000", "useful_life_years": 4, "funding_source": "bank"}, format="json")
         self.assert_refused(res, before)
         asset = FixedAsset.objects.create(
@@ -263,7 +264,8 @@ class LockedTodayWritePathTests(CloseBase):
             safe_post_gl(post)
 
     def test_gl_health_retry_reports_the_lock(self):
-        expense = Expense.objects.create(organisation=self.org, description="x", amount=D("5"),
+        cat = ExpenseCategory.objects.create(organisation=self.org, name="Misc")
+        expense = Expense.objects.create(organisation=self.org, description="x", amount=D("5"), category=cat,
                                          expense_date=self.today, recorded_by=self.user)
         self.lock_today()
         ok, err = AccountingService.retry_gl_post(self.org, "expense", str(expense.id), self.user)

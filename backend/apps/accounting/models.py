@@ -601,7 +601,7 @@ class BankReconciliation(TenantAwareModel):
     period_end = models.DateField()
     # Typed for an account's first reconciliation; after that it is the closing
     # balance of the last completed one.
-    statement_opening_balance = MoneyField(null=True, blank=True)
+    statement_opening_balance = MoneyField(null=True, blank=True, default=None)
     statement_closing_balance = MoneyField()
     # Book entries not on any statement when this was completed, carried into the
     # next one. Null on reconciliations completed before this was recorded.
