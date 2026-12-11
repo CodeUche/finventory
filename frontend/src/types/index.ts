@@ -1644,6 +1644,8 @@ export interface PaymentGatewayConfig {
   allow_card?: boolean
   allow_transfer?: boolean
   virtual_account_minutes?: number
+  /** This business's own webhook address, to paste into the provider's dashboard. */
+  webhook_url?: string
 }
 
 /** A bank account the merchant asks customers to transfer into directly. */

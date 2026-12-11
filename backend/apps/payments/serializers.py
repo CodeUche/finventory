@@ -1,3 +1,4 @@
+from django.urls import reverse
 from rest_framework import serializers
 
 from .models import (
@@ -11,6 +12,8 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
     # Lets the settings screen say "key saved" without ever sending it back.
     has_secret_key = serializers.SerializerMethodField()
     has_webhook_secret = serializers.SerializerMethodField()
+    # The address to paste into the provider's dashboard (not a secret).
+    webhook_url = serializers.SerializerMethodField()
 
     class Meta:
         model = PaymentGatewayConfig
@@ -18,7 +21,7 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
             'id', 'provider', 'provider_label', 'public_key', 'secret_key', 'webhook_secret',
             'has_secret_key', 'has_webhook_secret', 'is_active',
             'contract_code', 'preferred_bank', 'use_sandbox',
-            'allow_card', 'allow_transfer', 'virtual_account_minutes',
+            'allow_card', 'allow_transfer', 'virtual_account_minutes', 'webhook_url',
         ]
         read_only_fields = ['id', 'provider_label', 'has_secret_key', 'has_webhook_secret']
         extra_kwargs = {
@@ -26,6 +29,13 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
             'secret_key': {'write_only': True, 'required': False},
             'webhook_secret': {'write_only': True, 'required': False},
         }
+
+    def get_webhook_url(self, obj):
+        if obj.provider not in ('paystack', 'monnify'):
+            return ''
+        path = reverse(f'{obj.provider}-webhook-merchant', args=[obj.organisation_id])
+        request = self.context.get('request')
+        return request.build_absolute_uri(path) if request else path
 
     def get_has_secret_key(self, obj) -> bool:
         return bool(obj.secret_key)

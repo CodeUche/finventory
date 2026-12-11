@@ -235,7 +235,7 @@ def _act_on_verified_event(provider, provider_slug, config, payload):
     return Response({'status': outcome})
 
 
-def _handle_webhook(request, provider_slug):
+def _handle_webhook(request, provider_slug, url_org_id=None):
     raw_body = request.body
     try:
         payload = json.loads(raw_body or b'{}')
@@ -280,7 +280,10 @@ def _handle_webhook(request, provider_slug):
     # use this provider, then bind to one at a time and read its settings under
     # row-level security. The secrets never leave that tenant's context.
     candidates = tenant_ids_for('gateway_provider', provider_slug)
-    org_id = _org_id_from_payload(provider_slug, payload)
+    # The merchant's own webhook address names the business; otherwise the payload
+    # may. Either only narrows who is tried: the signature must still match that
+    # merchant's own secret.
+    org_id = url_org_id or _org_id_from_payload(provider_slug, payload)
     if org_id:
         candidates = [c for c in candidates if c == str(org_id).lower()]
 
@@ -318,14 +321,14 @@ def _handle_webhook(request, provider_slug):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @throttle_classes([WebhookRateThrottle])
-def paystack_webhook(request):
-    """POST /api/v1/payments/webhook/paystack/"""
-    return _handle_webhook(request, 'paystack')
+def paystack_webhook(request, org_id=None):
+    """POST /api/v1/payments/webhook/paystack/[<business id>/]"""
+    return _handle_webhook(request, 'paystack', org_id)
 
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @throttle_classes([WebhookRateThrottle])
-def monnify_webhook(request):
-    """POST /api/v1/payments/webhook/monnify/"""
-    return _handle_webhook(request, 'monnify')
+def monnify_webhook(request, org_id=None):
+    """POST /api/v1/payments/webhook/monnify/[<business id>/]"""
+    return _handle_webhook(request, 'monnify', org_id)

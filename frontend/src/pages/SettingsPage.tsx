@@ -14,6 +14,7 @@ import type { AxiosError } from 'axios'
 import { useAuthStore } from '@/store/authStore'
 import { RECEIPT_TEMPLATES, type ReceiptTemplate } from '@/lib/receipt'
 import ReceiptPreview from '@/components/ReceiptPreview'
+import GatewayWebhookUrl from '@/components/GatewayWebhookUrl'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { FEATURES } from '@/lib/featureFlags'
 import {
@@ -2383,6 +2384,7 @@ export default function SettingsPage() {
             </label>
 
             <div className="space-y-4">
+              <GatewayWebhookUrl url={gatewayConfig?.webhook_url} />
               <div>
                 <label className="label">Public Key</label>
                 <input className="input font-mono text-sm" placeholder="pk_live_xxxxxxxxxxxx or pk_test_xxxxxxxxxxxx"
