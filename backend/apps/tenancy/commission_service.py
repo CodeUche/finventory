@@ -151,10 +151,13 @@ class CommissionService:
 
     @staticmethod
     def apply_credit(partner_profile, subscription, amount: Decimal,
-                     idempotency_key: str = None) -> None:
+                     idempotency_key: str = None) -> bool:
         """
         Deduct `amount` from the partner's confirmed balance and link it to `subscription`.
         Must be called inside a transaction.atomic() block by the caller.
+
+        Returns True when a credit was recorded, False when this idempotency key
+        was already used (nothing deducted; the caller must not renew again).
 
         Raises ValueError if:
           - amount > available_balance
@@ -167,10 +170,14 @@ class CommissionService:
         if amount <= 0:
             raise ValueError("Credit amount must be positive.")
 
+        # One credit application per partner at a time, so two requests cannot
+        # both pass the balance and already-applied checks below.
+        type(partner_profile).objects.select_for_update().get(pk=partner_profile.pk)
+
         # Idempotency guard
         ref = idempotency_key or f"CREDIT-{subscription.id}-{uuid.uuid4().hex[:8]}"
         if CommissionLedger.objects.filter(reference=ref).exists():
-            return
+            return False
 
         # Check existing credit for this sub (prevent double-apply)
         if CommissionLedger.objects.filter(
@@ -205,6 +212,7 @@ class CommissionService:
             "Credits %.2f NGN applied by partner %s to subscription %s",
             amount, partner_profile.id, subscription.id,
         )
+        return True
 
     # ── Celery: confirm pending entries ───────────────────────────────────────
 
