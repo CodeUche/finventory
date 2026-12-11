@@ -5,10 +5,11 @@ Complete the GL account mapping of businesses that strict GL mode would refuse.
     python manage.py backfill_gl_mapping --apply
     python manage.py backfill_gl_mapping --org <uuid> --apply
 
-Only the standard chart's own accounts are used (see
-AccountMappingService.complete_from_seeded_chart); an account the business chose
-is never replaced. A business with no accounts at all gets the standard chart
-first. Whatever is still missing is listed for the business to choose itself.
+Only a mapping nobody has worked on (none, or no role set) is filled, and only
+with the standard chart's own accounts (see
+AccountMappingService.complete_from_seeded_chart). A business with no accounts at
+all gets the standard chart first. Whatever is still missing is listed for the
+business to choose itself.
 
 Run it with the database owner role (the one migrations use): the restricted
 application role cannot list businesses.

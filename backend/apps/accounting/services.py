@@ -97,7 +97,7 @@ def check_strict_gl_mode(organisation):
         from .serializers import MAPPING_ROLE_LABELS
         names = ', '.join(MAPPING_ROLE_LABELS.get(r, r) for r in missing)
         raise ValueError(
-            f"This cannot be saved yet because these accounts are not mapped: {names}. "
+            f"Strict GL mode is on, so this cannot be saved until these accounts are mapped: {names}. "
             "Go to Settings > GL Mapping and choose an account for each."
         )
 
@@ -201,13 +201,14 @@ class AccountMappingService:
 
     @classmethod
     def complete_from_seeded_chart(cls, organisation) -> 'AccountMapping | None':
-        """Fill empty roles with the standard chart's own account, and only that.
+        """Set up a mapping nobody has worked on yet from the standard chart's own accounts.
+
+        A mapping with any role already set is the business's own and is left exactly
+        as it is: a role they cleared stays cleared, and strict mode names it.
 
         An account qualifies when it sits on the standard code with the standard
-        type AND is a system account or still carries the standard name. A mapping
-        that has never had any role set is filled for every role; one the business
-        has worked on only gets the roles strict GL mode cannot run without.
-        Never replaces an account that is already set. Safe to run repeatedly.
+        type AND is a system account or still carries the standard name. Safe to run
+        repeatedly.
         Returns the mapping, or None when there is none and nothing to put in one.
         """
         from .foundation_accounts import FOUNDATION_ACCOUNTS
@@ -218,8 +219,8 @@ class AccountMappingService:
             specs.setdefault(f.role, (f.code, f.name, f.account_type))
 
         mapping = AccountMapping.objects.filter(organisation=organisation).first()
-        untouched = mapping is None or all(getattr(mapping, f'{r}_id') is None for r in specs)
-        roles = specs if untouched else STRICT_GL_REQUIRED_ROLES
+        if mapping is not None and any(getattr(mapping, f'{r}_id') is not None for r in specs):
+            return mapping
 
         accounts = {
             a.code: a for a in Account.objects.filter(
@@ -228,10 +229,7 @@ class AccountMappingService:
             )
         }
         found = {}
-        for role in roles:
-            if mapping is not None and getattr(mapping, f'{role}_id') is not None:
-                continue
-            code, name, kind = specs[role]
+        for role, (code, name, kind) in specs.items():
             acct = accounts.get(code)
             if acct is None or acct.account_type != kind:
                 continue
@@ -241,11 +239,9 @@ class AccountMappingService:
             return mapping
         if mapping is None:
             mapping, _ = AccountMapping.objects.get_or_create(organisation=organisation)
-        changed = [r for r in found if getattr(mapping, f'{r}_id') is None]
-        for role in changed:
-            setattr(mapping, role, found[role])
-        if changed:
-            mapping.save()
+        for role, acct in found.items():
+            setattr(mapping, role, acct)
+        mapping.save()
         return mapping
 
     @classmethod

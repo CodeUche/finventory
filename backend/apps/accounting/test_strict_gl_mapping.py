@@ -47,22 +47,28 @@ def test_business_with_no_mapping_is_completed_from_its_chart(org):
         assert m.vat_output_account.code == "2100"
 
 
-def test_renamed_system_account_still_counts_and_own_choice_is_kept(org):
+def test_renamed_system_account_still_counts(org):
     with organisation_context(org.id):
+        _mapping(org).delete()
         Account.objects.filter(organisation=org, code="1002").update(name="GTBank current")
+        check_strict_gl_mode(org)
+        assert _mapping(org).bank_account.name == "GTBank current"
+
+
+def test_a_mapping_the_business_has_worked_on_is_left_alone(org):
+    with organisation_context(org.id):
         own = Account.objects.create(organisation=org, code="4500", name="My takings",
                                      account_type="revenue", account_group="revenue",
                                      normal_balance="credit")
         m = _mapping(org)
         m.revenue_account = own
         m.bank_account = None
-        m.vat_output_account = None      # cleared on purpose, not required
         m.save()
-        check_strict_gl_mode(org)
+        with pytest.raises(ValueError, match="Bank"):
+            check_strict_gl_mode(org)
         m.refresh_from_db()
         assert m.revenue_account_id == own.id
-        assert m.bank_account.name == "GTBank current"
-        assert m.vat_output_account_id is None
+        assert m.bank_account_id is None
 
 
 def test_never_guesses_and_names_what_is_missing(org):
