@@ -100,6 +100,8 @@ class ProductViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.Model
 
     GET /inventory/products/low-stock/ — products below reorder level
     """
+
+    idempotent_actions = ("create", "set_opening_balance")
     unique_error_message = "A product with that SKU already exists in your organisation."
 
     queryset = Product.objects.select_related("category", "tax_class")
@@ -742,6 +744,8 @@ class ProductViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.Model
 
 
 class BatchViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     queryset = Batch.objects.select_related("product", "warehouse")
     serializer_class = BatchSerializer
     permission_classes = [IsAuthenticated, IsStaff, _ModAccess_inventory]
@@ -1053,6 +1057,8 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
     Create-only for adjustments; history is read-only.
     """
+
+    idempotent_actions = ("create", "adjust", "transfer")
 
     queryset = StockMovement.objects.select_related("product", "warehouse", "batch")
     serializer_class = StockMovementSerializer

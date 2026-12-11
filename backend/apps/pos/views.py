@@ -26,6 +26,8 @@ class RestaurantTableViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class POSOrderViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "add_items", "split_bill", "finalize")
+
     serializer_class = POSOrderSerializer
     permission_classes = [IsAuthenticated, IsStaff]
     filterset_fields = ["status", "order_type", "table"]

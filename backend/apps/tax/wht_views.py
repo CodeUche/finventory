@@ -188,6 +188,8 @@ class WHTRemittanceSerializer(serializers.ModelSerializer):
 
 
 class WHTDeductionViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
+    idempotent_actions = ("remit",)
+
     serializer_class = WHTDeductionSerializer
     permission_classes = _PERMS
     queryset = WHTDeduction.objects.all()

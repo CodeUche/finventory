@@ -57,6 +57,8 @@ from .services import (
 
 
 class EmployeeViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     export_filename = 'employees'
     export_fields = [
         ('Employee ID', 'employee_id'),
@@ -367,6 +369,8 @@ class EmployeeDocumentViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class EmployeePenaltyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     serializer_class = EmployeePenaltySerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -392,6 +396,8 @@ class EmployeePenaltyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class EmployeeLoanViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     serializer_class = EmployeeLoanSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -506,6 +512,8 @@ class EmployeeLoanViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class BonusViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     serializer_class = BonusSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -604,6 +612,8 @@ class AttendanceViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "mark_paid")
+
     serializer_class = PayrollRunSerializer
     permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
@@ -2244,6 +2254,8 @@ class CompensationRecordViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 class PayrollAdjustmentViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """GET/POST /payroll/adjustments/ — arrears and back-pay."""
+
+    idempotent_actions = ("create",)
     serializer_class = PayrollAdjustmentSerializer
     permission_classes = [IsAuthenticated, IsOwnerOrAdmin, _HRAccess]
 
@@ -2700,6 +2712,8 @@ class EmployeeBenefitViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class AdvanceRequestViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     serializer_class = AdvanceRequestSerializer
     # _HRAccess: every advance names an employee and their accrued pay. Without
     # the tick check, a staff member refused the staff list could still read

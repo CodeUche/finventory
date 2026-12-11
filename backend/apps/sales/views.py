@@ -200,6 +200,8 @@ class InvoiceFilter(django_filters.FilterSet):
 
 
 class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("fulfill", "confirm_proforma")
+
     export_filename = 'invoices'
     export_fields = [
         ('Invoice #', 'invoice_number'),
@@ -1459,6 +1461,8 @@ class SaleReturnViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
 
 class RecurringInvoiceViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """Manage recurring invoice templates."""
+
+    idempotent_actions = ("create", "generate_now")
 
     serializer_class = RecurringInvoiceSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanRecurring, _ModAccess_recurring]

@@ -23,6 +23,8 @@ from .services import BudgetService
 
 
 class BudgetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "add_line")
+
     serializer_class = BudgetSerializer
     permission_classes = [IsAuthenticated, IsManagerOrSuperuser, _PlanBudget, _ModAccess_budgets]
 

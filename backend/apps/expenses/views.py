@@ -90,6 +90,8 @@ class ExpenseCategoryViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewse
 
 
 class ExpenseViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     export_filename = 'expenses'
     export_fields = [
         ('Date', 'expense_date'),
