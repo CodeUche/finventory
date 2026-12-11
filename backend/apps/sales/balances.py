@@ -18,6 +18,12 @@ ZERO = Decimal("0")
 OPEN_STATUSES = ("confirmed", "credit", "partially_paid", "overdue", "returned")
 
 
+def live_payments(invoice):
+    """The invoice's payment rows without bounced cheques. A bounced cheque is two rows, the
+    cheque and its reversal: no money came in and none was refunded, so both are left out."""
+    return invoice.payments.exclude(cheque_status="bounced")
+
+
 def returns_credit(invoice) -> Decimal:
     """What returns took off the customer's debt: the returned value, less what was paid
     back in cash or bank and what went to store credit."""

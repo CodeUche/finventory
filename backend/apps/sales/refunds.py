@@ -157,15 +157,17 @@ def tax_withheld(invoice) -> Decimal:
 def money_received(invoice) -> Decimal:
     """CASH the business is holding on this invoice: what really arrived (a payment less any tax the
     customer withheld) minus refunds already given back. A refund can never exceed this."""
-    pos = invoice.payments.filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or ZERO
-    neg = invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or ZERO
+    from .balances import live_payments
+    pos = live_payments(invoice).filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or ZERO
+    neg = live_payments(invoice).filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or ZERO
     return max(Decimal(str(pos)) - tax_withheld(invoice) + Decimal(str(neg)), ZERO)
 
 
 def held_by_method(invoice) -> dict:
     """Cash held per payment method (net of tax withheld)."""
+    from .balances import live_payments
     out = {}
-    for p in invoice.payments.all():
+    for p in live_payments(invoice):
         value = p.cash_received if Decimal(str(p.amount)) > 0 else Decimal(str(p.amount))
         out[p.method] = out.get(p.method, ZERO) + value
     return out

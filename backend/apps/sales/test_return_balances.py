@@ -16,9 +16,11 @@ from apps.core.rls_testing import as_app_role
 from apps.payments.providers import PaymentProviderError
 from apps.payments.services import PaymentService
 from apps.reports.services import ReportService
-from apps.sales.models import Invoice, SaleReturn
+from apps.sales import refunds
+from apps.sales.models import Invoice, SalePayment, SaleReturn
 from apps.sales.test_new_sale_and_invoice import URL
 from apps.sales.test_sales_ledger import D, LedgerBase
+from apps.sales.test_wpd_cash_handling import CHQ_URL
 
 
 class ReturnBalanceBase(LedgerBase):
@@ -193,3 +195,53 @@ class RepairReturnBalancesTests(ReturnBalanceBase):
         self.run_command("--apply")
         inv.refresh_from_db()
         self.assertEqual((inv.amount_due, inv.status), (D("0"), "paid"))
+
+
+class BouncedChequeIsNotMoneyPaidBackTests(ReturnBalanceBase):
+    """A bounced cheque is reversed by a negative payment row. That row is not a refund: counting
+    it as one cut what a return or void gave back of the money that really arrived."""
+
+    def pay_cheque_and_bounce(self, inv, amount, **extra):
+        res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": amount, "method": "cheque", **extra}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        cheque = inv.payments.get(method="cheque", amount__gt=0, cheque_status="undeposited")
+        res = self.api.post(f"{CHQ_URL}{cheque.id}/bounce/", {"reason": "no funds"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        inv.refresh_from_db()
+
+    def paid_back(self, inv):
+        return -sum(p.amount for p in inv.payments.exclude(cheque_status="bounced").filter(amount__lt=0))
+
+    def test_return_for_cash_gives_back_the_cash_that_was_paid(self):
+        inv = self.book("cash", "500")
+        self.pay_cheque_and_bounce(inv, "575.00")
+        self.give_back(inv, 2, refund_method="cash")
+        self.assertEqual(self.paid_back(inv), D("500"))
+        self.assert_agrees(inv, "0", "returned")
+        self.assert_subledgers_ar()
+
+    def test_return_as_store_credit_keeps_the_cash_that_was_paid(self):
+        inv = self.book("cash", "500")
+        self.pay_cheque_and_bounce(inv, "575.00")
+        self.give_back(inv, 2, refund_method="store_credit")
+        self.assertEqual(SaleReturn.objects.get(invoice=inv).store_credit_amount, D("500"))
+
+    def test_tax_on_the_bounced_cheque_is_not_held_back_either(self):
+        inv = self.book("cash", "500")
+        self.pay_cheque_and_bounce(inv, "575.00", wht_rate_percent="5", wht_amount="25.00")
+        self.give_back(inv, 2, refund_method="cash")
+        self.assertEqual(self.paid_back(inv), D("500"))
+
+    def test_void_gives_back_a_good_cheque_in_full_beside_a_bounced_one(self):
+        inv = self.book()
+        res = self.api.post(f"{URL}{inv.id}/pay/", {"amount": "300.00", "method": "cheque"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        good = inv.payments.get()
+        SalePayment.objects.filter(pk=good.pk).update(cheque_status="deposited")
+        self.pay_cheque_and_bounce(inv, "575.00", wht_rate_percent="5", wht_amount="25.00")
+        self.assertEqual(refunds.money_received(inv), D("300"))
+        self.assertEqual(refunds.held_by_method(inv), {"cheque": D("300")})
+
+    def assert_subledgers_ar(self):
+        self.customer.refresh_from_db()
+        self.assertEqual(self.gl("ar"), self.customer.outstanding_balance)

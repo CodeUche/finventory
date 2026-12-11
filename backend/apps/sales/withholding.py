@@ -227,7 +227,7 @@ def withholding_summary(invoice):
     money must never exceed `cash`."""
     from .models import SalePayment
     gross = wht = Z
-    for p in SalePayment.objects.filter(invoice=invoice, amount__gt=0):
+    for p in SalePayment.objects.filter(invoice=invoice, amount__gt=0).exclude(cheque_status="bounced"):
         gross += Decimal(str(p.amount))
         wht += Decimal(str(p.wht_amount or 0))
     return {"gross": gross, "wht": wht, "cash": gross - wht}

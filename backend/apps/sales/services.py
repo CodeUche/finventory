@@ -1327,10 +1327,11 @@ class SaleService:
         # a manager to confirm the provider paid it.
         payout_rows = []
         remaining = owed_back
-        taken = sorted(invoice.payments.filter(amount__gt=0), key=lambda pay: pay.method != "cash")
+        from .balances import live_payments
+        taken = sorted(live_payments(invoice).filter(amount__gt=0), key=lambda pay: pay.method != "cash")
         # money already given back by a part-refund: it must not be paid out a second time
         already_back = {}
-        for neg in invoice.payments.filter(amount__lt=0):
+        for neg in live_payments(invoice).filter(amount__lt=0):
             already_back[neg.method] = already_back.get(neg.method, Decimal("0")) - Decimal(str(neg.amount))
         for p in taken:
             cash_in = p.cash_received          # never hand back tax the customer withheld
@@ -1585,7 +1586,8 @@ class SaleService:
             refund_method = "cash" if original == Invoice.PaymentMethod.CASH else "bank"
         if refund_method == "account":
             return Decimal("0"), None
-        refunded = -(invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or Decimal("0"))
+        from .balances import live_payments
+        refunded = -(live_payments(invoice).filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or Decimal("0"))
         from .refunds import tax_withheld
         paid_net = max(Decimal(str(invoice.amount_paid or 0)) - Decimal(str(refunded)) - tax_withheld(invoice),
                        Decimal("0"))
@@ -1784,7 +1786,9 @@ class SaleService:
         refundable_cash = total_refund - credit_share
         sc_extra = Decimal("0")
         if refund_method == "store_credit":
-            refunded_before = -(invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or Decimal("0"))
+            from .balances import live_payments
+            refunded_before = -(live_payments(invoice).filter(amount__lt=0).aggregate(t=Sum("amount"))["t"]
+                                or Decimal("0"))
             paid_net = max(Decimal(str(invoice.amount_paid or 0)) - Decimal(str(refunded_before))
                            - _refunds.tax_withheld(invoice), Decimal("0"))
             sc_extra = min(refundable_cash, paid_net)
