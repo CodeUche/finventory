@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -187,7 +188,18 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             'notes': d.get('notes', ''),
             'status': d.get('status', 'draft'),
         }
-        bill = BillService.create_bill(bill_data, items_data, org, request.user)
+        # A bill entered as approved is approved by whoever entered it, so the Approve button's
+        # rule applies: when someone else can approve, they must.
+        wants_approval = bill_data['status'] == Bill.APPROVED
+        if wants_approval:
+            bill_data['status'] = Bill.RECEIVED
+        try:
+            with transaction.atomic():
+                bill = BillService.create_bill(bill_data, items_data, org, request.user)
+                if wants_approval:
+                    bill = BillService.approve_bill(bill, request.user)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             from apps.core.models import AuditLog
@@ -229,7 +241,32 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Any other status change skipped what it stands for: draft -> received never booked the
+        # bill, and received -> draft made a booked bill editable as if it were not in the books.
+        # Back to draft stays possible while nothing has reached the ledger.
+        unbooked_back_to_draft = (
+            new_status == Bill.DRAFT and bill.status == Bill.RECEIVED
+            and not BillService._ledger_entries(bill).exists()
+        )
+        if new_status and new_status != bill.status and not unbooked_back_to_draft:
+            return Response(
+                {"error": {"message": (
+                    "Change the status from the bill itself: edit it, or use Approve, Pay or Void.")}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         allowed = {'folder', 'status', 'notes', 'reference', 'issue_date', 'due_date', 'tax_amount', 'vat_treatment', 'vat_not_claimable_reason'}
+        if bill.status != Bill.DRAFT:
+            # Booked already: the VAT, the date and the VAT treatment are in its journal.
+            allowed = {'folder', 'status', 'notes', 'reference', 'due_date'}
+            money = sorted(set(request.data) & {'issue_date', 'tax_amount', 'vat_treatment', 'vat_not_claimable_reason'})
+            if money:
+                return Response(
+                    {"error": {"message": (
+                        f"This bill is already in your books, so {', '.join(money)} can't be changed. "
+                        "Void it and record it again with the right figures.")}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         data = {k: v for k, v in request.data.items() if k in allowed}
         if 'vat_treatment' in data and data['vat_treatment'] not in ('standard', 'zero_rated', 'exempt'):
             return Response({'error': 'vat_treatment must be standard, zero_rated or exempt.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -246,8 +283,29 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
                 data['folder'] = None
         for field, value in data.items():
             setattr(bill, field, value)
+        if 'tax_amount' in data:
+            # The total is the lines plus the VAT; changing one without the other broke the bill.
+            try:
+                bill.tax_amount = Decimal(str(data['tax_amount']))
+            except Exception:
+                return Response({'error': 'Enter the VAT as a number.'}, status=status.HTTP_400_BAD_REQUEST)
+            if bill.tax_amount < 0:
+                return Response({'error': 'The VAT cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+            bill.total_amount = (bill.subtotal or Decimal('0')) + bill.tax_amount
+            bill.amount_due = max(Decimal('0'), bill.total_amount - (bill.amount_paid or Decimal('0')))
         bill.save()
         return Response(BillSerializer(bill).data)
+
+    def destroy(self, request, *args, **kwargs):
+        """Only a draft can be deleted: anything else is in the books (or paid), and deleting it
+        left its journal and stock behind with no bill. Void it instead."""
+        bill = self.get_object()
+        if bill.status != Bill.DRAFT or bill.payments.exists():
+            return Response(
+                {"error": "Only a draft bill can be deleted. Void this bill instead."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
         """PUT / full edit — requires complete CreateBillSerializer payload including items."""
@@ -321,9 +379,21 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             'vat_treatment': d.get('vat_treatment', bill.vat_treatment),
             'vat_not_claimable_reason': d.get('vat_not_claimable_reason', bill.vat_not_claimable_reason),
             'notes': d.get('notes', ''),
-            'status': d.get('status', bill.status),
+            # The serializer fills in "draft" when nothing was sent: that is not a request to go back.
+            'status': d['status'] if 'status' in request.data else bill.status,
         }
-        bill = BillService.update_bill(bill, bill_data, items_data, org)
+        wants_approval = bill_data['status'] == Bill.APPROVED and bill.status != Bill.APPROVED
+        if wants_approval:
+            # Approving goes through the same rule as the Approve button (someone else approves
+            # when someone else can); the edit itself books the bill first if it was a draft.
+            bill_data['status'] = Bill.RECEIVED if bill.status == Bill.DRAFT else bill.status
+        try:
+            with transaction.atomic():
+                bill = BillService.update_bill(bill, bill_data, items_data, org)
+                if wants_approval:
+                    bill = BillService.approve_bill(bill, request.user)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(BillSerializer(bill).data)
 
     @action(detail=True, methods=['post'])
@@ -463,8 +533,18 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
     def void(self, request, pk=None):
         bill = self.get_object()
         previous_status = bill.status
-        bill.status = Bill.VOIDED
-        bill.save()
+        # Voiding only changed the label: the payable, the input VAT, the stock and any fixed
+        # asset the bill booked all stayed in the books while every list left the bill out.
+        from apps.accounting.exceptions import PeriodLockedError
+        try:
+            bill, reversed_on = BillService.void_bill(bill, request.user)
+        except (ValueError, PeriodLockedError) as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if reversed_on:
+            message = (f"Bill voided. Its entries were reversed on {reversed_on:%d %b %Y}; "
+                       "the month it was first recorded in is left as it was.")
+        else:
+            message = "Bill voided. It had not reached the ledger, so there was nothing to reverse."
 
         try:
             from apps.core.models import AuditLog
@@ -481,4 +561,4 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
         except Exception:
             pass
 
-        return Response(BillSerializer(bill).data)
+        return Response({**BillSerializer(bill).data, "message": message})
