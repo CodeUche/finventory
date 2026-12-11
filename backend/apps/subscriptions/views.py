@@ -214,11 +214,24 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
         """GET /api/v1/subscriptions/current/ — Current subscription status.
 
         The app asks this for every member. Only an owner or admin gets the billing
-        record; anyone else in the business gets a plain "not for you" with no data.
+        record. Anyone else in the business gets just what the screens need to apply
+        the plan: its name, its gated features and whether it has run out. No price,
+        dates, ids or payment details.
         """
         if not (request.user.is_superuser
                 or has_minimum_role(request.user, request.organisation, "admin")):
-            return Response({"restricted": True})
+            sub = self.get_object()
+            plan = sub.plan if sub else None
+            features = (plan.features or {}) if plan else {}
+            return Response({
+                "restricted": True,
+                "is_expired": bool(sub) and not sub.is_active,
+                # Named keys only: the features dict also holds commercial terms.
+                "plan": {
+                    "name": plan.name,
+                    "features": {k: features[k] for k in ("modules", "tax_engine") if k in features},
+                } if plan else None,
+            })
         sub = self.get_object()
         if not sub:
             return Response({"detail": "No active subscription."}, status=404)

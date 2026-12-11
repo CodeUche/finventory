@@ -1,5 +1,8 @@
 """Staff ask for the current plan on every sign-in: no error, and no billing data either."""
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.authentication.models import User
@@ -30,8 +33,26 @@ def test_staff_get_no_billing_data_and_no_error():
 
     res = _get(staff, org)
     assert res.status_code == 200
-    assert res.data == {"restricted": True}
-    assert "plan" in _get(owner, org).data
+    assert set(res.data) == {"restricted", "is_expired", "plan"}
+    assert res.data["restricted"] is True and res.data["is_expired"] is False
+    assert set(res.data["plan"]) == {"name", "features"}
+    assert set(res.data["plan"]["features"]) <= {"modules", "tax_engine"}
+    assert "modules" in res.data["plan"]["features"]
+    assert "price" in _get(owner, org).data["plan"]
+
+
+def test_staff_are_told_when_the_plan_has_run_out():
+    owner, staff = _user("o3@example.com"), _user("s3@example.com")
+    org = OrganisationService.create_organisation(name="Lapsed Ltd", owner=owner)
+    with organisation_context(org.id):
+        Membership.objects.create(user=staff, organisation=org, role="staff", is_active=True)
+        org.refresh_from_db()
+        sub = org.subscription
+        sub.status = "expired"
+        sub.current_period_end = timezone.now() - timedelta(days=1)
+        sub.save()
+
+    assert _get(staff, org).data["is_expired"] is True
 
 
 def test_someone_outside_the_business_is_still_refused():

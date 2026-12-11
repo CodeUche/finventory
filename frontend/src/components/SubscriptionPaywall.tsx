@@ -3,11 +3,14 @@ import { Lock, RefreshCw, CheckCircle, LayoutGrid } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { subscriptionApi, bypassNextGets } from '@/services/api'
 import { openExternal } from '@/lib/openExternal'
+import { useAuthStore } from '@/store/authStore'
 import { loadPaystackScript } from '@/lib/paystack'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 interface SubscriptionData {
+  /** Set for members without billing access: the server then sends no ids, prices or dates. */
+  restricted?: boolean
   is_trial: boolean
   is_expired: boolean
   plan: {
@@ -137,6 +140,23 @@ export default function SubscriptionPaywall({ subscription, onDismiss, onGoToBil
 
   const planName = subscription?.plan?.name ?? 'your plan'
   const isTrial = subscription?.is_trial
+
+  // Only an owner or admin can pay, so everyone else is told who to ask.
+  if (subscription?.restricted) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+        <div role="alertdialog" aria-labelledby="plan-expired-title"
+          className="w-full max-w-md mx-4 bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-8 text-center space-y-4">
+          <Lock size={28} className="mx-auto text-amber-400" />
+          <h2 id="plan-expired-title" className="text-xl font-bold text-white">Subscription Expired</h2>
+          <p className="text-slate-400 text-sm">
+            The {planName} plan for this business has expired. Ask the owner or an admin to renew it.
+          </p>
+          <button onClick={() => useAuthStore.getState().logout()} className="btn-secondary mx-auto">Sign out</button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
