@@ -47,6 +47,14 @@ def custom_exception_handler(exc, context):
     Returns structured error responses.
     Logs 5xx errors for monitoring.
     """
+    # A locked month or closed year is a refusal we wrote, not a server fault.
+    from apps.accounting.exceptions import PeriodLockedError
+    if isinstance(exc, PeriodLockedError):
+        return Response(
+            {"error": {"code": "period_locked", "message": str(exc), "detail": None}},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # Let DRF build the initial response
     response = exception_handler(exc, context)
 

@@ -119,7 +119,9 @@ class SaleService:
 
         if AccountingService.is_period_locked(organisation, issue_date, user=created_by):
             from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked. Unlock it before creating new transactions.")
+            raise PermissionDenied(
+                AccountingService.closed_year_message(organisation, issue_date)
+                or f"The period {issue_date.year}-{issue_date.month:02d} is locked. Unlock it before creating new transactions.")
 
         # Validate and normalise credit_applied
         credit_to_apply = Decimal("0")

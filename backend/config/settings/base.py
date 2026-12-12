@@ -234,6 +234,8 @@ MIDDLEWARE = [
     "apps.tenancy.middleware.TenantMiddleware",
     # White-label domain detection — attaches request.white_label for branded login
     "apps.tenancy.white_label_middleware.WhiteLabelMiddleware",
+    # Lets the period-lock guard see who is acting (time-limited posting grants).
+    "apps.accounting.period_guard.PeriodGuardMiddleware",
     # NOTE: PostHogMiddleware (server-side `api_request` per call) is intentionally
     # disabled — it fired one event on every authenticated API request, which is
     # far too noisy and costly (PostHog bills per event). Product analytics is

@@ -1074,9 +1074,10 @@ export default function SettingsPage() {
   const handleCloseYear = async () => {
     const year = new Date().getFullYear()
     const ok = await confirmDialog(
-      `Close the ${year} financial year? This posts a closing entry that zeroes the ` +
-      `Profit & Loss accounts and moves the net result to Retained Earnings. It can be ` +
-      `re-run safely if you post more ${year} transactions later.`,
+      `Close the ${year} financial year? This posts a closing entry that moves the year's ` +
+      `profit or loss to Retained Earnings, then locks all of ${year}. Nothing new can be ` +
+      `dated in ${year} afterwards. To correct something, the owner or an admin unlocks the ` +
+      `month with a reason, and you close the year again.`,
       { title: `Close year ${year}`, confirmText: 'Close year' },
     )
     if (!ok) return

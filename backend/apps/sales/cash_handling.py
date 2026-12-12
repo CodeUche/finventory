@@ -157,6 +157,8 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
     payment = SalePayment.objects.select_for_update(of=("self",)).select_related(
         "invoice", "bank_deposit").get(pk=payment.pk, organisation_id=payment.organisation_id)
     org = payment.organisation
+    AccountingService.assert_period_open(
+        org, bounce_date or timezone.localdate(), actor, ref=str(payment.id), source="cheque_bounce")
     if payment.method != "cheque" or payment.cheque_status not in ("undeposited", "deposited"):
         raise ValueError("Only a cheque that has not bounced already can be marked as bounced.")
     invoice = Invoice.objects.select_for_update().get(pk=payment.invoice_id)
