@@ -245,3 +245,33 @@ class BouncedChequeIsNotMoneyPaidBackTests(ReturnBalanceBase):
     def assert_subledgers_ar(self):
         self.customer.refresh_from_db()
         self.assertEqual(self.gl("ar"), self.customer.outstanding_balance)
+
+
+class ReturnsLineOnInvoiceTests(ReturnBalanceBase):
+    """After a return the invoice screen/PDF/email show Total, Returns, Paid, Amount due
+    and they add up."""
+
+    def test_returns_amount_makes_total_returns_paid_and_due_add_up(self):
+        inv = self.book("credit", "300")
+        before = self.api.get(f"{URL}{inv.id}/").data
+        self.assertEqual(D(before["returns_amount"]), D("0"))
+        self.give_back(inv)
+        data = self.api.get(f"{URL}{inv.id}/").data
+        self.assertEqual(D(data["returns_amount"]), D("537.50"))
+        self.assertEqual(D(data["total_amount"]) - D(data["returns_amount"]) - D(data["amount_paid"]),
+                         D(data["amount_due"]))  # 1075 - 537.50 - 300 = 237.50
+
+    def test_list_carries_returns_amount_without_a_query_per_invoice(self):
+        inv = self.book()
+        self.give_back(inv)
+        rows = self.api.get(URL).data
+        rows = rows["results"] if isinstance(rows, dict) else rows
+        by_id = {r["id"]: r for r in rows}
+        self.assertEqual(D(by_id[str(inv.id)]["returns_amount"]), D("537.50"))
+
+    def test_cash_refunded_return_shows_no_returns_line(self):
+        inv = self.book("cash", "1075")
+        self.give_back(inv, 2, refund_method="cash")
+        data = self.api.get(f"{URL}{inv.id}/").data
+        self.assertEqual(D(data["returns_amount"]), D("0"))
+        self.assertEqual(D(data["amount_due"]), D("0"))

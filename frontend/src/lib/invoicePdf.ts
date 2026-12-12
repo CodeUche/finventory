@@ -199,6 +199,8 @@ export async function buildInvoicePDF(
   const creditApplied  = parseFloat((inv as any).credit_applied ?? '0')
   const amtPaidNum     = parseFloat(inv.amount_paid ?? '0')
   const amtDue         = parseFloat(inv.amount_due ?? '0')
+  // What returns took off the debt: shown so Total, Returns, Paid and Balance due add up
+  const returnsNum     = parseFloat(inv.returns_amount ?? '0') || 0
 
   const firstPaymentNotes = inv.payments?.[0]?.notes ?? ''
   const tenderedMatch = firstPaymentNotes.match(/Tendered:\s*([\d.]+)/)
@@ -222,10 +224,12 @@ export async function buildInvoicePDF(
   })
   if (delivery.vatOnTop > 0) totalRows.push({ label: 'VAT on delivery', value: pdfMoney(delivery.vatOnTop) })
   if (vat.includedInItems > 0.004) totalRows.push({ label: 'VAT included in total', value: pdfMoney(vat.includedInItems), color: MUTED })
-  if (discountNum > 0 || adjustmentNum !== 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
+  if (discountNum > 0 || adjustmentNum !== 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0 || returnsNum > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)
     totalRows.push({ label: 'Store Credit Applied', value: `- ${pdfMoney(creditApplied)}`, color: COLORS.GREEN })
+  if (returnsNum > 0)
+    totalRows.push({ label: 'Returns', value: `- ${pdfMoney(returnsNum)}`, color: COLORS.AMBER })
   if (amtPaidNum > 0) {
     totalRows.push({ label: 'Amount Tendered', value: pdfMoney(tenderedNum), color: COLORS.GREEN })
     if (changeNum > 0) totalRows.push({ label: 'Change Given', value: pdfMoney(changeNum), color: COLORS.GREEN })

@@ -277,7 +277,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
         from django.db.models import Prefetch
         from .models import RefundRequest
         return Invoice.objects.filter(organisation=org).select_related("customer", "warehouse").prefetch_related(
-            "items__product", "payments", "refund_payouts",
+            "items__product", "payments", "refund_payouts", "returns",
             Prefetch(
                 "refund_requests",
                 queryset=RefundRequest.objects.filter(
@@ -966,6 +966,13 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 f"<p style='margin:4px 0'>{_esc(label)}: <strong>{amount:,.2f}</strong></p>"
                 for label, amount in _email_summary_rows(invoice)
             )
+            # After a return: Total, Returns, Paid and Balance Due must add up
+            from . import balances as _balances
+            returns_amt = _balances.returns_credit(invoice)
+            returns_html = (
+                f"<p style='margin:4px 0'>Returns: <strong>-{returns_amt:,.2f}</strong></p>"
+                if returns_amt > 0 else ""
+            )
             html = f"""
 <html><body style='font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto'>
   <div style='background:#f97316;padding:20px;text-align:center'>
@@ -986,6 +993,7 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
     </table>
     <div style='text-align:right;margin-top:12px'>
       {summary_html}
+      {returns_html}
       <p style='margin:4px 0'>Paid: <strong style='color:green'>{_esc(str(invoice.amount_paid))}</strong></p>
       <p style='margin:4px 0;font-size:18px'>Balance Due: <strong style='color:{"red" if float(invoice.amount_due) > 0 else "green"}'>{_esc(str(invoice.amount_due))}</strong></p>
     </div>

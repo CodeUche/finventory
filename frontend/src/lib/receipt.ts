@@ -87,6 +87,8 @@ export interface ReceiptData {
   /** VAT charged on the delivery charge. `tax` still holds ALL the VAT; this part is printed as "VAT on delivery". */
   deliveryTax?: number | string
   total: number | string
+  /** What returns took off the customer's debt after the sale. Printed under the total so Total, Returns, Paid and Due add up. */
+  returns?: number | string
   payments?: ReceiptPayment[]
   amountTendered?: number | string
   change?: number | string
@@ -395,7 +397,10 @@ const totalsBlock = (d: ReceiptData, totalLabel = 'TOTAL') => `
   </table>`
 
 const paymentsBlock = (d: ReceiptData) => {
-  const rows = (d.payments ?? []).map((p) => `
+  // After a return, the Returns line sits between the total and what was paid, so they add up to the amount due
+  const returnsRow = kobo(d.returns) > 0
+    ? `<tr><td>Returns</td><td class="amt">-${money(kobo(d.returns) / 100)}</td></tr>` : ''
+  const rows = returnsRow + (d.payments ?? []).map((p) => `
     <tr><td>${escape(TENDER_LABEL[p.method] ?? p.method)}</td>
         <td class="amt">${money(p.amount)}</td></tr>`).join('')
   const tendered = Number(d.amountTendered || 0) ? `

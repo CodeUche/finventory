@@ -269,6 +269,8 @@ export interface Invoice {
   credit_applied: string
   amount_paid: string
   amount_due: string
+  /** What returns took off the debt: Total - Returns - Paid (- store credit) = Amount due. */
+  returns_amount?: string
   notes: string
   sold_by?: string
   items: SaleItem[]

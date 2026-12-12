@@ -241,6 +241,7 @@ export default function SalesPage() {
       discount: inv.discount_amount,
       adjustment: inv.adjustment_amount,
       total: inv.total_amount,
+      returns: inv.returns_amount,
       payments: (inv.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
       firsIrn: inv.firs_irn,
       qrCodeBase64: inv.firs_qr_code,
@@ -1054,6 +1055,12 @@ export default function SalesPage() {
                   <span className="text-slate-400">Total</span>
                   <span className="font-semibold text-white">{formatCurrency(inv?.total_amount ?? 0)}</span>
                 </div>
+                {parseFloat(inv?.returns_amount ?? '0') > 0 && (
+                  <div className="flex justify-between text-sm" data-testid="panel-returns">
+                    <span className="text-slate-400">Returns</span>
+                    <span className="text-amber-400">-{formatCurrency(inv?.returns_amount ?? 0)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-400">Paid</span>
                   <span className="text-green-400">{formatCurrency(inv?.amount_paid ?? 0)}</span>

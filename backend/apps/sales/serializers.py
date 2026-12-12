@@ -161,6 +161,15 @@ class InvoiceSerializer(serializers.ModelSerializer):
     pending_refund_request = serializers.SerializerMethodField()
     refund_payouts = serializers.SerializerMethodField()
     refund_status = serializers.SerializerMethodField()
+    # What returns took off the debt, so Total - Returns - Paid = Amount due adds up on screen
+    returns_amount = serializers.SerializerMethodField()
+
+    def get_returns_amount(self, obj):
+        from . import balances
+        cached = getattr(obj, "_prefetched_objects_cache", {}).get("returns")
+        if cached is not None and len(cached) == 0:
+            return "0.0000"  # no returns: no query per invoice in a list
+        return f"{balances.returns_credit(obj):.4f}"
 
     def _open_requests(self, obj):
         cached = getattr(obj, "open_refund_requests", None)
@@ -204,7 +213,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "credit_applied", "amount_paid", "amount_due", "notes", "sold_by",
             "is_deferred", "fulfilled_at",
             "items", "payments", "created_at",
-            "pending_refund_request", "refund_payouts", "refund_status",
+            "pending_refund_request", "refund_payouts", "refund_status", "returns_amount",
             # ── FIRS e-invoicing fields ───────────────────────────────────────────
             # All fields are read-only from the API consumer's perspective;
             # they are written only by EInvoicingService / webhook callbacks.
