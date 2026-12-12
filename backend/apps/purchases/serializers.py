@@ -7,6 +7,26 @@ from apps.core.validators import validate_file_upload
 from .models import PurchaseOrder, PurchaseOrderItem
 
 
+def price_line(attrs, tax_rate):
+    """Fill discount, VAT and total on one order line at `tax_rate`. A product
+    marked tax-inclusive means unit_cost already contains the tax."""
+    gross = attrs["quantity_ordered"] * attrs["unit_cost"]
+    discount_pct = attrs.get("discount_percent") or Decimal("0")
+    discount_amount = (gross * discount_pct / Decimal("100")).quantize(Decimal("0.01"))
+    after_discount = gross - discount_amount
+    product = attrs.get("product")
+    if product is not None and product.tax_type == product.TaxType.INCLUSIVE and tax_rate > 0:
+        tax_amount = (after_discount * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.01"))
+        line_total = after_discount
+    else:
+        tax_amount = (after_discount * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
+        line_total = after_discount + tax_amount
+    attrs["discount_amount"] = discount_amount
+    attrs["tax_rate"] = tax_rate
+    attrs["tax_amount"] = tax_amount
+    attrs["line_total"] = line_total
+
+
 class PurchaseOrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     is_fully_received = serializers.BooleanField(read_only=True)
@@ -23,30 +43,15 @@ class PurchaseOrderItemSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "quantity_received", "discount_amount", "tax_rate", "tax_amount", "line_total"]
 
     def validate(self, attrs):
-        gross = attrs["quantity_ordered"] * attrs["unit_cost"]
-        discount_pct = attrs.get("discount_percent") or Decimal("0")
-        discount_amount = (gross * discount_pct / Decimal("100")).quantize(Decimal("0.01"))
-        after_discount = gross - discount_amount
-
-        # Same VAT rule as sales: only taxable products with a tax class pick up
-        # VAT, and the same exclusive/inclusive split applies — a product
-        # marked tax-inclusive means unit_cost already contains the tax.
+        # Same VAT rule as sales (SaleService.default_tax_rate). The order's
+        # supplier is not known here; PurchaseOrderSerializer.validate zeroes
+        # the VAT when the supplier is known not to be VAT registered.
         product = attrs.get("product")
-        tax_rate = Decimal("0")
+        rate = Decimal("0")
         if product is not None:
             from apps.sales.services import SaleService
-            tax_rate = SaleService.default_tax_rate(product)
-        if product is not None and product.tax_type == product.TaxType.INCLUSIVE and tax_rate > 0:
-            tax_amount = (after_discount * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.01"))
-            line_total = after_discount
-        else:
-            tax_amount = (after_discount * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
-            line_total = after_discount + tax_amount
-
-        attrs["discount_amount"] = discount_amount
-        attrs["tax_rate"] = tax_rate
-        attrs["tax_amount"] = tax_amount
-        attrs["line_total"] = line_total
+            rate = SaleService.default_tax_rate(product)
+        price_line(attrs, rate)
         return attrs
 
 
@@ -95,6 +100,16 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             # Allow only PDF/image receipts; file size capped by validate_file_upload
             "receipt": {"validators": [validate_file_upload], "required": False},
         }
+
+    def validate(self, attrs):
+        # A supplier who is not VAT registered cannot charge VAT, so the order
+        # carries none (input VAT is only valid from a registered supplier; see
+        # apps.tax.input_vat). "Unknown" keeps the normal rule.
+        supplier = attrs.get("supplier")
+        if supplier is not None and supplier.vat_registered == "no":
+            for item in attrs.get("items") or []:
+                price_line(item, Decimal("0"))
+        return attrs
 
     def create(self, validated_data):
         items_data = validated_data.pop("items", [])

@@ -17,7 +17,7 @@ import { customerApi, inventoryApi, locationApi, salesApi, savedMessage, taxApi,
 import { printReceipt, formatReceiptTime } from '@/lib/receipt'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
-import { saleBreakdown, saleLine, roundMoney, deliveryFigures, productTaxRate, STANDARD_VAT_RATE, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, saleLine, roundMoney, deliveryFigures, productTaxRate, noClassRate, type SaleLineInput } from '@/lib/saleMath'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { useNotifications } from '@/contexts/NotificationsContext'
@@ -128,6 +128,7 @@ export default function NewSalePage() {
   // ── VAT classes ────────────────────────────────────────────────────────────
   // Rates are empty when the business does not charge VAT, matching the server.
   const chargesVat = organisation?.charges_vat !== false
+  const noClass = noClassRate(organisation?.country)
   const [taxClasses, setTaxClasses] = useState<TaxClass[]>([])
   useEffect(() => {
     if (!chargesVat) { setTaxClasses([]); return }
@@ -166,8 +167,8 @@ export default function NewSalePage() {
     if (!chargesVat || !l.vatOn) return 0
     if (l.manualRate !== '') return parseFloat(l.manualRate) || 0
     // Untouched line: the product's own rate. Ticked with no class: the standard rate.
-    if (l.product && l.product.is_taxable && l.taxClass === l.product.tax_class) return productTaxRate(l.product, taxRates)
-    return l.taxClass ? taxRates[l.taxClass] ?? 0 : STANDARD_VAT_RATE
+    if (l.product && l.product.is_taxable && l.taxClass === l.product.tax_class) return productTaxRate(l.product, taxRates, true, noClass)
+    return l.taxClass ? taxRates[l.taxClass] ?? 0 : noClass
   }
   const toSaleLine = (l: Line): SaleLineInput => ({
     unitPrice: parseFloat(stripCommas(l.price)) || 0,
@@ -472,7 +473,7 @@ export default function NewSalePage() {
             // product's own 0, so the standard rate is sent.
             tax_rate: !l.vatOn ? '0.00'
               : l.manualRate !== '' ? (parseFloat(l.manualRate) || 0).toFixed(2)
-              : l.taxClass ? null : STANDARD_VAT_RATE.toFixed(2),
+              : l.taxClass ? null : noClass.toFixed(2),
           } : {}),
         }
       }),

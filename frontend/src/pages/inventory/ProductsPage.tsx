@@ -1695,7 +1695,7 @@ This will permanently delete ${n} product${n !== 1 ? 's' : ''} from your catalog
                       value={form.tax_class}
                       onChange={upd('tax_class')}
                     >
-                      <option value="">Standard 7.5% (default)</option>
+                      <option value="">{organisation?.country === 'NG' ? 'Standard 7.5% (default)' : '— No VAT class —'}</option>
                       {taxClasses.map((tc) => (
                         <option key={tc.id} value={tc.id}>
                           {tc.name} ({parseFloat(tc.rate).toFixed(1)}%)

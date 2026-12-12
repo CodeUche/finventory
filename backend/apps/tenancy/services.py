@@ -205,7 +205,8 @@ class OrganisationService:
         try:
             from apps.tax.defaults import add_missing_vat_classes
             from apps.tax.models import TaxClass
-            add_missing_vat_classes(TaxClass, org.id)
+            if org.country == "NG":   # the 7.5 classes are the Nigerian rates
+                add_missing_vat_classes(TaxClass, org.id)
         except Exception as exc:
             logger.warning("Could not seed VAT classes for org %s: %s", org.id, exc)
 

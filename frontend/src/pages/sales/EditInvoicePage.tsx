@@ -4,7 +4,7 @@ import { ArrowLeft, Minus, Plus, Search, Trash2, User, AlertTriangle, Loader2, I
 import toast from 'react-hot-toast'
 import { customerApi, inventoryApi, salesApi, taxApi } from '@/services/api'
 import { formatCurrency, stripCommas } from '@/lib/utils'
-import { saleBreakdown, productTaxRate, roundMoney, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, productTaxRate, noClassRate, roundMoney, type SaleLineInput } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 import AmountInput from '@/components/AmountInput'
 import EditableTotal from '@/components/EditableTotal'
@@ -138,7 +138,7 @@ export default function EditInvoicePage() {
   const shippingNum = parseFloat(stripCommas(shippingAmount)) || 0
 
   const lineRate = (c: CartItem) =>
-    chargesVat ? c.billedRate ?? productTaxRate(c.product, taxRates) : 0
+    chargesVat ? c.billedRate ?? productTaxRate(c.product, taxRates, true, noClassRate(organisation?.country)) : 0
   const toSaleLine = (c: CartItem): SaleLineInput => ({
     unitPrice: c.unit_price, quantity: c.quantity, discountPercent: c.discount_percent,
     taxRate: lineRate(c), inclusive: c.product.tax_type === 'inclusive',

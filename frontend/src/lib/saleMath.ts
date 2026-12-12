@@ -235,6 +235,10 @@ export function saleTotals(lines: SaleLineInput[], shipping = 0, adjustment = 0,
 /** The rate for a taxable product with no VAT class (server: settings.STANDARD_VAT_RATE). */
 export const STANDARD_VAT_RATE = 7.5
 
+/** What a taxable product with no VAT class is charged: 7.5 for a Nigerian business, 0 elsewhere
+ *  (the server does the same). */
+export const noClassRate = (country?: string | null): number => (country === 'NG' ? STANDARD_VAT_RATE : 0)
+
 /** The VAT rate the server will apply to a product by default (SaleService.default_tax_rate):
  *  0 when the business does not charge VAT or the product is not taxable. Otherwise the rate the
  *  server sent with the product, or for a record without one, its class's rate, or 7.5 with no class. */
@@ -242,10 +246,11 @@ export function productTaxRate(
   product: { is_taxable?: boolean; tax_class?: string | null; vat_rate?: string },
   ratesByClass: Record<string, number>,
   chargesVat = true,
+  noClass = STANDARD_VAT_RATE,
 ): number {
   if (!chargesVat || !product.is_taxable) return 0
   if (product.vat_rate != null) return parseFloat(product.vat_rate) || 0
-  if (!product.tax_class) return STANDARD_VAT_RATE
+  if (!product.tax_class) return noClass
   return ratesByClass[product.tax_class] ?? 0
 }
 

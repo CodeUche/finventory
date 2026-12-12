@@ -1,5 +1,5 @@
 """
-Give every existing business the Standard, Zero-rated and Exempt VAT classes it
+Give every existing Nigerian business the Standard, Zero-rated and Exempt VAT classes it
 is missing. Additive only: a business's own classes are never changed.
 
 ``tax_taxclass`` is under row-level security, so each business is handled inside
@@ -16,7 +16,8 @@ def seed(apps, schema_editor):
     Organisation = apps.get_model("tenancy", "Organisation")
     TaxClass = apps.get_model("tax", "TaxClass")
     db = schema_editor.connection.alias
-    for org_id in list(Organisation._base_manager.using(db).values_list("id", flat=True)):
+    nigerian = Organisation._base_manager.using(db).filter(country="NG")
+    for org_id in list(nigerian.values_list("id", flat=True)):
         with organisation_context(org_id):
             add_missing_vat_classes(TaxClass, org_id)
 

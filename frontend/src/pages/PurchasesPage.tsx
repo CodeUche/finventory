@@ -17,10 +17,10 @@ import { FieldTooltip } from '@/components/FieldTooltip'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
 import ReceivedNotInvoicedPanel from '@/components/ReceivedNotInvoicedPanel'
-import { productTaxRate } from '@/lib/saleMath'
+import { noClassRate, productTaxRate } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 
-interface Supplier { id: string; name: string }
+interface Supplier { id: string; name: string; vat_registered?: 'yes' | 'no' | 'unknown' }
 interface Warehouse { id: string; name: string }
 interface POItem { product_id: string; quantity: string; unit_cost: string; discount_percent: string }
 
@@ -88,6 +88,7 @@ export default function PurchasesPage() {
   const [products, setProducts] = useState<Product[]>([])
   const [taxRates, setTaxRates] = useState<Record<string, number>>({})
   const chargesVat = useAuthStore((s) => s.organisation?.charges_vat) !== false
+  const country = useAuthStore((s) => s.organisation?.country)
   const [form, setForm] = useState({ ...BLANK })
   const [items, setItems] = useState<POItem[]>([])
   const [receiptFile, setReceiptFile] = useState<File | null>(null)
@@ -220,7 +221,9 @@ export default function PurchasesPage() {
   const itemVat = (item: POItem) => {
     const product = products.find((p) => p.id === item.product_id)
     if (!product) return 0
-    const rate = productTaxRate(product, taxRates, chargesVat)
+    // A supplier who is not VAT registered cannot charge VAT (the server does the same).
+    if (suppliers.find((s) => s.id === form.supplier)?.vat_registered === 'no') return 0
+    const rate = productTaxRate(product, taxRates, chargesVat, noClassRate(country))
     const gross = (parseFloat(item.quantity) || 0) * (parseFloat(stripCommas(item.unit_cost)) || 0)
     const afterDiscount = gross - (gross * (parseFloat(item.discount_percent) || 0)) / 100
     // A price that already contains VAT has it taken out, not added (as the server does).

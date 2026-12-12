@@ -471,12 +471,14 @@ class SaleService:
     def default_tax_rate(product) -> Decimal:
         """The VAT rate a product carries by default: 0 when the business does not
         charge VAT or the product is not taxable; otherwise its VAT class's rate
-        (0 for zero-rated and exempt), or the standard rate when it has no class."""
-        if not product.organisation.charges_vat or not product.is_taxable:
+        (0 for zero-rated and exempt), or, for a Nigerian business, the standard
+        rate when it has no class (other countries keep 0: 7.5 is the Nigerian rate)."""
+        org = product.organisation
+        if not org.charges_vat or not product.is_taxable:
             return Decimal("0")
         if product.tax_class:
             return class_rate(product.tax_class)
-        return standard_rate()
+        return standard_rate() if org.country == "NG" else Decimal("0")
 
     @staticmethod
     def apply_tax(product, after_discount: Decimal, tax_rate: Decimal):

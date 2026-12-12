@@ -424,7 +424,7 @@ describe('default VAT: ticked with no VAT class is 7.5%', () => {
     localStorage.clear()
     useAuthStore.setState({
       user: { id: 'u1', first_name: 'Test', last_name: 'Cashier', email: 't@example.com' },
-      organisation: { id: 'o1', charges_vat: true },
+      organisation: { id: 'o1', charges_vat: true, country: 'NG' },
     } as never)
   })
 
@@ -450,7 +450,13 @@ describe('default VAT: ticked with no VAT class is 7.5%', () => {
   }, 20000)
 
   it('is 0 for a business that does not charge VAT', async () => {
-    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: false } } as never)
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: false, country: 'NG' } } as never)
+    const got = await runCase([noClass()])
+    expect(got.lines.grandTotal).toBe('₦10,000.00')
+  }, 20000)
+
+  it('outside Nigeria a product with no class stays at 0', async () => {
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: true, country: 'GH' } } as never)
     const got = await runCase([noClass()])
     expect(got.lines.grandTotal).toBe('₦10,000.00')
   }, 20000)

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from django.apps import apps as django_apps
 from django.db import connection
 
+from apps.accounting.tests import _upgrade_to_business
 from apps.inventory.models import Product
 from apps.purchases.models import PurchaseOrder
 from apps.sales.models import Invoice
@@ -158,13 +159,37 @@ class ScreensAndOtherPaths(DefaultVatBase):
         ids = {r["id"] for r in api_b.get("/api/v1/tax/classes/").data["results"]}
         self.assertFalse(ids & {str(c.id) for c in TaxClass.objects.filter(organisation=self.org)})
 
-    def test_purchase_order_uses_the_same_rule(self):
-        supplier = Supplier.objects.create(organisation=self.org, name="Sup")
-        product = self.product()
+    def order(self, vat_registered, product=None):
+        _upgrade_to_business(self.org)
+        supplier = Supplier.objects.create(organisation=self.org, name="Sup", vat_registered=vat_registered)
+        product = product or self.product()
         res = self.api.post("/api/v1/purchases/orders/", {
             "supplier": str(supplier.id), "warehouse": str(self.wh.id), "order_date": "2026-01-05",
             "items": [{"product": str(product.id), "quantity_ordered": 1, "unit_cost": "10000"}],
         }, format="json")
         self.assertEqual(res.status_code, 201, res.data)
-        po = PurchaseOrder.objects.get(organisation=self.org)
-        self.assertEqual((po.tax_amount, po.total_amount), (D("750.00"), D("10750.00")))
+        po = PurchaseOrder.objects.get(pk=res.data["id"])
+        return po.tax_amount, po.total_amount
+
+    def test_purchase_order_uses_the_same_rule(self):
+        self.assertEqual(self.order("yes"), (D("750.00"), D("10750.00")))
+        self.assertEqual(self.order("unknown"), (D("750.00"), D("10750.00")))
+
+    def test_purchase_order_from_a_supplier_not_vat_registered_has_no_vat(self):
+        self.assertEqual(self.order("no"), (D("0.00"), D("10000.00")))
+        self.assertEqual(self.order("no", self.product(tax_class=self.vat_class("standard"))),
+                         (D("0.00"), D("10000.00")))
+
+    def test_purchase_order_when_the_business_does_not_charge_vat_has_none(self):
+        self.org.charges_vat = False
+        self.org.save(update_fields=["charges_vat"])
+        self.assertEqual(self.order("yes"), (D("0.00"), D("10000.00")))
+
+    def test_outside_nigeria_no_class_stays_zero_and_no_classes_are_seeded(self):
+        gh = OrganisationService.create_organisation(
+            name="Accra", owner=_user("dv_gh@example.com"), extra={"country": "GH"})
+        self.assertEqual(TaxClass.all_objects.filter(organisation=gh).count(), 0)
+        product = Product.objects.create(
+            organisation=gh, sku="GH1", name="Kente", product_type="service", cost_price=0,
+            selling_price=D("10000"), unit_of_measure="unit")
+        self.assertEqual(SaleService.default_tax_rate(product), D("0"))

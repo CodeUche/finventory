@@ -1557,6 +1557,8 @@ class ImportPurchaseOrdersView(APIView):
             after_discount = gross - discount_amount
             from apps.sales.services import SaleService
             tax_rate = SaleService.default_tax_rate(product)
+            if supplier.vat_registered == "no":
+                tax_rate = Decimal("0")   # a supplier not VAT registered cannot charge VAT
             if product.tax_type == product.TaxType.INCLUSIVE and tax_rate > 0:
                 tax_amount = (after_discount * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.01"))
                 line_total = after_discount

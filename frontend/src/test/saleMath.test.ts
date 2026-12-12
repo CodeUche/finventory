@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { productTaxRate, roundMoney, saleLine, saleTotals } from '@/lib/saleMath'
+import { noClassRate, productTaxRate, roundMoney, saleLine, saleTotals } from '@/lib/saleMath'
 
 // Expected figures are the ones the server saved on staging for the same inputs.
 
@@ -60,6 +60,8 @@ describe('productTaxRate', () => {
     expect(productTaxRate({ is_taxable: false, tax_class: 'vat' }, rates)).toBe(0)
     expect(productTaxRate({ is_taxable: true, tax_class: null }, rates)).toBe(7.5)
     expect(productTaxRate({ is_taxable: true, tax_class: null }, rates, false)).toBe(0)
+    expect(productTaxRate({ is_taxable: true, tax_class: null }, rates, true, noClassRate('GH'))).toBe(0)
+    expect(noClassRate('NG')).toBe(7.5)
     // the rate the server sent wins over the class list (a till role cannot read the list)
     expect(productTaxRate({ is_taxable: true, tax_class: 'x', vat_rate: '0' }, {})).toBe(0)
     expect(productTaxRate({ is_taxable: true, tax_class: 'x', vat_rate: '7.5' }, {})).toBe(7.5)
