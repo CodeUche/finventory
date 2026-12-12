@@ -248,7 +248,9 @@ class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
             new_status == Bill.DRAFT and bill.status == Bill.RECEIVED
             and not BillService._ledger_entries(bill).exists()
         )
-        if new_status and new_status != bill.status and not unbooked_back_to_draft:
+        # Draft -> received books nothing (the entry is posted on approval), so it stays allowed.
+        draft_to_received = new_status == Bill.RECEIVED and bill.status == Bill.DRAFT
+        if new_status and new_status != bill.status and not (unbooked_back_to_draft or draft_to_received):
             return Response(
                 {"error": {"message": (
                     "Change the status from the bill itself: edit it, or use Approve, Pay or Void.")}},

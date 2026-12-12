@@ -222,6 +222,13 @@ class BillVoidAndBookedEditTests(TestCase):
         self.assertEqual(bill.status, Bill.RECEIVED)
         self.assertEqual(bill.tax_amount, D("75"))
 
+    def test_a_draft_can_be_marked_received_by_patch(self):
+        bill = self._bill(status="draft")
+        res = self.client.patch(f"/api/v1/bills/{bill.id}/", {"status": "received"}, format="json")
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        bill.refresh_from_db()
+        self.assertEqual(bill.status, Bill.RECEIVED)
+
     def test_a_draft_can_still_be_fully_edited(self):
         bill = self._bill(status="draft")
         res = self.client.put(f"/api/v1/bills/{bill.id}/", self._edit_payload(
