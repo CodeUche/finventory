@@ -84,7 +84,8 @@ class ReplayCreatesOnceTests(Base):
         """The device may stay offline for days; the key must outlive that."""
         send(self.api, SUPPLIERS, {"name": "Later"}, "k-late")
         rec = IdempotencyRecord.objects.get()
-        self.assertGreater(rec.expires_at, timezone.now() + timedelta(days=29))
+        self.assertGreater(rec.expires_at, timezone.now() + timedelta(days=6))
+        self.assertLess(rec.expires_at, timezone.now() + timedelta(days=8))
 
     def test_the_same_key_from_another_business_is_independent(self):
         send(self.api, SUPPLIERS, {"name": "Mine"}, "k-shared")

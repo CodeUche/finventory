@@ -76,6 +76,7 @@ _LOOKUPS = {
                       {"connector_key": "telegram", "status": "pending"}),
     "api_key_prefix": ("integrations.OrganisationAPIKey", "key_prefix", {"is_active": True}),
     "invitation_email": ("tenancy.Invitation", "email", {"is_consumed": False, "is_rejected": False}),
+    "gateway_secret": ("payments.PaymentGatewayConfig", "secret_key", {}),
     "invitation_token": ("tenancy.Invitation", "token", {}),
     "invoice": ("sales.Invoice", "pk", {}),
     "sale_return": ("sales.SaleReturn", "pk", {}),
@@ -103,8 +104,14 @@ def tenant_ids_for(kind: str, key) -> list:
 
     if kind == "invitation_email":
         extra = {**extra, "expires_at__gte": timezone.now()}
+        field = "email__iexact"
     try:
-        found = django_apps.get_model(model_label)._base_manager.filter(**{field: key}, **extra)
+        model = django_apps.get_model(model_label)._base_manager
+        if kind == "gateway_secret":
+            from django.db.models import Q
+            found = model.filter(Q(secret_key=key) | Q(webhook_secret=key))
+        else:
+            found = model.filter(**{field: key}, **extra)
         return sorted({str(i) for i in found.values_list("organisation_id", flat=True)})
     except (ValueError, ValidationError):
         return []  # not a well-formed id

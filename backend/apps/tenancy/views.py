@@ -401,7 +401,7 @@ class OrganisationViewSet(viewsets.ModelViewSet):
             with bound_to(org_id):
                 invitations = Invitation.objects.filter(
                     organisation_id=org_id,
-                    email=request.user.email,
+                    email__iexact=request.user.email,
                     is_consumed=False,
                     is_rejected=False,
                     expires_at__gte=timezone.now(),

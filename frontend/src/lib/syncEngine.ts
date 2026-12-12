@@ -12,6 +12,7 @@
 
 import { openDB, type IDBPDatabase } from 'idb'
 import { getGeneration } from '@/lib/localDataGuard'
+import { isNeverQueued } from '@/lib/neverQueue'
 
 const DB_NAME = 'audity-sync-queue'
 const DB_VERSION = 1
@@ -181,6 +182,21 @@ export const syncEngine = {
     await _save(newItem)
     await _notify()
     return newItem
+  },
+
+  /**
+   * Delete queued items that must never have been queued (they carry secrets, see neverQueue.ts).
+   * Runs at sign-out so anything an older version left behind does not outlive the session.
+   * Other unsent work is kept: it belongs to the person who made it. Returns how many were removed.
+   */
+  async purgeNeverQueued(): Promise<number> {
+    try {
+      const all = await _loadRaw()   // nobody is signed in by now: look at everything on disk
+      const bad = all.filter((i) => isNeverQueued(i.url ?? ''))
+      for (const i of bad) await _delete(i.id)
+      if (bad.length) await _notify()
+      return bad.length
+    } catch { return 0 }
   },
 
   /** Remove an item from the queue (dismiss a conflict). */

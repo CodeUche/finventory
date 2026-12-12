@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import reverse
 from rest_framework import serializers
 
@@ -34,6 +35,11 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
         if obj.provider not in ('paystack', 'monnify'):
             return ''
         path = reverse(f'{obj.provider}-webhook-merchant', args=[obj.organisation_id])
+        # Prefer the configured public address of the API (BACKEND_URL). The default
+        # (localhost) means "not configured": then use the address this request came in on.
+        base = (getattr(settings, 'BACKEND_URL', '') or '').rstrip('/')
+        if base and not base.startswith(('http://localhost', 'http://127.0.0.1')):
+            return base + path
         request = self.context.get('request')
         return request.build_absolute_uri(path) if request else path
 
@@ -42,6 +48,25 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
 
     def get_has_webhook_secret(self, obj) -> bool:
         return bool(obj.webhook_secret)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # The same secret on two businesses would make a webhook impossible to tell apart
+        # (and lets one business's payments be read as the other's). Refuse it.
+        from apps.core.tenant_context import tenant_ids_for
+        own = self.instance.organisation_id if self.instance else getattr(
+            self.context.get('request'), 'organisation', None) and self.context['request'].organisation.id
+        for field in ('secret_key', 'webhook_secret'):
+            value = (attrs.get(field) or '').strip()
+            if not value:
+                continue
+            others = [o for o in tenant_ids_for('gateway_secret', value) if o != str(own).lower()]
+            if others:
+                raise serializers.ValidationError({
+                    field: 'This key is already in use by another business on Audity. '
+                           'Each business must use its own keys from its own payment account. '
+                           'Check that you copied the right one.'})
+        return attrs
 
     def update(self, instance, validated_data):
         # A blank secret on update means "leave it alone", not "erase it" — the

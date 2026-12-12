@@ -63,6 +63,8 @@ class TenantFilterMixin:
     #: same one again when it replays a save that timed out. Opt in only actions that
     #: are safe to run inside one transaction (no outside payment calls).
     idempotent_actions: tuple = ()
+    #: True on views that hold personal data: the saved answer is just status + record id.
+    idempotent_slim: bool = False
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)     # authentication and permissions first
@@ -77,7 +79,8 @@ class TenantFilterMixin:
 
         def once(req, *a, **kw):
             self._get_organisation()                  # sets request.organisation
-            return run_idempotent(req, name, lambda: handler(req, *a, **kw))
+            return run_idempotent(req, name, lambda: handler(req, *a, **kw),
+                                  slim=self.idempotent_slim)
 
         self.post = once
 

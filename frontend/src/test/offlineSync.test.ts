@@ -359,6 +359,18 @@ describe('clearSession vs logout — offline artifact lifecycle', () => {
     // so it can only ever sync back into the same organisation.
     expect(rawQueueSize()).toBe(1)
   })
+
+  it('logout drops queued items that carry secrets but keeps ordinary unsent work', async () => {
+    loginToOrgA()
+    await syncEngine.enqueue({ method: 'post', url: '/payments/gateways/', data: { secret_key: 'sk_live_x' } })
+    await syncEngine.enqueue({ method: 'post', url: '/sales/invoices/', data: {} })
+    expect(rawQueueSize()).toBe(2)
+
+    useAuthStore.getState().logout()
+    await vi.waitFor(() => expect(rawQueueSize()).toBe(1), { timeout: 10_000 })
+    const left = [...(idbStores.get('audity-sync-queue')?.values() ?? [])] as { url: string }[]
+    expect(left.map((i) => i.url)).toEqual(['/sales/invoices/'])
+  }, 20_000)
 })
 
 // ── 8: offline identity restoration (sidebar correctness for all user types) ──

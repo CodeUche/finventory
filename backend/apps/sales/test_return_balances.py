@@ -196,6 +196,25 @@ class RepairReturnBalancesTests(ReturnBalanceBase):
         inv.refresh_from_db()
         self.assertEqual((inv.amount_due, inv.status), (D("0"), "paid"))
 
+    def test_apply_writes_one_audit_row_per_changed_invoice_and_dry_run_none(self):
+        from apps.core.models import AuditLog
+        inv = self.book()
+        self.give_back(inv)
+        Invoice.objects.filter(pk=inv.pk).update(amount_due=D("1075"))
+        def repair_rows():
+            return [r for r in AuditLog.objects.filter(object_id=str(inv.pk), model_name="Invoice")
+                    if r.changes.get("source") == "repair_return_balances"]
+        self.run_command()
+        self.assertEqual(repair_rows(), [])
+        self.run_command("--apply")
+        self.assertEqual(len(repair_rows()), 1)
+        c = repair_rows()[0].changes
+        self.assertEqual(c["source"], "repair_return_balances")
+        self.assertEqual((c["old_amount_due"], c["new_amount_due"]), ("1075.00", "537.50"))
+        self.assertEqual(c["new_status"], "credit")
+        self.run_command("--apply")                      # nothing left to change: no second row
+        self.assertEqual(len(repair_rows()), 1)
+
 
 class BouncedChequeIsNotMoneyPaidBackTests(ReturnBalanceBase):
     """A bounced cheque is reversed by a negative payment row. That row is not a refund: counting
