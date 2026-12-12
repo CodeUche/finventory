@@ -345,8 +345,16 @@ class PayrollService:
         )
         employee_pension = pension_base * cls.PENSION_RATE_EMPLOYEE
 
+        # The fixed monthly items below (voluntary pension top-up, life assurance premium,
+        # one twelfth of the annual rent relief) belong to the run that pays the month's
+        # salary. A run that pays no salary at all (the 13th-month run zeroes the salary
+        # components) must not take them a second time: that gave 13/12 of the annual rent
+        # relief (above the NGN 500,000 cap), a 13th month of life assurance relief, and a
+        # second voluntary pension deduction from the employee's pay.
+        pays_salary = base_gross > ZERO
+
         # Voluntary pension top-up from tax profile (additional pre-tax deductible)
-        if tax_profile and tax_profile.voluntary_pension:
+        if pays_salary and tax_profile and tax_profile.voluntary_pension:
             employee_pension += _d(tax_profile.voluntary_pension)
 
         # NHF: voluntary for private-sector employees (NHF Act; default opt-in=False)
@@ -356,12 +364,14 @@ class PayrollService:
         nsitf = gross * cls.NSITF_RATE
 
         # Life assurance premium deduction (still deductible under NTA 2025)
-        life_assurance = _d(tax_profile.life_assurance_premium) if tax_profile else ZERO
+        life_assurance = (
+            _d(tax_profile.life_assurance_premium) if (tax_profile and pays_salary) else ZERO
+        )
 
         # NTA 2025: Rent Relief replaces CRA — 20% of annual rent paid, capped ₦500,000
         annual_rent = _d(getattr(employee, 'annual_rent', 0))
         annual_rent_relief = min(annual_rent * cls.RENT_RELIEF_RATE, cls.RENT_RELIEF_CAP)
-        monthly_rent_relief = annual_rent_relief / 12
+        monthly_rent_relief = (annual_rent_relief / 12) if pays_salary else ZERO
 
         taxable_income = max(
             ZERO,
