@@ -4,11 +4,17 @@ import base64
 import json
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.core.signing import TimestampSigner
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
 from apps.authentication.models import PasswordResetOTP, User
+from apps.authentication.views import (
+    EMAIL_VERIFY_SALT,
+    MFA_CHALLENGE_SALT,
+    REGISTRATION_POLL_SALT,
+)
 from apps.tenancy.models import Membership, Organisation
 from apps.tenancy.services import OrganisationService
 
@@ -77,6 +83,219 @@ class RegisterTests(TestCase):
             self._payload(password="short", password_confirm="short"),
         )
         self.assertEqual(res.status_code, 400)
+
+
+class CrossEndpointTokenReplayTests(TestCase):
+    """
+    Regression test for a cross-endpoint ``TimestampSigner`` token replay.
+
+    ``_send_verification_email`` (email-verify link), ``RegisterView``
+    (``polling_token``) and ``LoginView`` (``mfa_token``) each sign nothing
+    but a bare ``str(user.pk)``. Before purpose-specific salts were added,
+    all three used the *same* default ``TimestampSigner`` salt, so a token
+    minted for one purpose unsigned cleanly as a token for either of the
+    others. Concretely: a captured verify-email link, or a captured
+    ``mfa_token`` from a login response, could be replayed as
+    ``polling_token`` against ``CheckVerificationView`` to mint fresh JWTs
+    for the account with no password and no MFA code. Distinct per-purpose
+    salts close this cross-endpoint replay.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.url = reverse("auth-check-verification")
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="replay@example.com",
+            password="pass",
+            first_name="A",
+            last_name="B",
+        )
+        self.user.is_verified = True
+        self.user.save(update_fields=["is_verified"])
+
+    def test_email_verify_token_rejected_as_polling_token(self):
+        forged = TimestampSigner(salt=EMAIL_VERIFY_SALT).sign(str(self.user.pk))
+        res = self.client.post(self.url, {"email": self.user.email, "polling_token": forged})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "invalid_polling_token")
+
+    def test_mfa_challenge_token_rejected_as_polling_token(self):
+        forged = TimestampSigner(salt=MFA_CHALLENGE_SALT).sign(str(self.user.pk))
+        res = self.client.post(self.url, {"email": self.user.email, "polling_token": forged})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "invalid_polling_token")
+
+    def test_unsalted_token_rejected_as_polling_token(self):
+        # The pre-fix shape: Django's TimestampSigner default salt.
+        forged = TimestampSigner().sign(str(self.user.pk))
+        res = self.client.post(self.url, {"email": self.user.email, "polling_token": forged})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "invalid_polling_token")
+
+    def test_genuine_polling_token_is_still_accepted(self):
+        genuine = TimestampSigner(salt=REGISTRATION_POLL_SALT).sign(str(self.user.pk))
+        res = self.client.post(self.url, {"email": self.user.email, "polling_token": genuine})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["verified"])
+        self.assertIn("tokens", res.data)
+
+    def test_mfa_sign_in_challenge_cannot_be_used_to_skip_2step(self):
+        """
+        End-to-end reproduction of the reported bypass: sign in with a
+        correct password on an MFA-enabled account, take the resulting
+        ``mfa_token`` challenge (nothing but a signed user pk, same as
+        ``polling_token``), and replay it at check-verification instead of
+        completing the 2-step challenge. Pre-fix this returned full JWTs
+        with no TOTP/backup code required at all. Post-fix it must be
+        rejected, because check-verification now requires a token signed
+        with the registration-polling salt specifically.
+        """
+        import pyotp
+
+        mfa_user = User.objects.create_user(
+            email="mfa-bypass@example.com",
+            password="ValidPass123!",
+            first_name="MFA",
+            last_name="User",
+        )
+        mfa_user.is_verified = True
+        mfa_user.mfa_enabled = True
+        mfa_user.mfa_secret = pyotp.random_base32()
+        mfa_user.save(update_fields=["is_verified", "mfa_enabled", "mfa_secret"])
+
+        login_res = self.client.post(reverse("auth-login"), {
+            "email": mfa_user.email,
+            "password": "ValidPass123!",
+        })
+        self.assertEqual(login_res.status_code, 200)
+        self.assertTrue(login_res.data.get("mfa_required"))
+        mfa_token = login_res.data["mfa_token"]
+        # The attacker never supplies a TOTP/backup code at all.
+        res = self.client.post(self.url, {"email": mfa_user.email, "polling_token": mfa_token})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "invalid_polling_token")
+        self.assertNotIn("tokens", res.data)
+
+
+_LOCMEM_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "auth-attempt-cap-tests"}}
+
+
+@override_settings(CACHES=_LOCMEM_CACHE)
+class MFAVerifyAttemptCapTests(TestCase):
+    """2-step codes must be capped per account, not only per IP.
+
+    Uses a real cache backend (LocMemCache) instead of the test suite's
+    default DummyCache: the attempt counter lives in cache, and under
+    DummyCache every get() returns the default, so the cap would never
+    engage and this test would pass regardless of whether the fix is
+    present.
+    """
+
+    def setUp(self):
+        import pyotp
+
+        cache.clear()
+        self.client = APIClient()
+        self.login_url = reverse("auth-login")
+        self.mfa_url = reverse("auth-mfa-verify")
+        self.secret = pyotp.random_base32()
+        self.user = User.objects.create_user(
+            email="mfa-cap@example.com",
+            password="ValidPass123!",
+            first_name="MFA",
+            last_name="Cap",
+        )
+        self.user.is_verified = True
+        self.user.mfa_enabled = True
+        self.user.mfa_secret = self.secret
+        self.user.save(update_fields=["is_verified", "mfa_enabled", "mfa_secret"])
+
+    def _get_mfa_token(self):
+        res = self.client.post(self.login_url, {
+            "email": self.user.email,
+            "password": "ValidPass123!",
+        })
+        self.assertTrue(res.data.get("mfa_required"))
+        return res.data["mfa_token"]
+
+    def test_fifth_wrong_code_locks_out_even_with_fresh_token(self):
+        for _ in range(5):
+            mfa_token = self._get_mfa_token()
+            res = self.client.post(self.mfa_url, {"mfa_token": mfa_token, "code": "000000"})
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(res.data["error"]["code"], "invalid_code")
+
+        # A 6th attempt — even with a brand-new, validly-signed challenge
+        # token and a correct TOTP code — is blocked by the account-level cap.
+        import pyotp
+        mfa_token = self._get_mfa_token()
+        correct_code = pyotp.TOTP(self.secret).now()
+        res = self.client.post(self.mfa_url, {"mfa_token": mfa_token, "code": correct_code})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "too_many_attempts")
+
+    def test_successful_verify_clears_the_counter(self):
+        import pyotp
+
+        mfa_token = self._get_mfa_token()
+        res = self.client.post(self.mfa_url, {"mfa_token": mfa_token, "code": "000000"})
+        self.assertEqual(res.status_code, 400)
+
+        mfa_token = self._get_mfa_token()
+        correct_code = pyotp.TOTP(self.secret).now()
+        res = self.client.post(self.mfa_url, {"mfa_token": mfa_token, "code": correct_code})
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("tokens", res.data)
+
+
+@override_settings(CACHES=_LOCMEM_CACHE)
+class PasswordResetAttemptCapTests(TestCase):
+    """Password-reset codes must be capped per code, not only per IP.
+
+    Real cache backend required — see MFAVerifyAttemptCapTests docstring.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.confirm_url = reverse("auth-password-reset-confirm")
+        self.user = User.objects.create_user(
+            email="reset-cap@example.com",
+            password="OldPass123!",
+            first_name="Reset",
+            last_name="Cap",
+        )
+        self.code = PasswordResetOTP.generate(self.user)
+
+    def _attempt(self, code):
+        return self.client.post(self.confirm_url, {
+            "email": self.user.email,
+            "code": code,
+            "new_password": "NewPass123!",
+            "confirm_password": "NewPass123!",
+        })
+
+    def test_fifth_wrong_guess_kills_the_code_even_for_the_real_code(self):
+        for _ in range(5):
+            res = self._attempt("000000" if self.code != "000000" else "111111")
+            self.assertEqual(res.status_code, 400)
+
+        # The code itself is now dead — even the correct one is rejected.
+        res = self._attempt(self.code)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "invalid_code")
+        otp = PasswordResetOTP.objects.get(user=self.user)
+        self.assertTrue(otp.used)
+
+    def test_correct_code_within_cap_still_works(self):
+        res = self._attempt("000000" if self.code != "000000" else "111111")
+        self.assertEqual(res.status_code, 400)
+
+        res = self._attempt(self.code)
+        self.assertEqual(res.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewPass123!"))
 
 
 class LoginTests(TestCase):
