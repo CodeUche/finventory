@@ -55,7 +55,7 @@ class CashInvoiceRefundToAccountTests(TestCase):
         )
         self.product = Product.objects.create(
             organisation=self.org, sku="REFUND-P1", name="Refundable Item",
-            product_type="service", cost_price=0, selling_price=5000, unit_of_measure="unit",
+            product_type="service", cost_price=0, selling_price=5000, unit_of_measure="unit", is_taxable=False,
         )
         res = self.client.post("/api/v1/sales/invoices/", {
             "customer_id": str(self.customer.id),

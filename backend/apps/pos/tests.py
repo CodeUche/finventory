@@ -19,7 +19,7 @@ class POSModuleTests(TestCase):
         self.warehouse = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="F-1", name="Jollof Rice", product_type="physical",
-            cost_price=Decimal("400"), selling_price=Decimal("1000"))
+            cost_price=Decimal("400"), selling_price=Decimal("1000"), is_taxable=False)
         InventoryService.record_movement(
             organisation=self.org, product=self.product, warehouse=self.warehouse,
             quantity=Decimal("50"), movement_type="purchase_in", unit_cost=Decimal("400"),

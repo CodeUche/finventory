@@ -28,6 +28,7 @@ class FindLedgerDamageTests(TestCase):
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="DMG", name="Item", cost_price=Decimal("100"), selling_price=Decimal("200"),
+            is_taxable=False,  # the test sets the total by hand; a taxable product now carries 7.5% VAT
         )
         InventoryService.record_movement(
             organisation=self.org, product=self.product, warehouse=self.wh, quantity=Decimal("10"),

@@ -60,7 +60,7 @@ class StorefrontTestBase(TestCase):
         product = Product.objects.create(
             organisation=self.org, sku=sku, name=name,
             cost_price=Decimal(cost), selling_price=Decimal(price),
-            is_published=published,
+            is_published=published, is_taxable=False,
         )
         if stock:
             InventoryService.record_movement(

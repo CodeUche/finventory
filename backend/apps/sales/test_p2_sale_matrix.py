@@ -82,6 +82,8 @@ class Base(TestCase):
                   cost_price=cost, selling_price=price, unit_of_measure="unit")
         if taxable:
             kw.update(is_taxable=True, tax_class=self.vat, tax_type=tax_type)
+        else:
+            kw.update(is_taxable=False)  # a taxable product with no class now charges 7.5%
         return Product.objects.create(**kw)
 
     def sell(self, items, method="cash", expect=201, **extra):
@@ -461,7 +463,7 @@ class TenantIsolation(Base):
 
     def test_invoice_numbers_do_not_leak_between_tenants(self):
         free = Product.objects.create(organisation=self.org_b, sku="BF2", name="B item",
-                                      product_type="service", cost_price=0, selling_price=100)
+                                      product_type="service", cost_price=0, selling_price=100, is_taxable=False)
         res = self.api_b.post(URL, {"warehouse_id": str(self.wh_b.id), "payment_method": "cash",
                                     "amount_paid": "100",
                                     "items": [{"product_id": str(free.id), "quantity": "1"}]},
