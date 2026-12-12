@@ -203,18 +203,21 @@ class OrganisationService:
     _TAX_PRESETS = {
         "NG": [
             {
+                # Nigeria Tax Act 2025, Fourth Schedule (in force 1 Jan 2026). The old PITA
+                # table (7-24% with a NGN 200k allowance) was repealed and must not be seeded.
+                # No personal allowance: the CRA is gone; the first NGN 800k is the 0% band.
                 "name": "Nigeria Personal Income Tax",
                 "tax_type": "income",
                 "is_progressive": True,
                 "flat_rate": 0,
-                "personal_allowance": 200000,
+                "personal_allowance": 0,
                 "brackets": [
-                    (0,         300000,  7,    0),
-                    (300000,    600000,  11,   21000),
-                    (600000,    1100000, 15,   54000),
-                    (1100000,   1600000, 19,   129000),
-                    (1600000,   3200000, 21,   224000),
-                    (3200000,   None,    24,   560000),
+                    (0,         800000,   0,  0),
+                    (800000,    3000000,  15, 0),
+                    (3000000,   12000000, 18, 330000),
+                    (12000000,  25000000, 21, 1950000),
+                    (25000000,  50000000, 23, 4680000),
+                    (50000000,  None,     25, 10430000),
                 ],
             },
             {
@@ -369,7 +372,7 @@ class OrganisationService:
         ("Rent",                                   10, 10),
         ("Dividends",                               10, 10),
         ("Interest",                                10, 10),
-        ("Royalties",                               10, 10),
+        ("Royalties",                               10, 5),
         ("Consulting / Professional Fees",          5,  5),
         ("Technical Fees",                          5,  5),
         ("Management Fees",                         5,  5),
@@ -378,10 +381,13 @@ class OrganisationService:
         ("Architect / Surveyor / Engineer Fees",    5,  5),
         ("Commission (Sales/Marketing)",            5,  5),
         ("Legal / Audit Fees",                      5,  5),
-        ("Director Fees",                           10, 10),
-        ("Hire of Equipment / Vehicles",            5,  5),
-        ("Supply of Goods (>₦2m/month)",            2,  5),
-        ("Supply of Services (>₦2m/month)",         2,  5),
+        # Directors' fees are paid to individuals: 15% (resident). Rent, hire and lease share
+        # one 10% line. Goods and "other services" are 2% for resident individuals too; the
+        # 5% figure in the schedule is the NON-resident column.
+        ("Director Fees",                           15, 15),
+        ("Hire of Equipment / Vehicles",            10, 10),
+        ("Supply of Goods (>₦2m/month)",            2,  2),
+        ("Supply of Services (>₦2m/month)",         2,  2),
         ("Inland Freight",                          5,  5),
     ]
 

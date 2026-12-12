@@ -23,6 +23,11 @@ class TaxService:
     SMALL_COMPANY_TURNOVER_LIMIT = Decimal("100000000")   # ₦100 million
     SMALL_COMPANY_ASSET_LIMIT    = Decimal("250000000")   # ₦250 million fixed assets
     DEVELOPMENT_LEVY_RATE        = Decimal("0.04")        # 4% of assessable profit (NTA 2025)
+    # First tax year under the Nigeria Tax Act 2025 (in force 1 Jan 2026). The old CITA
+    # minimum tax (0.5% of gross turnover) applies only to years before this; from 2026 the
+    # Act has no turnover-based minimum tax (only a 15% minimum effective tax rate for
+    # NGN 50bn+ turnover or large multinational groups, which this calculator does not model).
+    NTA_FIRST_TAX_YEAR           = 2026
 
     @staticmethod
     def _get_or_create_config_for_year(organisation, tax_type: str, year: int):
@@ -53,23 +58,29 @@ class TaxService:
             return None
 
         from .models import TaxBracket
+        # TaxConfig has no `description` field and TaxBracket has no `organisation` field:
+        # passing either raised TypeError, so every roll-forward crashed. is_progressive and
+        # country must be copied too, or a flat 30% CIT config became a progressive one with
+        # no brackets (tax 0).
         new_config = TaxConfig.objects.create(
             organisation=organisation,
             name=prior.name,
             tax_type=prior.tax_type,
+            country=prior.country,
             tax_year=year,
+            is_progressive=prior.is_progressive,
             flat_rate=prior.flat_rate,
             personal_allowance=prior.personal_allowance,
             is_active=True,
-            description=f"Auto-rolled forward from {prior.tax_year}",
+            notes=f"Auto-rolled forward from {prior.tax_year}",
         )
         for bracket in TaxBracket.objects.filter(config=prior):
             TaxBracket.objects.create(
-                organisation=organisation,
                 config=new_config,
                 lower_bound=bracket.lower_bound,
                 upper_bound=bracket.upper_bound,
                 rate=bracket.rate,
+                cumulative_tax_below=bracket.cumulative_tax_below,
             )
         logger.info("TaxConfig rolled forward: %s → year %s", prior, year)
         return new_config
@@ -126,8 +137,9 @@ class TaxService:
                 development_levy = (income * TaxService.DEVELOPMENT_LEVY_RATE).quantize(
                     Decimal('0.01'), rounding='ROUND_HALF_UP'
                 )
-                # CIT 0.5% minimum-tax floor (large companies only)
-                if turnover > 0:
+                # CIT 0.5% minimum-tax floor (large companies only). Old law only: the
+                # NTA 2025 dropped it, so it must not inflate CIT for 2026 onwards.
+                if turnover > 0 and year < TaxService.NTA_FIRST_TAX_YEAR:
                     cit_minimum = turnover * Decimal('0.005')
                     if tax_payable < cit_minimum:
                         tax_payable = cit_minimum
