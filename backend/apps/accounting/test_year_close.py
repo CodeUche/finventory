@@ -297,7 +297,8 @@ class RestrictedRoleTests(CloseBase):
             res = self.close()
             self.assertEqual(res.status_code, 201, res.content)
             before = self.api.post(URL, self.payload(issue_date=str(self.old)), format="json")
-        self.assertEqual(before.status_code, 403, before.content)
+        self.assertIn(before.status_code, (403, 422), before.content)
+        self.assertIn(self.message, before.content.decode())
         self.assertEqual(
             FinancialPeriod.objects.filter(organisation=self.org, year=self.year, is_locked=True).count(), 12)
 

@@ -6,6 +6,7 @@ from them. One class per item; each uses explicit numbers.
 from datetime import date
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.test import TestCase

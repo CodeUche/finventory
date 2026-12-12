@@ -835,7 +835,9 @@ class YearEndCloseTests(TestCase):
         from datetime import date
         self._post_pl_activity()
         AccountingService.close_year(self.org, 2025, created_by=self.user)
-        AccountingService.close_year(self.org, 2025, created_by=self.user)
+        # The year is now locked, so closing again needs an unlock first.
+        with self.assertRaises(ValueError):
+            AccountingService.close_year(self.org, 2025, created_by=self.user)
         # RE holds the profit exactly once, not doubled.
         re = AccountingService._ledger_balance(self._acct('3100'), as_of=date(2025, 12, 31))
         self.assertEqual(re, Decimal('70000'))
