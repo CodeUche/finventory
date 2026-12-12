@@ -1320,7 +1320,7 @@ class AccountingService:
             # Non-credit invoices with an outstanding balance (e.g. partial cash payments)
             partial_qs = Invoice.objects.filter(
                 organisation=organisation,
-                status__in=['confirmed', 'partially_paid', 'overdue'],
+                status__in=['confirmed', 'partially_paid', 'overdue', 'returned'],
                 amount_due__gt=0,
             ).exclude(payment_method='credit')
             if as_of:

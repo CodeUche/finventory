@@ -59,7 +59,8 @@ class PaymentService:
 
     @staticmethod
     def _assert_payable(invoice):
-        if invoice.status in ("voided", "returned", "draft"):
+        # a returned invoice can still owe its delivery charge
+        if invoice.status in ("voided", "draft") or (invoice.status == "returned" and invoice.amount_due <= 0):
             raise PaymentProviderError(f"This invoice is {invoice.status} and cannot be paid.")
 
     # ── Hosted checkout ─────────────────────────────────────────────────────
@@ -230,7 +231,8 @@ class PaymentService:
         # it (voided, returned), park it for a person instead of dropping it or
         # pretending it was applied -- and never raise back to the webhook.
         from apps.sales.models import Invoice as _Invoice
-        if invoice.status in (_Invoice.Status.VOIDED, _Invoice.Status.RETURNED, _Invoice.Status.DRAFT):
+        if invoice.status in (_Invoice.Status.VOIDED, _Invoice.Status.DRAFT) or (
+                invoice.status == _Invoice.Status.RETURNED and invoice.amount_due <= 0):
             return note(f"invoice is {invoice.status} — payment of {amount} received, needs review (refund or re-apply)")
         if target.status == "cancelled":
             return note(f"payment of {amount} arrived on a cancelled request — needs review")
