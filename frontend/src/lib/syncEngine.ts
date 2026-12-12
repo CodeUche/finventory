@@ -191,7 +191,7 @@ export const syncEngine = {
    */
   async purgeNeverQueued(): Promise<number> {
     try {
-      const all = await _load()
+      const all = await _loadRaw()   // nobody is signed in by now: look at everything on disk
       const bad = all.filter((i) => isNeverQueued(i.url ?? ''))
       for (const i of bad) await _delete(i.id)
       if (bad.length) await _notify()

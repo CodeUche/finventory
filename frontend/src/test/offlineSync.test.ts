@@ -368,7 +368,7 @@ describe('clearSession vs logout — offline artifact lifecycle', () => {
 
     useAuthStore.getState().logout()
     await vi.waitFor(() => expect(rawQueueSize()).toBe(1), { timeout: 10_000 })
-    const left = await syncEngine.snapshot()
+    const left = [...(idbStores.get('audity-sync-queue')?.values() ?? [])] as { url: string }[]
     expect(left.map((i) => i.url)).toEqual(['/sales/invoices/'])
   }, 20_000)
 })
