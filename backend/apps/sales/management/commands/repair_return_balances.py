@@ -11,6 +11,7 @@ balance were already right and are not touched.
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from apps.core.models import AuditLog
 from apps.core.tenant_context import for_each_organisation
 from apps.sales import balances
 from apps.sales.models import Invoice, SaleReturn
@@ -44,6 +45,15 @@ class Command(BaseCommand):
                         f"status {status} -> {invoice.status}")
                     if apply:
                         balances.store_balance(invoice)
+                        # same transaction as the change: no repair without a record of it
+                        AuditLog.log(
+                            action=AuditLog.UPDATE, organisation=org,
+                            model_name="Invoice", object_id=invoice.pk,
+                            object_repr=invoice.invoice_number,
+                            changes={"source": "repair_return_balances",
+                                     "old_amount_due": f"{due:.2f}", "new_amount_due": f"{invoice.amount_due:.2f}",
+                                     "old_status": status, "new_status": invoice.status},
+                        )
             return changed
 
         # every business, switched off ones too: their books are still read

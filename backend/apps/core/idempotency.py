@@ -26,8 +26,10 @@ How it works
     transaction back, key row included, so a corrected retry with the same key can go
     through.
   * the same key with a DIFFERENT body is a 409 (a key is for one request only).
-  * keys are kept for 30 days: a save queued on a device can be replayed long after
-    the first attempt reached the server. No header = idempotency skipped.
+  * keys are kept for 7 days: a save queued on a device can be replayed long after
+    the first attempt reached the server, but personal data is not kept longer than that.
+  * views holding personal data (payroll) set `idempotent_slim = True`: only the status and the
+    created record's id are stored, never the response body. No header = idempotency skipped.
 
 Viewsets that use TenantFilterMixin can opt actions in without calling this directly:
     idempotent_actions = ("create", "pay")
@@ -45,7 +47,7 @@ from rest_framework.response import Response
 
 logger = logging.getLogger(__name__)
 
-_TTL_HOURS = 24 * 30
+_TTL_HOURS = 24 * 7
 _MAX_KEY_LEN = 255      # the client's key is hashed before it is stored, so its length cannot overflow the column
 SUCCESS_STATUSES = (200, 201, 202, 204)
 
@@ -66,11 +68,31 @@ def scoped_key(action: str, org_id, raw_key: str, user_id=None) -> str:
     return _plain_key(action, org_id, digest, user_id)
 
 
+def _file_digest(f) -> str:
+    h = hashlib.sha256()
+    try:
+        for chunk in f.chunks():
+            h.update(chunk)
+        if hasattr(f, "seek"):
+            f.seek(0)
+    except Exception:
+        h.update(str(getattr(f, "size", "")).encode())
+    return h.hexdigest()
+
+
 def _body_hash(request) -> str:
     try:
         payload = json.dumps(request.data, sort_keys=True, default=str)
     except Exception:
         payload = ""
+    files = getattr(request, "FILES", None)
+    try:
+        if files:
+            # multipart: the file contents count, not just the file name
+            parts = sorted((name, _file_digest(f)) for name, f in files.items())
+            payload += "|files:" + json.dumps(parts)
+    except Exception:
+        pass
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -87,13 +109,16 @@ def _replay(record, body_hash):
     if isinstance(payload, dict) and payload.get("__idem__"):
         if payload.get("hash") != body_hash:
             return _conflict("This Idempotency-Key was already used for a different request.")
-        data = payload.get("data")
+        if payload.get("slim"):
+            data = {"id": payload.get("id"), "idempotent_replay": True}
+        else:
+            data = payload.get("data")
     else:                       # a record saved before keys carried a body hash
         data = payload
     return Response(data, status=record.response_status)
 
 
-def run_idempotent(request, action: str, work):
+def run_idempotent(request, action: str, work, slim: bool = False):
     """Run work() (returns a DRF Response) once per Idempotency-Key.
 
     work() runs inside the same transaction that stores the key and its result.
@@ -146,10 +171,13 @@ def run_idempotent(request, action: str, work):
                 transaction.set_rollback(True)
                 raise
             if response.status_code in SUCCESS_STATUSES:
-                record.response_body = json.dumps(
-                    {"__idem__": True, "hash": body_hash, "data": getattr(response, "data", None)},
-                    cls=DjangoJSONEncoder,
-                )
+                data = getattr(response, "data", None)
+                if slim:
+                    rid = data.get("id") if isinstance(data, dict) else None
+                    stored = {"__idem__": True, "hash": body_hash, "slim": True, "id": rid}
+                else:
+                    stored = {"__idem__": True, "hash": body_hash, "data": data}
+                record.response_body = json.dumps(stored, cls=DjangoJSONEncoder)
                 record.response_status = response.status_code
                 record.save(update_fields=["response_body", "response_status"])
             else:

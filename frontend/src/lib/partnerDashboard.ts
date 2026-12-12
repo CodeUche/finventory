@@ -51,9 +51,12 @@ export interface PartnerCsvRow {
   sales_not_in_books?: number | null
 }
 
-function csvCell(v: string | number | null | undefined): string {
-  const s = v == null ? '' : String(v)
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+export function csvCell(v: string | number | null | undefined): string {
+  let s = v == null ? '' : String(v)
+  // A text cell that starts like a formula would run in Excel/Sheets: defuse it with a leading '.
+  // Real numbers are left alone (a negative amount is data, not a formula).
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
 export function partnerReportCsv(clients: PartnerCsvRow[]): string {

@@ -1044,6 +1044,21 @@ class FixedAssetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         })
 
 
+def _is_owner(user, organisation) -> bool:
+    from apps.tenancy.models import Membership
+    return bool(getattr(user, 'is_superuser', False)) or Membership.objects.filter(
+        organisation=organisation, user=user, role=Membership.Role.OWNER, is_active=True).exists()
+
+
+def _is_uuid(value) -> bool:
+    import uuid
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 class FinancialPeriodViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     serializer_class = FinancialPeriodSerializer
     permission_classes = [IsAuthenticated, IsAccountant, _PlanAccounting, _ModAccess_accounting]
@@ -1065,7 +1080,7 @@ class FinancialPeriodViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         if period.is_locked:
             from .exceptions import PeriodLockedError
             raise PeriodLockedError(
-                'A locked period cannot be edited or deleted. Ask the owner to unlock it first.')
+                'A locked period cannot be edited or deleted. Ask an owner or admin to unlock it first.')
 
     def create(self, request, *args, **kwargs):
         from django.db import IntegrityError
@@ -1132,6 +1147,11 @@ class FinancialPeriodViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         reason = (request.data.get('reason') or '').strip()
         if not reason:
             return Response({'error': 'A reason is required to unlock a closed period.'}, status=400)
+        fy = period.fiscal_year if period.fiscal_year_id else None
+        if fy is not None and fy.is_closed and not _is_owner(request.user, period.organisation):
+            return Response(
+                {'error': f'{fy.year} is a closed year. Only the owner can unlock a period in it.'},
+                status=403)
         period.is_locked = False
         period.unlocked_by = request.user
         period.unlocked_at = tz.now()
@@ -1197,18 +1217,58 @@ class FinancialPeriodViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             qs = PeriodPostingGrant.objects.filter(organisation=period.organisation, period=period)
             return Response(PeriodPostingGrantSerializer(qs, many=True).data)
         # POST — create a grant
-        from django.contrib.auth import get_user_model
-        User = get_user_model()
+        from datetime import timedelta
+        from django.utils import timezone as tz
+        from django.utils.dateparse import parse_datetime
+        from apps.tenancy.models import Membership
+        owner = _is_owner(request.user, period.organisation)
         user_id = request.data.get('user_id') or request.data.get('user')
         if not user_id:
             return Response({'error': 'user_id is required'}, status=400)
+
+        raw_days = request.data.get('days', 3)
+        if isinstance(raw_days, bool) or not isinstance(raw_days, (int, str)):
+            return Response({'error': 'days must be a whole number from 1 to 30.'}, status=400)
         try:
-            grantee = User.objects.get(id=user_id)
-        except User.DoesNotExist:
-            return Response({'error': 'User not found'}, status=404)
+            days = int(raw_days)
+        except (TypeError, ValueError):
+            return Response({'error': 'days must be a whole number from 1 to 30.'}, status=400)
+        if not 1 <= days <= 30:
+            return Response({'error': 'days must be a whole number from 1 to 30.'}, status=400)
+
+        now = tz.now()
+        expires_at = request.data.get('expires_at')
+        if expires_at in (None, ''):
+            expires_at = None
+            length = timedelta(days=days)
+        else:
+            parsed = parse_datetime(expires_at) if isinstance(expires_at, str) else None
+            if parsed is None:
+                return Response({'error': 'expires_at must be a date and time, for example 2026-01-31T17:00:00Z.'},
+                                status=400)
+            if tz.is_naive(parsed):
+                parsed = tz.make_aware(parsed)
+            if parsed <= now:
+                return Response({'error': 'expires_at must be in the future.'}, status=400)
+            if parsed > now + timedelta(days=30):
+                return Response({'error': 'A grant cannot last more than 30 days.'}, status=400)
+            expires_at = parsed
+            length = parsed - now
+        if length > timedelta(days=7) and not owner:
+            return Response({'error': 'Only the owner can give access for more than 7 days.'}, status=403)
+
+        membership = (Membership.objects
+                      .filter(organisation=period.organisation, user_id=user_id, is_active=True)
+                      .select_related('user').first()) if _is_uuid(user_id) else None
+        if membership is None:
+            return Response({'error': 'That person is not an active member of this business.'}, status=400)
+        grantee = membership.user
+        if grantee.id == request.user.id and not owner:
+            return Response({'error': 'You cannot give yourself access to a locked period. Ask the owner.'},
+                            status=403)
         grant = AccountingService.grant_period_access(
             period.organisation, period, grantee, granted_by=request.user,
-            days=request.data.get('days', 3), expires_at=request.data.get('expires_at'),
+            days=days, expires_at=expires_at,
             reason=request.data.get('reason', ''),
         )
         return Response(PeriodPostingGrantSerializer(grant).data, status=status.HTTP_201_CREATED)
@@ -2146,14 +2206,9 @@ class BeginningBalancesSummaryView(APIView):
     permission_classes = [IsAuthenticated, IsAccountant, _PlanAccounting, _ModAccess_accounting]
 
     def _get_org(self, request):
-        org_id = request.META.get('HTTP_X_ORGANISATION_ID')
-        if not org_id:
-            return None
-        from apps.tenancy.models import Organisation
-        try:
-            return Organisation.objects.get(id=org_id)
-        except Exception:
-            return None
+        # The organisation the permission check already validated (membership-checked),
+        # never the raw header.
+        return getattr(request, 'organisation', None)
 
     def get(self, request):
         org = self._get_org(request)

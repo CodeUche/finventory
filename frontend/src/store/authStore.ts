@@ -348,6 +348,8 @@ export const useAuthStore = create<AuthState>()(
         // The profile picture is NOT removed here: it is tagged with its owner,
         // shown only to that user, and deleted when a different user signs in.
         clearLegacyQueue()
+        // Anything secret-carrying that an older version queued must not outlive the session.
+        import('@/lib/syncEngine').then(({ syncEngine }) => syncEngine.purgeNeverQueued()).catch(() => {})
         startWipe().then((ok) => { if (!ok) reportWipeFailure() }).catch(() => {})
         // Clear PostHog identity so the next user starts a fresh session
         import('@/lib/analytics').then(({ resetAnalytics }) => resetAnalytics()).catch(() => {})
