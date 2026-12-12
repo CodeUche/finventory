@@ -385,19 +385,31 @@ class InvoiceJsonSerializer:
     # ── Tax category mapping ──────────────────────────────────────────────────
 
     @staticmethod
-    def map_tax_category(is_taxable: bool, tax_rate: Decimal) -> str:
+    def map_tax_category(is_taxable: bool, tax_rate: Decimal, treatment: str = None) -> str:
         """
         Map Audity tax settings to DigiTax / FIRS tax category codes.
 
             S — Standard rate (VAT applies, rate > 0)
             Z — Zero rated    (VAT applies but at 0%)
             E — Exempt        (outside VAT scope entirely)
+
+        ``treatment`` is the product's TaxClass treatment. A 0% line whose class says
+        "exempt" is exempt, not zero-rated: the VAT return (apps.tax.vat._bucket) already
+        reads it that way, and the e-invoice must say the same thing to the tax authority.
         """
         if not is_taxable:
             return "E"
         if tax_rate and tax_rate > 0:
             return "S"
+        if treatment == "exempt":
+            return "E"
         return "Z"
+
+    @staticmethod
+    def _treatment(product):
+        """The product's TaxClass treatment ('standard' / 'zero_rated' / 'exempt'), or None."""
+        tax_class = getattr(product, "tax_class", None) if product is not None else None
+        return getattr(tax_class, "treatment", None)
 
     # ── Party payload builders ────────────────────────────────────────────────
 
@@ -487,6 +499,7 @@ class InvoiceJsonSerializer:
             "tax_category_code": InvoiceJsonSerializer.map_tax_category(
                 product.is_taxable,
                 product.tax_class.rate if (product.tax_class and hasattr(product.tax_class, "rate")) else Decimal("0"),
+                InvoiceJsonSerializer._treatment(product),
             ),
             # Product category — DigiTax accepts "GENERAL" as a catch-all
             "product_category": "SERVICES" if is_service else "GOODS",
@@ -608,6 +621,7 @@ class InvoiceJsonSerializer:
             tax_category = cls.map_tax_category(
                 sale_item.product.is_taxable,
                 sale_item.tax_rate,
+                cls._treatment(sale_item.product),
             )
 
             lines.append({
@@ -639,7 +653,7 @@ class InvoiceJsonSerializer:
             share = Decimal(str(it.delivery_share or 0))
             if share <= 0:
                 continue
-            cat = cls.map_tax_category(it.product.is_taxable, it.tax_rate)
+            cat = cls.map_tax_category(it.product.is_taxable, it.tax_rate, cls._treatment(it.product))
             g = groups.setdefault((cat, Decimal(str(it.tax_rate or 0))), [Decimal("0"), Decimal("0")])
             g[0] += share
             g[1] += Decimal(str(it.delivery_tax or 0))
