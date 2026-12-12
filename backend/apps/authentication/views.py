@@ -1126,7 +1126,7 @@ class MFAVerifyView(APIView):
         attempts_key = _mfa_attempts_key(user.pk)
         if cache.get(attempts_key, 0) >= MFA_MAX_ATTEMPTS:
             return Response(
-                {"error": {"code": "too_many_attempts", "message": "Too many incorrect codes. Please log in again."}},
+                {"error": {"code": "too_many_attempts", "message": "Too many incorrect codes. Please wait 5 minutes, then sign in again."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
