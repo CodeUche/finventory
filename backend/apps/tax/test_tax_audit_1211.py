@@ -141,7 +141,7 @@ class NigeriaIncomePresetTests(TestCase):
 
     def test_five_million_income(self):
         # 800k at 0 + 2.2m at 15% (330,000) + 2m at 18% (360,000) = 690,000.
-        # The old PITA preset gave 1,000,000 (24% top band and 200k allowance).
+        # The old PITA preset gave 944,000 (200k allowance, then 7/11/15/19/21/24% bands).
         res = TaxService.calculate_income_tax(
             self.org, Decimal("5000000"), tax_year=self.year, tax_type="income",
         )
