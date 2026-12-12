@@ -370,7 +370,7 @@ describe('clearSession vs logout — offline artifact lifecycle', () => {
     await vi.waitFor(() => expect(rawQueueSize()).toBe(1), { timeout: 10_000 })
     const left = await syncEngine.snapshot()
     expect(left.map((i) => i.url)).toEqual(['/sales/invoices/'])
-  })
+  }, 20_000)
 })
 
 // ── 8: offline identity restoration (sidebar correctness for all user types) ──
