@@ -7,6 +7,7 @@ import os
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.mail import EmailMultiAlternatives
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.conf import settings
@@ -53,6 +54,40 @@ MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_MINUTES = 10  # Industry best-practice: short lockout (10 min) discourages brute-force without locking users out for hours
 VERIFICATION_MAX_AGE = 900         # 15 minutes
 MFA_CHALLENGE_MAX_AGE = 300        # 5 minutes
+
+# Distinct per-purpose salts for django.core.signing.TimestampSigner.
+#
+# All three tokens below sign nothing but a bare user pk. Without a salt,
+# TimestampSigner() uses the SAME default salt ("django.core.signing.
+# TimestampSigner") for every call site, so a token minted for one purpose
+# unsigns cleanly as a token for either of the other two purposes — e.g. an
+# emailed verify-email link (which leaks far more easily than an API
+# response body: URL logging, link-prescanning mail gateways, browser
+# history, Referer headers) could be replayed as a `polling_token` against
+# CheckVerificationView to mint fresh JWTs for the account with no
+# password, and CheckVerificationView's own 1800s max_age even outlives the
+# verify-email token's stated 15-minute validity. Salting each signer with
+# a distinct, purpose-specific string makes signatures from one call site
+# fail verification at every other call site (BadSignature), closing the
+# cross-endpoint replay without changing any token's own expiry or shape.
+EMAIL_VERIFY_SALT = "auth.verify_email"
+REGISTRATION_POLL_SALT = "auth.polling_token"
+MFA_CHALLENGE_SALT = "auth.mfa_challenge"
+
+# Per-account/per-code attempt caps (separate from the per-IP throttle
+# classes above). A fixed-digit code only stays safe against a distributed
+# or multi-IP guesser if something also counts wrong guesses against the
+# account/code itself, not just the caller's IP.
+MFA_MAX_ATTEMPTS = 5                       # wrong 2-step codes before the challenge is killed
+PASSWORD_RESET_MAX_ATTEMPTS = 5            # wrong reset codes before the OTP is killed
+
+
+def _mfa_attempts_key(user_pk) -> str:
+    return f"auth:mfa_attempts:{user_pk}"
+
+
+def _password_reset_attempts_key(otp_id) -> str:
+    return f"auth:password_reset_attempts:{otp_id}"
 
 
 def _issue_tokens(user):
@@ -396,7 +431,7 @@ def _send_verification_email(user, request=None):
     The link points directly to the Django backend endpoint which returns
     a styled HTML page — works for desktop/mobile apps with no hosted frontend.
     """
-    token = TimestampSigner().sign(str(user.pk))
+    token = TimestampSigner(salt=EMAIL_VERIFY_SALT).sign(str(user.pk))
     if request is not None:
         link = request.build_absolute_uri(f"/api/v1/auth/verify-email/?token={token}")
     else:
@@ -546,7 +581,7 @@ class RegisterView(APIView):
         # Issue a short-lived polling token tied to this registration session.
         # check-verification requires this token — prevents unauthenticated callers
         # from receiving JWT tokens for arbitrary verified users (CRIT-01).
-        polling_token = TimestampSigner().sign(str(user.pk))
+        polling_token = TimestampSigner(salt=REGISTRATION_POLL_SALT).sign(str(user.pk))
 
         logger.info("New user registered (pending verification): %s from %s", user.email, get_client_ip(request))
         return Response(
@@ -635,7 +670,7 @@ class VerifyEmailView(APIView):
                          "<p>No verification token was provided.</p>", success=False)
 
         try:
-            user_pk = TimestampSigner().unsign(token, max_age=VERIFICATION_MAX_AGE)
+            user_pk = TimestampSigner(salt=EMAIL_VERIFY_SALT).unsign(token, max_age=VERIFICATION_MAX_AGE)
         except SignatureExpired:
             return _html("Link Expired", "Verification Link Expired",
                          "<p>This link has expired (valid for 15 minutes).</p>"
@@ -727,7 +762,7 @@ class CheckVerificationView(APIView):
 
         # Verify the token and extract the user PK (max 30 min — enough to check email)
         try:
-            token_pk = TimestampSigner().unsign(polling_token, max_age=1800)
+            token_pk = TimestampSigner(salt=REGISTRATION_POLL_SALT).unsign(polling_token, max_age=1800)
         except SignatureExpired:
             return Response(
                 {"error": {"code": "polling_token_expired", "message": "Registration session expired. Please register again."}},
@@ -849,7 +884,7 @@ class LoginView(TokenObtainPairView):
 
                 # If MFA is enabled, issue a short-lived challenge token instead of JWT
                 if user.mfa_enabled:
-                    mfa_token = TimestampSigner().sign(str(user.pk))
+                    mfa_token = TimestampSigner(salt=MFA_CHALLENGE_SALT).sign(str(user.pk))
                     logger.info("MFA challenge issued for: %s", email)
                     return Response({"mfa_required": True, "mfa_token": mfa_token})
 
@@ -1061,7 +1096,7 @@ class MFAVerifyView(APIView):
             )
 
         try:
-            user_pk = TimestampSigner().unsign(mfa_token, max_age=MFA_CHALLENGE_MAX_AGE)
+            user_pk = TimestampSigner(salt=MFA_CHALLENGE_SALT).unsign(mfa_token, max_age=MFA_CHALLENGE_MAX_AGE)
         except SignatureExpired:
             return Response(
                 {"error": {"code": "token_expired", "message": "MFA session expired. Please log in again."}},
@@ -1081,10 +1116,25 @@ class MFAVerifyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Per-account attempt cap — independent of MFAVerifyRateThrottle, which
+        # only limits requests per IP. Without this, a guesser spread across
+        # many IPs (or simply allowed through a shared/NAT'd IP) could brute
+        # force a 6-digit TOTP code at the per-IP rate indefinitely. Caps at
+        # MFA_MAX_ATTEMPTS wrong guesses within the challenge window; the
+        # window-length TTL means it self-clears once the mfa_token itself
+        # would have expired anyway.
+        attempts_key = _mfa_attempts_key(user.pk)
+        if cache.get(attempts_key, 0) >= MFA_MAX_ATTEMPTS:
+            return Response(
+                {"error": {"code": "too_many_attempts", "message": "Too many incorrect codes. Please log in again."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # Try TOTP first
         totp = pyotp.TOTP(user.mfa_secret)
         if totp.verify(code, valid_window=1):
             logger.info("MFA TOTP verified for: %s", user.email)
+            cache.delete(attempts_key)
             from apps.core.models import AuditLog as _AL
             _audit_session_event(user, request, _AL.LOGIN)
             return Response({
@@ -1104,6 +1154,7 @@ class MFAVerifyView(APIView):
                     backup_codes.remove(stored_hash)
                     user.mfa_backup_codes = backup_codes
                     user.save(update_fields=["mfa_backup_codes"])
+                    cache.delete(attempts_key)
                     logger.info("MFA backup code used for: %s (%d remaining)", user.email, len(backup_codes))
                     return Response({
                         "user": UserProfileSerializer(user).data,
@@ -1113,6 +1164,7 @@ class MFAVerifyView(APIView):
                         "backup_codes_remaining": len(backup_codes),
                     })
 
+        cache.set(attempts_key, cache.get(attempts_key, 0) + 1, timeout=MFA_CHALLENGE_MAX_AGE)
         return Response(
             {"error": {"code": "invalid_code", "message": "Invalid authenticator code."}},
             status=status.HTTP_400_BAD_REQUEST,
@@ -1544,12 +1596,40 @@ class PasswordResetConfirmView(APIView):
             .first()
         )
 
-        if not otp or not otp.verify(code):
+        if not otp:
             return Response(
                 {"error": {"code": "invalid_code", "message": "Invalid or expired reset code."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Per-code attempt cap — independent of PasswordResetConfirmRateThrottle,
+        # which only limits requests per IP. A 6-digit code is only safe against
+        # a guesser spread across many IPs if wrong guesses are also counted
+        # against the code itself. On the 5th wrong guess the code is killed
+        # outright (otp.used = True) so there is nothing left to keep guessing,
+        # even from a fresh IP.
+        attempts_key = _password_reset_attempts_key(otp.id)
+        attempts = cache.get(attempts_key, 0)
+        if attempts >= PASSWORD_RESET_MAX_ATTEMPTS:
+            otp.used = True
+            otp.save(update_fields=["used"])
+            return Response(
+                {"error": {"code": "invalid_code", "message": "Invalid or expired reset code."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not otp.verify(code):
+            attempts += 1
+            cache.set(attempts_key, attempts, timeout=900)  # matches the OTP's own 15-minute validity
+            if attempts >= PASSWORD_RESET_MAX_ATTEMPTS:
+                otp.used = True
+                otp.save(update_fields=["used"])
+            return Response(
+                {"error": {"code": "invalid_code", "message": "Invalid or expired reset code."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cache.delete(attempts_key)
         otp.used = True
         otp.save(update_fields=["used"])
 
