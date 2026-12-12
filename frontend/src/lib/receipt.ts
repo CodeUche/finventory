@@ -396,11 +396,12 @@ const totalsBlock = (d: ReceiptData, totalLabel = 'TOTAL') => `
     ${vatIncludedRow(d)}
   </table>`
 
+// After a return, the Returns line sits between the total and what was paid, so they add up to the amount due
+const returnsRow = (d: ReceiptData) => kobo(d.returns) > 0
+  ? `<tr><td>Returns</td><td class="amt">-${money(kobo(d.returns) / 100)}</td></tr>` : ''
+
 const paymentsBlock = (d: ReceiptData) => {
-  // After a return, the Returns line sits between the total and what was paid, so they add up to the amount due
-  const returnsRow = kobo(d.returns) > 0
-    ? `<tr><td>Returns</td><td class="amt">-${money(kobo(d.returns) / 100)}</td></tr>` : ''
-  const rows = returnsRow + (d.payments ?? []).map((p) => `
+  const rows = returnsRow(d) + (d.payments ?? []).map((p) => `
     <tr><td>${escape(TENDER_LABEL[p.method] ?? p.method)}</td>
         <td class="amt">${money(p.amount)}</td></tr>`).join('')
   const tendered = Number(d.amountTendered || 0) ? `
@@ -545,7 +546,7 @@ function tplSalesReceipt(d: ReceiptData): string {
     ${txK > 0 ? `<tr><td>Transaction Discount:</td><td class="amt">-${money(txK / 100)}</td></tr>` : ''}
     <tr class="b"><td>Discount Total:</td><td class="amt">-${money(totK / 100)}</td></tr>` : ''
 
-  const pay = (d.payments ?? []).map((p) =>
+  const pay = returnsRow(d) + (d.payments ?? []).map((p) =>
     `<tr><td>${escape(TENDER_LABEL[p.method] ?? p.method)}</td><td class="amt">${money(p.amount)}</td></tr>`).join('')
   const tendered = Number(d.amountTendered || 0) ? `
     <tr><td>Tendered Total:</td><td class="amt">${money(d.amountTendered!)}</td></tr>
