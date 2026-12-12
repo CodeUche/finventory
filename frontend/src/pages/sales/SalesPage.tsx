@@ -13,7 +13,7 @@ import MonthFilter, { monthToDateParams, type ArchiveMonth } from '@/components/
 import ExportButton from '@/components/ExportButton'
 import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { salesApi, urlToDataUrl, bypassNextGets } from '@/services/api'
+import { salesApi, urlToDataUrl, bypassNextGets, isSavedOffline } from '@/services/api'
 import { formatCurrency, formatDate, getStatusColor, normalizeAmountStr, stripCommas, apiErrorMessage } from '@/lib/utils'
 import { voidBlockedHint, refundDoneText } from '@/lib/refundReasons'
 import AmountInput from '@/components/AmountInput'
@@ -400,7 +400,10 @@ export default function SalesPage() {
   const handleFulfill = async (invoiceId: string) => {
     setFulfillingId(invoiceId)
     try {
-      const { data } = await salesApi.fulfillInvoice(invoiceId)
+      const res = await salesApi.fulfillInvoice(invoiceId)
+      // Offline the answer is not an invoice: leave the screen as it is.
+      if (isSavedOffline(res)) return
+      const { data } = res
       toast.success('Invoice marked fulfilled — stock deducted and GL posted')
       setInvoices((prev) => prev.map((i) => (i.id === invoiceId ? data : i)))
       if (selected?.id === invoiceId) { setSelected(data); setDetail(data) }
@@ -417,13 +420,15 @@ export default function SalesPage() {
       const [d, m, y] = extendDueDate.split('/')
       const isoDate = `${y}-${m}-${d}`
       const res = await salesApi.extendDueDate(selected.id, { new_due_date: isoDate, reason: extendReason })
-      setDetail(res.data)
-      setSelected(res.data)
-      setInvoices((prev) => prev.map((i) => i.id === selected.id ? res.data : i))
+      if (!isSavedOffline(res)) {   // offline the answer is not an invoice
+        setDetail(res.data)
+        setSelected(res.data)
+        setInvoices((prev) => prev.map((i) => i.id === selected.id ? res.data : i))
+      }
       setShowExtendDue(false)
       setExtendDueDate('')
       setExtendReason('')
-      toast.success('Due date extended')
+      if (!isSavedOffline(res)) toast.success('Due date extended')
     } catch (err: any) {
       const msg = err?.response?.data?.error
       toast.error(typeof msg === 'string' ? msg : 'Failed to extend due date')

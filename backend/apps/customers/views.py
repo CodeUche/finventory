@@ -42,6 +42,8 @@ class CustomerFilter(django_filters.FilterSet):
 
 
 class CustomerViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "record_debit", "set_opening_balance")
+
     export_filename = 'customers'
     export_fields = [
         ('Name', 'name'),

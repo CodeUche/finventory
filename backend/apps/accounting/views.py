@@ -460,6 +460,8 @@ class AccountSubTypeViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class JournalEntryViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "reverse", "import_entries")
+
     serializer_class = JournalEntrySerializer
     permission_classes = [IsAuthenticated, IsAccountant, _PlanAccounting, _ModAccess_accounting]
 
@@ -778,6 +780,8 @@ class AssetTypeViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class FixedAssetViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "dispose", "revalue", "record_usage")
+
     serializer_class = FixedAssetSerializer
     permission_classes = [IsAuthenticated, IsAccountant, _PlanAccounting, _ModAccess_accounting]
 

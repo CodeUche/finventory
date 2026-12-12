@@ -26,7 +26,11 @@ How it works
     transaction back, key row included, so a corrected retry with the same key can go
     through.
   * the same key with a DIFFERENT body is a 409 (a key is for one request only).
-  * keys expire after 24 hours. No header = idempotency skipped.
+  * keys are kept for 30 days: a save queued on a device can be replayed long after
+    the first attempt reached the server. No header = idempotency skipped.
+
+Viewsets that use TenantFilterMixin can opt actions in without calling this directly:
+    idempotent_actions = ("create", "pay")
 """
 
 import hashlib
@@ -41,7 +45,7 @@ from rest_framework.response import Response
 
 logger = logging.getLogger(__name__)
 
-_TTL_HOURS = 24
+_TTL_HOURS = 24 * 30
 _MAX_KEY_LEN = 255      # the client's key is hashed before it is stored, so its length cannot overflow the column
 SUCCESS_STATUSES = (200, 201, 202, 204)
 

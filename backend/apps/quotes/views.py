@@ -21,6 +21,8 @@ from decimal import Decimal
 
 
 class QuoteViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "convert")
+
     serializer_class = QuoteSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanQuotes, _ModAccess_quotes]
     filterset_fields = ['status']

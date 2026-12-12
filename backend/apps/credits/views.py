@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 class CreditTransactionViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
     """View credit transaction history per customer."""
 
+    idempotent_actions = ("record_payment",)
+
     queryset = CreditTransaction.objects.select_related("customer", "invoice")
     serializer_class = CreditTransactionSerializer
     permission_classes = [IsAuthenticated, IsAccountant]

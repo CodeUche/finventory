@@ -58,6 +58,29 @@ class TenantFilterMixin:
 
     tenant_field: str = "organisation"
 
+    #: POST actions ("create" or an @action name) that must run only once per
+    #: Idempotency-Key. The desktop/web app sends one with every save and sends the
+    #: same one again when it replays a save that timed out. Opt in only actions that
+    #: are safe to run inside one transaction (no outside payment calls).
+    idempotent_actions: tuple = ()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)     # authentication and permissions first
+        action = getattr(self, "action", None)
+        if request.method != "POST" or action not in self.idempotent_actions:
+            return
+        if not request.headers.get("Idempotency-Key"):
+            return
+        from apps.core.idempotency import run_idempotent
+        handler = self.post                           # DRF looks the handler up after initial()
+        name = f"{type(self).__name__}.{action}:{kwargs.get('pk', '')}"
+
+        def once(req, *a, **kw):
+            self._get_organisation()                  # sets request.organisation
+            return run_idempotent(req, name, lambda: handler(req, *a, **kw))
+
+        self.post = once
+
     def _get_organisation(self):
         """
         Resolve (and cache) the organisation for this request.

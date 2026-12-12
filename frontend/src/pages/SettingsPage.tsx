@@ -158,6 +158,10 @@ export default function SettingsPage() {
     const lvl = modulePermissions?.['settings'] ?? 'none'
     return lvl !== 'none'
   })()
+  // Mirrors OrganisationViewSet.update: saving company details and accounting settings needs the
+  // settings tick "Enter & Save" or full (owners and admins have it). Bank details, VAT settings,
+  // logo and stamp are owner/admin only (isOwner).
+  const canEditCompany = isOwner || ['write', 'edit'].includes(modulePermissions?.['settings'] ?? 'none')
   const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<Tab>(() => {
     const t = searchParams.get('tab') as Tab | null
@@ -711,7 +715,7 @@ export default function SettingsPage() {
     // Validate bank details: either all blank, or account number + bank name + account name must all be filled
     const { bank_name, bank_account_number, bank_account_name } = company
     const bankFieldsFilled = [bank_name, bank_account_number, bank_account_name].filter(Boolean)
-    if (bankFieldsFilled.length > 0 && bankFieldsFilled.length < 3) {
+    if (isOwner && bankFieldsFilled.length > 0 && bankFieldsFilled.length < 3) {
       toast.error('Please complete all bank details: bank name, account number, and account name are all required.')
       return
     }
@@ -738,10 +742,13 @@ export default function SettingsPage() {
         address: company.address,
         phone: company.phone,
         email: company.email,
-        bank_name: company.bank_name,
-        bank_account_number: company.bank_account_number,
-        bank_account_name: company.bank_account_name,
-        bank_sort_code: company.bank_sort_code,
+        // Owner/admin only: the server refuses the whole save if anyone else sends them.
+        ...(isOwner ? {
+          bank_name: company.bank_name,
+          bank_account_number: company.bank_account_number,
+          bank_account_name: company.bank_account_name,
+          bank_sort_code: company.bank_sort_code,
+        } : {}),
         brand_color: brandColorToSave(company.brand_color, organisation?.brand_color_raw),
         invoice_company_name: company.invoice_company_name,
         company_name_font: company.company_name_font,
@@ -1385,12 +1392,14 @@ export default function SettingsPage() {
                   <Building2 size={28} className="text-slate-500" />
                 )}
               </div>
+              {isOwner && (
               <button
                 onClick={() => logoRef.current?.click()}
                 className="absolute inset-0 rounded-2xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
               >
                 <Camera size={18} className="text-white" />
               </button>
+              )}
               <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={handleLogoChange} />
             </div>
             <div>
@@ -1406,6 +1415,7 @@ export default function SettingsPage() {
                   {organisation?.id?.slice(0, 8)}… <Copy size={10} />
                 </button>
               </p>
+              {isOwner && (
               <div className="flex items-center gap-3 mt-1">
                 <button onClick={() => logoRef.current?.click()} className="text-xs text-brand-400 hover:text-brand-300">
                   Change logo
@@ -1420,9 +1430,11 @@ export default function SettingsPage() {
                   </button>
                 )}
               </div>
+              )}
             </div>
           </div>
 
+          <fieldset disabled={!canEditCompany} className="space-y-6 min-w-0">
           <div className="grid grid-cols-2 gap-4">
             <div className="col-span-2">
               <label className="label">Company Name</label>
@@ -1515,10 +1527,15 @@ export default function SettingsPage() {
               ].map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
+          </fieldset>
 
+          {canEditCompany ? (
           <button onClick={saveCompany} disabled={savingCompany} className="btn-primary">
             {savingCompany ? <><Loader2 size={16} className="animate-spin" /> Saving…</> : 'Save Organisation Settings'}
           </button>
+          ) : (
+            <p className="text-sm text-slate-400">You can view these settings. Ask an owner or admin to change them.</p>
+          )}
         </div>
         )}
         </div>
@@ -3619,6 +3636,7 @@ export default function SettingsPage() {
               role="switch"
               aria-checked={!!organisation?.strict_gl_mode}
               aria-label="Strict GL Mode"
+              disabled={!canEditCompany}
               onClick={async () => {
                 const newVal = !organisation?.strict_gl_mode
                 try {
@@ -3706,6 +3724,7 @@ export default function SettingsPage() {
               </div>
               <input
                 type="number" min="0" step="1000"
+                disabled={!canEditCompany}
                 className="input w-40 text-right"
                 defaultValue={organisation?.fixed_asset_capitalisation_threshold ?? '100000'}
                 onBlur={async (e) => {
@@ -3732,6 +3751,7 @@ export default function SettingsPage() {
                     role="switch"
                     aria-checked={!!on}
                     aria-label={row.label}
+                    disabled={!canEditCompany}
                     onClick={async () => {
                       try {
                         const { data } = await orgApi.update(organisation!.id, { [row.key]: !on })

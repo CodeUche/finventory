@@ -86,6 +86,8 @@ def wht_service_tin_ok(supplier):
 
 
 class BillViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "approve", "pay")
+
     export_filename = 'bills'
     export_fields = [
         ('Bill #', 'bill_number'),

@@ -20,6 +20,8 @@ from .services import PurchaseInvoiceService, PurchaseService
 
 
 class PurchaseOrderViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "receive", "record_invoice", "quick_receive", "convert_to_bill")
+
     export_filename = 'purchase_orders'
     export_fields = [
         ('PO #', 'po_number'),
@@ -282,6 +284,8 @@ from .services import PurchaseReturnService  # noqa: E402
 
 class PurchaseReturnViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """List/create supplier purchase returns. Returns are immutable once created."""
+
+    idempotent_actions = ("create",)
 
     serializer_class = PurchaseReturnSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPurchases, _ModAccess_purchases]
