@@ -12,4 +12,4 @@ Editing this file before a release is the difference between a user seeing
 
 ---
 
-Returns now take the returned goods off what the customer owes, and invoices and receipts show a Returns line. Products with VAT ticked and no VAT class now charge the standard 7.5%. Closing a year locks it, and bank reconciliation only completes when it balances. A slow save no longer creates the invoice twice, receipts no longer print the web address, and partner figures are clearer.
+Paying to subscribe to a plan now works from the checkout screen. This update also includes tax and payroll accuracy fixes.
