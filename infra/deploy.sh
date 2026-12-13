@@ -71,7 +71,7 @@ if [ "$DRY_RUN" = "1" ]; then say "DRY_RUN=1 — stopping here, nothing changed.
 # Terraform state on 2026-09-06 so that a forgotten var could never destroy the
 # database credentials. Re-supplying it here would quietly pull it back under
 # Terraform management and undo that. Rotate it with put-secret-value instead.
-SECRET_VARS="field_encryption_key brevo_api_key sentry_dsn paystack_secret_key
+SECRET_VARS="field_encryption_key brevo_api_key sentry_dsn paystack_secret_key paystack_public_key
 flutterwave_secret_key nango_secret_key nango_webhook_secret telegram_bot_token
 telegram_webhook_secret groq_api_key posthog_api_key digitax_app_api_key
 digitax_webhook_secret"
