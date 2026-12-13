@@ -104,7 +104,36 @@ class ComboComponentSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ProductSerializer(serializers.ModelSerializer):
+class _CostVisibilityMixin:
+    def _can_view_cost(self, instance) -> bool:
+        """
+        Same visibility rule as before, but resolved ONCE per request instead of
+        once per product (the old per-row Membership.get + lazy organisation
+        fetch cost 2 queries per product — the other half of the list N+1).
+        Uses organisation_id (already on the row) to avoid fetching the org.
+        """
+        cached = getattr(self, "_cost_visibility_cache", None)
+        if cached is not None and cached[0] == instance.organisation_id:
+            return cached[1]
+
+        request = self.context.get("request")
+        allowed = False
+        if request and request.user and request.user.is_authenticated:
+            try:
+                from apps.tenancy.models import Membership
+                membership = Membership.objects.get(
+                    organisation_id=instance.organisation_id,
+                    user=request.user,
+                    is_active=True,
+                )
+                allowed = membership.role in _OWNER_ROLES or request.user.is_superuser
+            except Membership.DoesNotExist:
+                allowed = False
+        self._cost_visibility_cache = (instance.organisation_id, allowed)
+        return allowed
+
+
+class ProductSerializer(_CostVisibilityMixin, serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     images = ProductImageSerializer(many=True, read_only=True)
     total_stock = serializers.SerializerMethodField()
@@ -258,38 +287,13 @@ class ProductSerializer(serializers.ModelSerializer):
             validated_data["barcode"] = Product.generate_barcode(organisation, symbology)
         return super().create(validated_data)
 
-    def _can_view_cost(self, instance) -> bool:
-        """
-        Same visibility rule as before, but resolved ONCE per request instead of
-        once per product (the old per-row Membership.get + lazy organisation
-        fetch cost 2 queries per product — the other half of the list N+1).
-        Uses organisation_id (already on the row) to avoid fetching the org.
-        """
-        cached = getattr(self, "_cost_visibility_cache", None)
-        if cached is not None and cached[0] == instance.organisation_id:
-            return cached[1]
-
-        request = self.context.get("request")
-        allowed = False
-        if request and request.user and request.user.is_authenticated:
-            try:
-                from apps.tenancy.models import Membership
-                membership = Membership.objects.get(
-                    organisation_id=instance.organisation_id,
-                    user=request.user,
-                    is_active=True,
-                )
-                allowed = membership.role in _OWNER_ROLES or request.user.is_superuser
-            except Membership.DoesNotExist:
-                allowed = False
-        self._cost_visibility_cache = (instance.organisation_id, allowed)
-        return allowed
-
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if not self._can_view_cost(instance):
             data.pop("owner_cost_price", None)
             data.pop("cost_price", None)
+            for variant in data.get("variants") or []:
+                variant.pop("cost_price", None)
         return data
 
 
@@ -410,7 +414,7 @@ class StockItemSerializer(serializers.ModelSerializer):
         return eta.isoformat() if eta else None
 
 
-class StockMovementSerializer(serializers.ModelSerializer):
+class StockMovementSerializer(_CostVisibilityMixin, serializers.ModelSerializer):
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
 
@@ -428,6 +432,12 @@ class StockMovementSerializer(serializers.ModelSerializer):
 
     def get_has_attachment(self, obj) -> bool:
         return bool(getattr(obj, "attachment", None))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._can_view_cost(instance):
+            data.pop("unit_cost", None)
+        return data
 
 
 class StockAdjustmentSerializer(serializers.Serializer):

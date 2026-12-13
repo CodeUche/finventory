@@ -1124,7 +1124,7 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                     approved_by=request.user,
                     attachment=d.get("attachment"),
                 )
-            data = dict(StockMovementSerializer(movement).data)
+            data = dict(StockMovementSerializer(movement, context={"request": request}).data)
             try:
                 warning = InventoryService.shrinkage_warning(org)
             except Exception:  # a warning must never undo a stock count
@@ -1179,8 +1179,8 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             )
             return Response({
                 "reference": result["reference"],
-                "out": StockMovementSerializer(result["out"]).data,
-                "in": StockMovementSerializer(result["in"]).data,
+                "out": StockMovementSerializer(result["out"], context={"request": request}).data,
+                "in": StockMovementSerializer(result["in"], context={"request": request}).data,
             }, status=201)
         except ValueError as e:
             return Response({"error": str(e)}, status=422)

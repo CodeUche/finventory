@@ -8,6 +8,7 @@ from decimal import Decimal
 from unittest.mock import patch, MagicMock
 
 from apps.core.middleware import SENTINEL, _set_org
+from apps.subscriptions.models import Plan, Subscription
 from apps.tenancy.models import CommissionLedger, EmailConfig, PartnerClientLink, PartnerInvoice, PartnerProfile
 from apps.tenancy.test_partner_screens_under_rls import T, Base, make_user
 
@@ -62,6 +63,44 @@ class CommissionApplyOwnership(Base):
         res = self.apply(self.a)
         self.assertNotEqual(res.status_code, 403, getattr(res, "data", None))
         self.assertNotEqual(res.status_code, 404)
+
+
+class CommissionApplyRepeatAndCap(Base):
+    def setUp(self):
+        super().setUp()
+        CommissionLedger.objects.create(
+            partner_profile=self.profile, event_type="subscription_payment",
+            commission_amount=Decimal("500000.00"), status="confirmed", reference="seed-balance",
+        )
+        self.link(self.a)
+        self.a.refresh_from_db()
+        plan = Plan.objects.create(name="Audit Paid Plan", slug="audit-paid-plan", price=Decimal("22500.00"))
+        Subscription.objects.filter(id=self.a.subscription_id).update(plan=plan, status="active")
+
+    def apply(self, amount):
+        return self.call("post", f"{T}/partner/commission/apply/",
+                         data={"subscription_id": str(self.a.subscription_id), "amount_to_apply": amount})
+
+    def spent(self):
+        rows = CommissionLedger.objects.filter(event_type="credit_applied")
+        return -sum((r.commission_amount for r in rows), Decimal("0"))
+
+    def period_end(self):
+        return Subscription.objects.get(id=self.a.subscription_id).current_period_end
+
+    def test_only_the_plan_price_is_taken_when_more_is_offered(self):
+        res = self.apply("50000.00")
+        self.assertEqual(res.status_code, 200, getattr(res, "data", None))
+        self.assertEqual(res.data["path"], "A")
+        self.assertEqual(self.spent(), Decimal("22500.00"))
+
+    def test_asking_again_does_not_renew_for_free(self):
+        self.assertEqual(self.apply("22500.00").status_code, 200)
+        renewed_until = self.period_end()
+        res = self.apply("22500.00")
+        self.assertEqual(res.status_code, 409, getattr(res, "data", None))
+        self.assertEqual(self.period_end(), renewed_until)
+        self.assertEqual(self.spent(), Decimal("22500.00"))
 
 
 class PartnerInvoiceSend(Base):

@@ -72,3 +72,32 @@ class QuotePricingTests(TestCase):
         q = self._quote([{"product": str(self.taxed.id), "quantity": 2, "tax_rate": "0"}])
         self.assertEqual(Decimal(str(q["total_amount"])), Decimal("3000"))
         self.assertEqual(self._convert(q["id"]).total_amount, Decimal("3000"))
+
+
+class QuoteCannotUseAnotherBusinessesRecords(TestCase):
+    """Editing a quote must not attach another business's customer or warehouse."""
+
+    def setUp(self):
+        QuotePricingTests.setUp(self)  # same business, stock and customer
+        other_owner = _make_user("quotes_other@example.com")
+        other_org = _make_org(other_owner, "Other Quotes Org")
+        self.their_customer = Customer.objects.create(organisation=other_org, name="Not yours", customer_type="retail")
+        self.their_wh = Warehouse.objects.create(organisation=other_org, name="Theirs", is_default=True)
+        self.q = QuotePricingTests._quote(self, [{"product": str(self.taxed.id), "quantity": 1}])
+
+    def test_another_businesss_customer_is_refused(self):
+        res = self.client.patch(f"/api/v1/quotes/{self.q['id']}/", {"customer": str(self.their_customer.id)}, format="json")
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("customer", res.data["error"]["detail"])
+        res = self.client.patch(f"/api/v1/quotes/{self.q['id']}/", {"warehouse": str(self.their_wh.id)}, format="json")
+        self.assertEqual(res.status_code, 400, res.data)
+        from apps.quotes.models import Quote
+        quote = Quote.objects.get(id=self.q["id"])
+        self.assertEqual(quote.customer_id, self.customer.id)
+        self.assertEqual(quote.warehouse_id, self.wh.id)
+
+    def test_your_own_customer_is_still_accepted(self):
+        mine = Customer.objects.create(organisation=self.org, name="Second buyer", code="BUYER-2", customer_type="retail")
+        res = self.client.patch(f"/api/v1/quotes/{self.q['id']}/", {"customer": str(mine.id)}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(str(res.data["customer"]), str(mine.id))

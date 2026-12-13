@@ -2119,7 +2119,7 @@ class PartnerViewSet(viewsets.ViewSet):
 
         available = CommissionService.available_balance(profile)
         plan_price = Decimal(str(sub.plan.price))
-        apply_amount = min(amount, available)
+        apply_amount = min(amount, available, plan_price)
 
         if apply_amount <= 0 or available <= 0:
             return Response({"error": "No confirmed credits available to apply."}, status=400)
@@ -2129,12 +2129,17 @@ class PartnerViewSet(viewsets.ViewSet):
 
         try:
             with _tx.atomic():
-                CommissionService.apply_credit(
+                recorded = CommissionService.apply_credit(
                     partner_profile=profile,
                     subscription=sub,
                     amount=apply_amount,
                     idempotency_key=idempotency_key,
                 )
+                if not recorded:
+                    return Response(
+                        {"error": "Credits have already been applied to this subscription."},
+                        status=409,
+                    )
                 # Path A — fully covered: activate subscription directly
                 if remainder == 0:
                     SubscriptionService.upgrade_plan(target_org, sub.plan)

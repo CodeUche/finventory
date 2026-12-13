@@ -485,6 +485,20 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                     )},
                     status=422,
                 )
+            # The rest are just as much the result of events: a confirmed sale set back to
+            # "draft" could then be deleted with its stock and ledger entries left behind, and
+            # "overdue", "credit" and "returned" are worked out from dates, terms and returns.
+            # An edit may only switch an unconfirmed invoice between draft and proforma.
+            unconfirmed = {Invoice.Status.DRAFT, Invoice.Status.PROFORMA}
+            if new_status != invoice.status and not (
+                    invoice.status in unconfirmed and new_status in unconfirmed):
+                return Response(
+                    {"error": (
+                        "An invoice's status changes when something happens to it (confirm, pay, "
+                        "return or void). Only a draft or proforma can be switched between the two."
+                    )},
+                    status=422,
+                )
 
         # Filter data to only allowed fields
         filtered_data = {k: v for k, v in request.data.items() if k in ALLOWED_FIELDS}
@@ -497,6 +511,8 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 filtered_data.pop(blank_means_unchanged, None)
         serializer = self.get_serializer(invoice, data=filtered_data, partial=True)
         serializer.is_valid(raise_exception=True)
+        from apps.core.mixins import _refuse_other_business_links
+        _refuse_other_business_links(serializer.validated_data, invoice.organisation)  # the folder
         serializer.save()
         return Response(serializer.data)
 

@@ -1041,3 +1041,52 @@ class ProductCustomFieldsTests(TestCase):
         self.assertEqual(res.status_code, 200, msg=str(res.data))
         p.refresh_from_db()
         self.assertEqual(p.custom_fields, {"Color": "Blue"})
+
+
+class CostHiddenFromStaffTests(TestCase):
+    """Cost is owner/admin only on the product itself; variants and stock history must agree."""
+
+    def setUp(self):
+        from apps.inventory.services import InventoryService
+        from apps.tenancy.models import Membership, ModulePermission
+
+        self.owner = _make_user("cost_owner@example.com")
+        self.org = _make_org(self.owner, "Cost Org")
+        self.wh = _make_warehouse(self.org)
+        self.template = Product.objects.create(
+            organisation=self.org, sku="SHOE", name="Shoe",
+            product_type=Product.ProductType.VARIABLE,
+            cost_price=Decimal("0"), selling_price=Decimal("0"),
+        )
+        variant = Product.objects.create(
+            organisation=self.org, sku="SHOE-42", name="Shoe 42", product_type="physical",
+            parent_product=self.template, variant_attributes={"Size": "42"},
+            cost_price=Decimal("7000"), selling_price=Decimal("12000"),
+        )
+        InventoryService.record_movement(
+            organisation=self.org, product=variant, warehouse=self.wh, quantity=Decimal("3"),
+            movement_type="opening", unit_cost=Decimal("7000"), reference="seed", created_by=self.owner,
+        )
+        staff = _make_user("cost_staff@example.com")
+        membership = Membership.objects.create(user=staff, organisation=self.org, role="staff", is_active=True)
+        ModulePermission.objects.create(membership=membership, module="inventory", access_level="view")
+        self.staff_client = _auth_client(staff, self.org)
+        self.owner_client = _auth_client(self.owner, self.org)
+
+    def test_staff_see_no_variant_cost(self):
+        res = self.staff_client.get(f"/api/v1/inventory/products/{self.template.id}/")
+        self.assertEqual(res.status_code, 200, msg=str(res.data))
+        self.assertTrue(res.data["variants"])
+        self.assertTrue(all("cost_price" not in v for v in res.data["variants"]))
+        owner = self.owner_client.get(f"/api/v1/inventory/products/{self.template.id}/")
+        self.assertEqual(Decimal(str(owner.data["variants"][0]["cost_price"])), Decimal("7000"))
+
+    def test_staff_see_no_unit_cost_in_stock_history(self):
+        res = self.staff_client.get("/api/v1/inventory/movements/")
+        self.assertEqual(res.status_code, 200, msg=str(res.data))
+        rows = res.data["results"] if isinstance(res.data, dict) else res.data
+        self.assertTrue(rows)
+        self.assertTrue(all("unit_cost" not in r for r in rows))
+        owner = self.owner_client.get("/api/v1/inventory/movements/")
+        owner_rows = owner.data["results"] if isinstance(owner.data, dict) else owner.data
+        self.assertIn("unit_cost", owner_rows[0])

@@ -3582,6 +3582,8 @@ class AccountingService:
         elif model_name == 'bill':
             from apps.bills.models import Bill
             obj = Bill.objects.get(id=object_id, organisation=organisation)
+            if obj.status == Bill.VOIDED:
+                return False, "This bill is voided; nothing to post."
             if obj.source_purchase_order_id and obj.source_purchase_order.billed_before_receipt:
                 # A bill made by "Convert to bill" before the goods arrived is booked by the PO's own
                 # journal. Re-posting it as a normal approved bill would book the cost twice.

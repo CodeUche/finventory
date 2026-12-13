@@ -322,6 +322,26 @@ class InvoiceStatusBypassTests(TestCase):
         self.invoice.refresh_from_db()
         self.assertEqual(self.invoice.notes, "Customer asked to hold")
 
+    def test_a_confirmed_sale_cannot_be_set_back_to_draft(self):
+        """Set back to draft, a confirmed sale could be deleted with its stock and ledger
+        entries left behind; overdue, credit and returned are worked out, not typed."""
+        Invoice.objects.filter(pk=self.invoice.pk).update(status=Invoice.Status.CONFIRMED)
+        for bad in (Invoice.Status.DRAFT, Invoice.Status.PROFORMA, Invoice.Status.OVERDUE,
+                    Invoice.Status.CREDIT, Invoice.Status.RETURNED):
+            with self.subTest(status=bad):
+                res = self._patch({"status": bad})
+                self.assertEqual(res.status_code, 422, res.content[:300])
+                self.invoice.refresh_from_db()
+                self.assertEqual(self.invoice.status, Invoice.Status.CONFIRMED)
+
+    def test_a_proforma_can_still_switch_to_draft_and_back(self):
+        res = self._patch({"status": Invoice.Status.DRAFT})
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        res = self._patch({"status": Invoice.Status.PROFORMA})
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.status, Invoice.Status.PROFORMA)
+
 
 class ProductHistoryOpeningBalanceTests(TestCase):
     """
