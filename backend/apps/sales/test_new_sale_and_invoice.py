@@ -64,7 +64,7 @@ class Base(TestCase):
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.goods = Product.objects.create(
             organisation=self.org, sku="G1", name="Goods", product_type="physical",
-            cost_price=600, selling_price=1000, unit_of_measure="unit",
+            cost_price=600, selling_price=1000, unit_of_measure="unit", is_taxable=False,
         )
         InventoryService.record_movement(
             organisation=self.org, product=self.goods, warehouse=self.wh, quantity=D("100"),
@@ -72,7 +72,7 @@ class Base(TestCase):
         )
         self.service = Product.objects.create(
             organisation=self.org, sku="S1", name="Service", product_type="service",
-            cost_price=0, selling_price=1000, unit_of_measure="unit",
+            cost_price=0, selling_price=1000, unit_of_measure="unit", is_taxable=False,
         )
 
     # ── helpers ─────────────────────────────────────────────────────────────

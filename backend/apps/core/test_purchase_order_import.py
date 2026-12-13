@@ -130,6 +130,8 @@ class PurchaseOrderImportTests(TestCase):
         self.assertEqual(Decimal(str(po.total_amount)), Decimal("1075.00"))
 
     def test_delivery_amount_and_discount_are_applied(self):
+        # this test is about discount and delivery; a taxable product with no class now adds 7.5% VAT
+        Product.objects.filter(organisation=self.org, sku="IMP-1").update(is_taxable=False)
         csv_text = (
             "po_number,supplier_name,warehouse_name,order_date,product_sku,quantity,unit_cost,discount_percent,delivery_amount\n"
             "PO-DISC,Import Supplies Ltd,Main Warehouse,2026-01-10,IMP-1,1,1000,10,500\n"

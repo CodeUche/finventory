@@ -161,7 +161,9 @@ class ScreensAndOtherPaths(DefaultVatBase):
 
     def order(self, vat_registered, product=None):
         _upgrade_to_business(self.org)
-        supplier = Supplier.objects.create(organisation=self.org, name="Sup", vat_registered=vat_registered)
+        n = Supplier.objects.filter(organisation=self.org).count()
+        supplier = Supplier.objects.create(
+            organisation=self.org, name=f"Sup {n}", code=f"SUP{n}", vat_registered=vat_registered)
         product = product or self.product()
         res = self.api.post("/api/v1/purchases/orders/", {
             "supplier": str(supplier.id), "warehouse": str(self.wh.id), "order_date": "2026-01-05",
