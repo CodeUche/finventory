@@ -10,6 +10,7 @@ from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection, connections
 from django.test import TransactionTestCase
 from django.utils import timezone
@@ -101,6 +102,13 @@ class ReplayCreatesOnceTests(Base):
 @skipUnless(connection.vendor == "postgresql", "needs real row locks (pytest_postgres.ini)")
 class ReplayWhileFirstStillRunningTests(TransactionTestCase):
     serialized_rollback = True
+
+    def _fixture_setup(self):
+        # A TransactionTestCase that ran earlier flushed the database and Django rebuilt the
+        # content types and permissions. Restoring the saved copy on top of those collides on
+        # (app_label, model), so clear them first and let the restore put them back.
+        ContentType.objects.all().delete()
+        super()._fixture_setup()
 
     def setUp(self):
         Base.setUp(self)
