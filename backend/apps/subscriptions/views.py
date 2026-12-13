@@ -10,7 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role
+from apps.core.permissions import IsOwnerOrAdmin, has_minimum_role, IsTenantMember
 from apps.core.tenant_context import bound_to
 
 from .models import IntegrationProduct, PaymentHistory, Plan, Subscription
@@ -209,9 +209,29 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
             # subscription_id FK points to a deleted row — treat as no subscription
             return None
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated, IsTenantMember | IsOwnerOrAdmin])
     def current(self, request):
-        """GET /api/v1/subscriptions/current/ — Current subscription status."""
+        """GET /api/v1/subscriptions/current/ — Current subscription status.
+
+        The app asks this for every member. Only an owner or admin gets the billing
+        record. Anyone else in the business gets just what the screens need to apply
+        the plan: its name, its gated features and whether it has run out. No price,
+        dates, ids or payment details.
+        """
+        if not (request.user.is_superuser
+                or has_minimum_role(request.user, request.organisation, "admin")):
+            sub = self.get_object()
+            plan = sub.plan if sub else None
+            features = (plan.features or {}) if plan else {}
+            return Response({
+                "restricted": True,
+                "is_expired": bool(sub) and not sub.is_active,
+                # Named keys only: the features dict also holds commercial terms.
+                "plan": {
+                    "name": plan.name,
+                    "features": {k: features[k] for k in ("modules", "tax_engine") if k in features},
+                } if plan else None,
+            })
         sub = self.get_object()
         if not sub:
             return Response({"detail": "No active subscription."}, status=404)

@@ -100,9 +100,11 @@ class ProductViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.Model
 
     GET /inventory/products/low-stock/ — products below reorder level
     """
+
+    idempotent_actions = ("create", "set_opening_balance")
     unique_error_message = "A product with that SKU already exists in your organisation."
 
-    queryset = Product.objects.select_related("category", "tax_class")
+    queryset = Product.objects.select_related("category", "tax_class", "organisation")
     serializer_class = ProductSerializer
     # The register (sales write) may only READ the list / one product, so a
     # cashier can sell without a separate inventory permission.
@@ -742,6 +744,8 @@ class ProductViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.Model
 
 
 class BatchViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+
     queryset = Batch.objects.select_related("product", "warehouse")
     serializer_class = BatchSerializer
     permission_classes = [IsAuthenticated, IsStaff, _ModAccess_inventory]
@@ -1054,6 +1058,8 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     Create-only for adjustments; history is read-only.
     """
 
+    idempotent_actions = ("create", "adjust", "transfer")
+
     queryset = StockMovement.objects.select_related("product", "warehouse", "batch")
     serializer_class = StockMovementSerializer
     permission_classes = [IsAuthenticated, IsStaff, _ModAccess_inventory]
@@ -1118,7 +1124,7 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                     approved_by=request.user,
                     attachment=d.get("attachment"),
                 )
-            data = dict(StockMovementSerializer(movement).data)
+            data = dict(StockMovementSerializer(movement, context={"request": request}).data)
             try:
                 warning = InventoryService.shrinkage_warning(org)
             except Exception:  # a warning must never undo a stock count
@@ -1173,8 +1179,8 @@ class StockMovementViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             )
             return Response({
                 "reference": result["reference"],
-                "out": StockMovementSerializer(result["out"]).data,
-                "in": StockMovementSerializer(result["in"]).data,
+                "out": StockMovementSerializer(result["out"], context={"request": request}).data,
+                "in": StockMovementSerializer(result["in"], context={"request": request}).data,
             }, status=201)
         except ValueError as e:
             return Response({"error": str(e)}, status=422)

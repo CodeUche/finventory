@@ -86,6 +86,15 @@ def _revenue_recognised_q(prefix, date_from, date_to):
     )
 
 
+def _sales_not_in_books(organisation) -> int:
+    """Sales the ledger does not have (an account was not mapped), so no profit figure includes them."""
+    from apps.sales.models import Invoice
+
+    return Invoice.objects.filter(
+        organisation=organisation, gl_post_status__in=("not_configured", "failed"),
+    ).exclude(status__in=("voided", "draft", "proforma")).count()
+
+
 def _ledger_pnl(organisation, date_from, date_to):
     """Every P&L figure from posted ledger lines dated in the period.
 
@@ -437,9 +446,7 @@ class ReportService:
 
         # Sales the ledger does not have (an account was not mapped): not in this report.
         from apps.accounting.services import AccountingService
-        unposted = Invoice.objects.filter(
-            organisation=organisation, gl_post_status__in=("not_configured", "failed"),
-        ).exclude(status__in=("voided", "draft", "proforma")).count()
+        unposted = _sales_not_in_books(organisation)
 
         # Proof against the ledger for the same dates (by construction this is 0).
         ledger_net = _ledger_net_profit(organisation, date_from, date_to)
@@ -547,10 +554,7 @@ class ReportService:
         """Individual invoices for one customer (or all walk-in invoices) in the period."""
         from apps.sales.models import Invoice
 
-        qs = Invoice.objects.filter(
-            organisation=organisation,
-            status__in=["paid", "confirmed", "partially_paid", "credit", "overdue"],
-        )
+        qs = Invoice.objects.filter(organisation=organisation, status__in=POSTED_SALE_STATUSES)
         if customer_id is None:
             qs = qs.filter(customer__isnull=True)
         else:
@@ -732,14 +736,10 @@ class ReportService:
     def ar_aging(organisation, as_of: Optional[date] = None) -> dict:
         """Bucket outstanding invoices by days overdue."""
         from datetime import date as _date
-        from apps.sales.models import Invoice
+        from apps.sales.balances import open_invoices
 
         as_of = as_of or timezone.localdate()
-        invoices = Invoice.objects.filter(
-            organisation=organisation,
-            status__in=["confirmed", "credit", "partially_paid", "overdue"],
-            amount_due__gt=0,
-        ).select_related("customer")
+        invoices = open_invoices(organisation).select_related("customer")
 
         buckets = {
             "current": Decimal("0"),

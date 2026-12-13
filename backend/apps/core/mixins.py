@@ -41,6 +41,34 @@ def _safe_str(v):
         return '(unrepresentable)'
 
 
+def _refuse_other_business_links(validated_data, org):
+    """Stop a save from linking to another business's record.
+
+    A writable link field (customer, warehouse, account, ...) looks its value up
+    across every business, so without this a crafted request could attach, say,
+    another business's customer to your quote. Records with no business of their
+    own (shared, built-in ones) are still allowed.
+    """
+    from rest_framework.exceptions import ValidationError
+
+    if org is None:
+        return
+    errors = {}
+    for field, value in validated_data.items():
+        for item in (value if isinstance(value, (list, tuple)) else [value]):
+            if getattr(item, "_meta", None) is None:
+                continue
+            # The record's own business field, if a serializer left it writable.
+            owner_id = item.pk if field == "organisation" else getattr(item, "organisation_id", None)
+            if owner_id is None:
+                continue
+            if str(owner_id) != str(org.pk):
+                errors[field] = [f'Invalid pk "{item.pk}" - object does not exist.']
+                break
+    if errors:
+        raise ValidationError(errors)
+
+
 def _changes_from_data(validated_data):
     """Build a simple changes dict from serializer.validated_data (for CREATE events)."""
     changes = {}
@@ -57,6 +85,32 @@ class TenantFilterMixin:
     """
 
     tenant_field: str = "organisation"
+
+    #: POST actions ("create" or an @action name) that must run only once per
+    #: Idempotency-Key. The desktop/web app sends one with every save and sends the
+    #: same one again when it replays a save that timed out. Opt in only actions that
+    #: are safe to run inside one transaction (no outside payment calls).
+    idempotent_actions: tuple = ()
+    #: True on views that hold personal data: the saved answer is just status + record id.
+    idempotent_slim: bool = False
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)     # authentication and permissions first
+        action = getattr(self, "action", None)
+        if request.method != "POST" or action not in self.idempotent_actions:
+            return
+        if not request.headers.get("Idempotency-Key"):
+            return
+        from apps.core.idempotency import run_idempotent
+        handler = self.post                           # DRF looks the handler up after initial()
+        name = f"{type(self).__name__}.{action}:{kwargs.get('pk', '')}"
+
+        def once(req, *a, **kw):
+            self._get_organisation()                  # sets request.organisation
+            return run_idempotent(req, name, lambda: handler(req, *a, **kw),
+                                  slim=self.idempotent_slim)
+
+        self.post = once
 
     def _get_organisation(self):
         """
@@ -118,11 +172,13 @@ class TenantFilterMixin:
     def perform_create(self, serializer):
         """Inject organisation on create + write audit log."""
         org = self._get_organisation()
+        _refuse_other_business_links(serializer.validated_data, org)
         serializer.save(**{self.tenant_field: org})
         self._write_audit('create', serializer.instance, _changes_from_data(serializer.validated_data))
 
     def perform_update(self, serializer):
         """Save + write audit log with field-level diff."""
+        _refuse_other_business_links(serializer.validated_data, self._get_organisation())
         instance = serializer.instance
         before = {f: getattr(instance, f, None) for f in serializer.validated_data}
         serializer.save()

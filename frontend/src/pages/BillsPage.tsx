@@ -317,14 +317,20 @@ export default function BillsPage() {
     finally { setSaving(false) }
   }
 
+  // After approve / void / pay the list is read past the cache: those calls end in an action name
+  // (/bills/<id>/void/), so the cache never learns that the list itself changed, and the row kept
+  // its old status for up to five minutes.
+  const reloadFresh = () => { bypassNextGets(); load() }
+
   const handleApprove = async (id: string) => {
-    try { await billApi.approve(id); toast.success('Bill approved'); load() }
-    catch { toast.error('Failed to approve bill') }
+    try { await billApi.approve(id); toast.success('Bill approved'); reloadFresh() }
+    catch (e) { toast.error(apiErrorMessage(e, 'Failed to approve bill')) }
   }
 
   const handleVoid = async (id: string) => {
     if (!(await confirmDialog('Void this bill?'))) return
-    try { await billApi.void(id); toast.success('Bill voided'); load() }
+    // The server says what the void did (and the date its entries were reversed on).
+    try { const { data } = await billApi.void(id); toast.success(data?.message || 'Bill voided'); reloadFresh() }
     catch (e) { toast.error(apiErrorMessage(e, 'Failed to void bill')) }
   }
 
@@ -337,7 +343,7 @@ export default function BillsPage() {
       toast.success('Payment recorded')
       setPayBillId(null)
       setPayForm(BLANK_PAY)
-      load()
+      reloadFresh()
     } catch (err: unknown) {
       const apiErr = (err as { response?: { data?: { error?: { message?: string } | string } } })?.response?.data?.error
       toast.error(typeof apiErr === 'string' ? apiErr : (apiErr?.message ?? 'Failed to record payment'))

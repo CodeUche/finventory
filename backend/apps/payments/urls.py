@@ -24,4 +24,7 @@ urlpatterns = [
     path('', include(router.urls)),
     path('webhook/paystack/', paystack_webhook, name='paystack-webhook'),
     path('webhook/monnify/', monnify_webhook, name='monnify-webhook'),
+    # The same two, with the business named, so only its own secret is checked.
+    path('webhook/paystack/<uuid:org_id>/', paystack_webhook, name='paystack-webhook-merchant'),
+    path('webhook/monnify/<uuid:org_id>/', monnify_webhook, name='monnify-webhook-merchant'),
 ]

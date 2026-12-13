@@ -6,6 +6,7 @@ from them. One class per item; each uses explicit numbers.
 from datetime import date
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.test import TestCase
@@ -787,10 +788,10 @@ class CloseYearFollowsFiscalYearTests(TestCase):
         self.assertEqual(AccountingService._ledger_balance(acct(self.org, "4001")), D("300"))
 
     def test_closing_two_years_in_a_row_does_not_count_the_first_year_twice(self):
-        self._profit("400", date(2025, 6, 1), "a")
-        self._profit("300", date(2026, 6, 1), "b")
-        AccountingService.close_year(self.org, 2025, created_by=self.user)
-        res = AccountingService.close_year(self.org, 2026, created_by=self.user)
+        self._profit("400", date(2024, 6, 1), "a")
+        self._profit("300", date(2025, 6, 1), "b")
+        AccountingService.close_year(self.org, 2024, created_by=self.user)
+        res = AccountingService.close_year(self.org, 2025, created_by=self.user)
         self.assertEqual(res["net_profit"], D("300"))
         self.assertEqual(bal(self.org, "3100"), D("700"))
 
@@ -1001,7 +1002,12 @@ class StockAdjustmentGLTests(TestCase):
         today = timezone.now().date()
         lock = FinancialPeriod.objects.create(organisation=self.org, year=today.year, month=today.month,
                                               is_locked=True)
-        m = self._adjust("-2")                                   # the count itself goes through
+        lock.is_locked = False
+        lock.save()
+        with patch.object(AccountingService, "post_stock_adjustment_journal"):
+            m = self._adjust("-2")                               # a count that missed the ledger
+        lock.is_locked = True
+        lock.save()
         self.assertFalse(JournalEntry.objects.filter(organisation=self.org, source_type="stock_adjustment").exists())
         health = AccountingService.get_gl_health(self.org)
         self.assertTrue(any(f["model"] == "stock_adjustment" and f["id"] == str(m.id) for f in health["failures"]))

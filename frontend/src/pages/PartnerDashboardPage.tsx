@@ -10,7 +10,10 @@ import {
 import toast from 'react-hot-toast'
 import { partnerApi, orgApi, bypassNextGets } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
-import { clientCountLabel, anySalesShown } from '@/lib/partnerDashboard'
+import {
+  anySalesShown, clientCountLabel, clientMoney, notInBooksNote, totalMoney, NET_SALES_LABEL, NET_SALES_NOTE,
+  OWED_LABEL, OWED_NOTE, type PartnerMoneyTotals,
+} from '@/lib/partnerDashboard'
 import type {
   PartnerProfile, PartnerClientLink, PartnerAccessRequest, PartnerAccessRequestStatus,
 } from '@/types'
@@ -26,12 +29,14 @@ interface ConsolidatedClient {
   revenue_this_month: number | null
   outstanding_balance: number | null
   overdue_count: number | null
+  org_currency?: string
+  sales_not_in_books?: number | null
   sales_hidden?: boolean
 }
 
 interface ConsolidatedData {
   clients: ConsolidatedClient[]
-  totals: { total_revenue?: number; total_outstanding?: number; total_customers?: number; client_count?: number }
+  totals: PartnerMoneyTotals & { total_customers?: number | null; client_count?: number }
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -410,14 +415,15 @@ export default function PartnerDashboardPage() {
           icon={Users}
         />
         <KpiTile
-          label="Revenue This Month"
-          value={consolidated && salesShown ? fmtMoney(consolidated.totals.total_revenue ?? 0) : '—'}
-          sub={consolidated ? (salesShown ? clientCountLabel(consolidated.totals, consolidated.clients.length) : 'No sales access') : 'Upgrade for insights'}
+          label={NET_SALES_LABEL}
+          value={consolidated && salesShown ? totalMoney(consolidated.totals.total_revenue, consolidated.totals) : '—'}
+          sub={consolidated ? (salesShown ? `${NET_SALES_NOTE} · ${clientCountLabel(consolidated.totals, consolidated.clients.length)}` : 'No sales access') : 'Upgrade for insights'}
           icon={TrendingUp}
         />
         <KpiTile
-          label="Outstanding Balance"
-          value={consolidated && salesShown ? fmtMoney(consolidated.totals.total_outstanding ?? 0) : '—'}
+          label={OWED_LABEL}
+          value={consolidated && salesShown ? totalMoney(consolidated.totals.total_outstanding, consolidated.totals) : '—'}
+          sub={consolidated && salesShown ? OWED_NOTE : undefined}
           icon={DollarSign}
           accent={consolidated && salesShown && (consolidated.totals.total_outstanding ?? 0) > 0 ? 'text-red-400' : 'text-white'}
         />
@@ -484,8 +490,8 @@ export default function PartnerDashboardPage() {
                   <tr className="border-b border-surface-700">
                     <th className="text-left text-xs text-slate-500 font-medium px-4 py-3">Organisation</th>
                     <th className="text-left text-xs text-slate-500 font-medium px-4 py-3 hidden md:table-cell">Linked</th>
-                    <th className="text-right text-xs text-slate-500 font-medium px-4 py-3 hidden lg:table-cell">Revenue (mo)</th>
-                    <th className="text-right text-xs text-slate-500 font-medium px-4 py-3 hidden lg:table-cell">Outstanding</th>
+                    <th className="text-right text-xs text-slate-500 font-medium px-4 py-3 hidden lg:table-cell">{NET_SALES_LABEL}<span className="block text-[10px] font-normal">{NET_SALES_NOTE}</span></th>
+                    <th className="text-right text-xs text-slate-500 font-medium px-4 py-3 hidden lg:table-cell">{OWED_LABEL}<span className="block text-[10px] font-normal">{OWED_NOTE}</span></th>
                     <th className="text-right text-xs text-slate-500 font-medium px-4 py-3">Commission</th>
                     <th className="px-4 py-3 w-px" />
                   </tr>
@@ -499,7 +505,7 @@ export default function PartnerDashboardPage() {
                           <p className="text-white font-medium leading-tight">{c.org_name || '—'}</p>
                           {cc?.overdue_count ? (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 mt-0.5 inline-block">
-                              {cc.overdue_count} overdue
+                              {cc.overdue_count} overdue {cc.overdue_count === 1 ? 'invoice' : 'invoices'}
                             </span>
                           ) : null}
                         </td>
@@ -507,12 +513,15 @@ export default function PartnerDashboardPage() {
                           {fmtDate(c.linked_at)}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-300 text-xs hidden lg:table-cell">
-                          {cc && cc.revenue_this_month != null ? fmtMoney(cc.revenue_this_month) : '—'}
+                          {clientMoney(cc?.revenue_this_month, cc?.org_currency)}
+                          {notInBooksNote(cc?.sales_not_in_books) ? (
+                            <span className="block text-[10px] text-amber-400">{notInBooksNote(cc?.sales_not_in_books)}</span>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 text-right hidden lg:table-cell">
                           {cc && cc.outstanding_balance != null ? (
                             <span className={cc.outstanding_balance > 0 ? 'text-red-400 text-xs font-medium' : 'text-slate-500 text-xs'}>
-                              {fmtMoney(cc.outstanding_balance)}
+                              {clientMoney(cc.outstanding_balance, cc.org_currency)}
                             </span>
                           ) : <span className="text-slate-600 text-xs">—</span>}
                         </td>

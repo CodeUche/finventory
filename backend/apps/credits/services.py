@@ -72,6 +72,7 @@ class CreditService:
         customer.save(update_fields=["outstanding_balance", "updated_at"])
 
         # Post GL: DR Cash/Bank (per tender) → CR 1100 Accounts Receivable
+        from apps.accounting.exceptions import PeriodLockedError
         try:
             if not post_gl:
                 raise _SkipGL
@@ -84,6 +85,8 @@ class CreditService:
             )
         except _SkipGL:
             pass
+        except PeriodLockedError:
+            raise   # rolls the payment back: it must not exist outside the books
         except Exception as exc:
             logger.warning("post_credit_payment_journal failed for %s: %s", customer.name, exc)
 

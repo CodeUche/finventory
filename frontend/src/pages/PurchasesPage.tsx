@@ -17,8 +17,10 @@ import { FieldTooltip } from '@/components/FieldTooltip'
 import { usePagination } from '@/hooks/usePagination'
 import Pagination from '@/components/Pagination'
 import ReceivedNotInvoicedPanel from '@/components/ReceivedNotInvoicedPanel'
+import { noClassRate, productTaxRate } from '@/lib/saleMath'
+import { useAuthStore } from '@/store/authStore'
 
-interface Supplier { id: string; name: string }
+interface Supplier { id: string; name: string; vat_registered?: 'yes' | 'no' | 'unknown' }
 interface Warehouse { id: string; name: string }
 interface POItem { product_id: string; quantity: string; unit_cost: string; discount_percent: string }
 
@@ -85,6 +87,8 @@ export default function PurchasesPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [taxRates, setTaxRates] = useState<Record<string, number>>({})
+  const chargesVat = useAuthStore((s) => s.organisation?.charges_vat) !== false
+  const country = useAuthStore((s) => s.organisation?.country)
   const [form, setForm] = useState({ ...BLANK })
   const [items, setItems] = useState<POItem[]>([])
   const [receiptFile, setReceiptFile] = useState<File | null>(null)
@@ -160,7 +164,8 @@ export default function PurchasesPage() {
         supplierApi.list(),
         inventoryApi.warehouses(),
         inventoryApi.products({ page_size: 500, is_active: true }),
-        taxApi.classes(),
+        // A role without tax access still needs suppliers and products (each carries its rate).
+        taxApi.classes({ silentErrors: true }).catch(() => ({ data: [] })),
       ])
       setSuppliers(supRes.data.results ?? supRes.data)
       setWarehouses(whRes.data.results ?? whRes.data)
@@ -212,13 +217,17 @@ export default function PurchasesPage() {
   const poSubtotal = items.reduce((sum, item) => {
     return sum + (parseFloat(item.quantity) || 0) * (parseFloat(stripCommas(item.unit_cost)) || 0)
   }, 0)
+  const isInclusive = (item: POItem) => products.find((p) => p.id === item.product_id)?.tax_type === 'inclusive'
   const itemVat = (item: POItem) => {
     const product = products.find((p) => p.id === item.product_id)
-    if (!product?.is_taxable || !product.tax_class) return 0
-    const rate = taxRates[product.tax_class] ?? 0
+    if (!product) return 0
+    // A supplier who is not VAT registered cannot charge VAT (the server does the same).
+    if (suppliers.find((s) => s.id === form.supplier)?.vat_registered === 'no') return 0
+    const rate = productTaxRate(product, taxRates, chargesVat, noClassRate(country))
     const gross = (parseFloat(item.quantity) || 0) * (parseFloat(stripCommas(item.unit_cost)) || 0)
     const afterDiscount = gross - (gross * (parseFloat(item.discount_percent) || 0)) / 100
-    return (afterDiscount * rate) / 100
+    // A price that already contains VAT has it taken out, not added (as the server does).
+    return (afterDiscount * rate) / (isInclusive(item) ? 100 + rate : 100)
   }
   const poDiscountTotal = items.reduce((sum, item) => {
     const gross = (parseFloat(item.quantity) || 0) * (parseFloat(stripCommas(item.unit_cost)) || 0)
@@ -226,7 +235,8 @@ export default function PurchasesPage() {
   }, 0)
   const poVatTotal = items.reduce((sum, item) => sum + itemVat(item), 0)
   const poDeliveryAmount = parseFloat(stripCommas(form.delivery_amount)) || 0
-  const poGrandTotal = poSubtotal - poDiscountTotal + poVatTotal + poDeliveryAmount
+  const poVatInside = items.reduce((sum, item) => sum + (isInclusive(item) ? itemVat(item) : 0), 0)
+  const poGrandTotal = poSubtotal - poDiscountTotal + poVatTotal - poVatInside + poDeliveryAmount
 
   const handleCreate = async () => {
     if (!form.warehouse) { toast.error('Select a warehouse'); return }
@@ -901,7 +911,7 @@ export default function PurchasesPage() {
                       const gross = (parseFloat(item.quantity) || 0) * (parseFloat(stripCommas(item.unit_cost)) || 0)
                       const discount = (gross * (parseFloat(item.discount_percent) || 0)) / 100
                       const vat = itemVat(item)
-                      const lineTotal = gross - discount + vat
+                      const lineTotal = gross - discount + (isInclusive(item) ? 0 : vat)
                       return (
                         <div key={idx} className="grid grid-cols-[1fr_56px_88px_60px_76px_76px_20px] gap-2 items-center">
                           <select
@@ -955,9 +965,9 @@ export default function PurchasesPage() {
                             <span>Discount</span><span>− {formatCurrency(String(poDiscountTotal))}</span>
                           </div>
                         )}
-                        {poVatTotal > 0 && (
+                        {poVatTotal - poVatInside > 0 && (
                           <div className="flex justify-between gap-6 text-xs text-blue-400">
-                            <span>VAT</span><span>+ {formatCurrency(String(poVatTotal))}</span>
+                            <span>VAT</span><span>+ {formatCurrency(String(poVatTotal - poVatInside))}</span>
                           </div>
                         )}
                         {poDeliveryAmount > 0 && (

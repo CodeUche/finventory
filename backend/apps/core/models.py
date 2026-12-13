@@ -122,7 +122,7 @@ class IdempotencyRecord(models.Model):
 
     When a client sends the same Idempotency-Key on a retry, the server returns
     the cached response body and status code rather than re-processing the request.
-    Records expire after 24 hours and are cleaned up by the clean_idempotency_records
+    Records expire after 30 days and are cleaned up by the clean_idempotency_records
     management command or a periodic Celery task.
     """
 

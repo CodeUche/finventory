@@ -135,6 +135,7 @@ class CustomerStatementOpeningBalanceTests(TestCase):
         self.product = Product.objects.create(
             organisation=self.org, sku="STMT-P1", name="Statement Item",
             product_type="service", cost_price=0, selling_price=10000, unit_of_measure="unit",
+            is_taxable=False,
         )
 
     def _invoice(self, issue_date, unit_price="10000.00", payment_method="credit"):

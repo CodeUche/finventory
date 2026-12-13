@@ -1,3 +1,4 @@
+import { printHtml } from '@/lib/printDoc'
 /**
  * Thermal receipt printing.
  *
@@ -73,6 +74,8 @@ export interface ReceiptData {
   lines: ReceiptLine[]
   subtotal: number | string
   tax?: number | string
+  /** Signed whole-invoice discount (negative) or extra charge (positive) on the goods. */
+  adjustment?: number | string
   /** Total discount on the sale (line discounts plus any whole-sale discount). */
   discount?: number | string
   /** VAT already inside the prices (VAT-inclusive items). `tax` still holds all VAT; this part is shown as information, not added. */
@@ -84,6 +87,8 @@ export interface ReceiptData {
   /** VAT charged on the delivery charge. `tax` still holds ALL the VAT; this part is printed as "VAT on delivery". */
   deliveryTax?: number | string
   total: number | string
+  /** What returns took off the customer's debt after the sale. Printed under the total so Total, Returns, Paid and Due add up. */
+  returns?: number | string
   payments?: ReceiptPayment[]
   amountTendered?: number | string
   change?: number | string
@@ -162,6 +167,20 @@ const deliveryRows = (d: ReceiptData, colon = false): string => {
 const deliveryLeads = (d: ReceiptData): string =>
   (deliveryKobo(d) ? `<div class="lead"><span>Delivery</span><span class="fill"></span><span class="amt">${money(deliveryKobo(d) / 100)}</span></div>` : '')
   + (deliveryVatKobo(d) ? `<div class="lead"><span>VAT on delivery</span><span class="fill"></span><span class="amt">${money(deliveryVatKobo(d) / 100)}</span></div>` : '')
+/** The whole-invoice discount or extra charge, as its own row so the figures add up to the total. */
+const adjustmentText = (d: ReceiptData): [string, string] | null => {
+  const k = kobo(d.adjustment)
+  if (!k) return null
+  return k < 0 ? ['Discount', `-${money(-k / 100)}`] : ['Extra charge', money(k / 100)]
+}
+const adjustmentRow = (d: ReceiptData, colon = false): string => {
+  const a = adjustmentText(d)
+  return a ? `<tr><td>${a[0]}${colon ? ':' : ''}</td><td class="amt">${a[1]}</td></tr>` : ''
+}
+const adjustmentLead = (d: ReceiptData): string => {
+  const a = adjustmentText(d)
+  return a ? `<div class="lead"><span>${a[0]}</span><span class="fill"></span><span class="amt">${a[1]}</span></div>` : ''
+}
 /** VAT that is already inside the prices. Shown for information, never added. */
 const vatIncludedKobo = (d: ReceiptData) => Math.max(0, kobo(d.taxIncluded))
 
@@ -370,14 +389,19 @@ const totalsBlock = (d: ReceiptData, totalLabel = 'TOTAL') => `
   <table>
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
+    ${adjustmentRow(d)}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d)}
     <tr class="tot"><td>${totalLabel}</td><td class="amt">${money(d.total)}</td></tr>
     ${vatIncludedRow(d)}
   </table>`
 
+// After a return, the Returns line sits between the total and what was paid, so they add up to the amount due
+const returnsRow = (d: ReceiptData) => kobo(d.returns) > 0
+  ? `<tr><td>Returns</td><td class="amt">-${money(kobo(d.returns) / 100)}</td></tr>` : ''
+
 const paymentsBlock = (d: ReceiptData) => {
-  const rows = (d.payments ?? []).map((p) => `
+  const rows = returnsRow(d) + (d.payments ?? []).map((p) => `
     <tr><td>${escape(TENDER_LABEL[p.method] ?? p.method)}</td>
         <td class="amt">${money(p.amount)}</td></tr>`).join('')
   const tendered = Number(d.amountTendered || 0) ? `
@@ -486,6 +510,7 @@ function tplBranded(d: ReceiptData): string {
   <table>
     <tr><td>Subtotal</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${Number(d.discount || 0) ? `<tr><td>Discount</td><td class="amt">-${money(d.discount!)}</td></tr>` : ''}
+    ${adjustmentRow(d)}
     ${vatAddedKobo(d) ? `<tr><td>VAT</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d)}
   </table>
@@ -521,7 +546,7 @@ function tplSalesReceipt(d: ReceiptData): string {
     ${txK > 0 ? `<tr><td>Transaction Discount:</td><td class="amt">-${money(txK / 100)}</td></tr>` : ''}
     <tr class="b"><td>Discount Total:</td><td class="amt">-${money(totK / 100)}</td></tr>` : ''
 
-  const pay = (d.payments ?? []).map((p) =>
+  const pay = returnsRow(d) + (d.payments ?? []).map((p) =>
     `<tr><td>${escape(TENDER_LABEL[p.method] ?? p.method)}</td><td class="amt">${money(p.amount)}</td></tr>`).join('')
   const tendered = Number(d.amountTendered || 0) ? `
     <tr><td>Tendered Total:</td><td class="amt">${money(d.amountTendered!)}</td></tr>
@@ -545,6 +570,7 @@ function tplSalesReceipt(d: ReceiptData): string {
   <table class="roomy">
     <tr class="b"><td>Sub Total:</td><td class="amt">${money(d.subtotal)}</td></tr>
     ${discountRows}
+    ${adjustmentRow(d, true)}
     ${vatAddedKobo(d) ? `<tr><td>VAT:</td><td class="amt">${money(vatAddedKobo(d) / 100)}</td></tr>` : ''}
     ${deliveryRows(d, true)}
   </table>
@@ -610,6 +636,7 @@ function tplShopBarcode(d: ReceiptData): string {
   <div class="rule"></div>
   <div class="lead"><span>Subtotal</span><span class="fill"></span><span class="amt">${money(d.subtotal)}</span></div>
   ${Number(d.discount || 0) ? `<div class="lead"><span>Discount</span><span class="fill"></span><span class="amt">-${money(d.discount!)}</span></div>` : ''}
+  ${adjustmentLead(d)}
   ${vatAddedKobo(d) ? `<div class="lead"><span>VAT</span><span class="fill"></span><span class="amt">${money(vatAddedKobo(d) / 100)}</span></div>` : ''}
   ${deliveryLeads(d)}
   <div class="lead b tl"><span>Total</span><span class="fill"></span><span class="amt">${money(d.total)}</span></div>
@@ -771,9 +798,8 @@ function inlineStyles(bodyHtml: string): { body: string; bodyStyle: string } {
 export function buildReceiptHtml(d: ReceiptData): string {
   const { body, bodyStyle } = inlineStyles((BODIES[d.template as ReceiptTemplate] ?? tplCompact)(d))
 
-  // Only the page size lives in a <style> block. Where a policy blocks it the
-  // receipt still lays out correctly: the body is 80mm wide on its own, and the
-  // printer driver then sets the paper.
+  // Only the page size lives in a <style> block. The desktop policy blocks it, so printHtml
+  // applies it again from script; without it the browser prints its header and footer.
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escape(d.invoiceNumber)}</title>
 <style>@page { size: 80mm auto; margin: 0; }</style></head>
@@ -797,31 +823,5 @@ export async function printReceipt(d: ReceiptData): Promise<void> {
     try { logoDataUrl = await toMonoDataUrl(d.logoDataUrl) } catch { logoDataUrl = null }
   }
 
-  const html = buildReceiptHtml({ ...d, logoDataUrl })
-  const frame = document.createElement('iframe')
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;'
-  document.body.appendChild(frame)
-
-  const cleanup = () => { if (frame.parentNode) frame.parentNode.removeChild(frame) }
-
-  frame.onload = () => {
-    let cleaned = false
-    const cleanupOnce = () => { if (!cleaned) { cleaned = true; cleanup() } }
-    try {
-      // Tear the frame down only once printing has finished. On the desktop (WebView2) the
-      // print dialog stays open after print() returns, and removing the frame under it
-      // (the old fixed 1.5 s timer) can crash the renderer. A long timer is the fallback
-      // for shells that never raise `afterprint`.
-      frame.contentWindow?.addEventListener('afterprint', () => window.setTimeout(cleanupOnce, 500))
-      frame.contentWindow?.focus()
-      frame.contentWindow?.print()
-    } finally {
-      window.setTimeout(cleanupOnce, 120_000)
-    }
-  }
-
-  const doc = frame.contentDocument
-  if (!doc) { cleanup(); return }
-  doc.open(); doc.write(html); doc.close()
+  printHtml(buildReceiptHtml({ ...d, logoDataUrl }))
 }

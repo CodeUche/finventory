@@ -12,11 +12,13 @@
 
 import { openDB, type IDBPDatabase } from 'idb'
 import { getGeneration } from '@/lib/localDataGuard'
+import { isNeverQueued } from '@/lib/neverQueue'
 
 const DB_NAME = 'audity-sync-queue'
 const DB_VERSION = 1
 const STORE = 'queue'
 const MAX_RETRIES = 3
+const REPLAY_TIMEOUT_MS = 60_000
 
 export type SyncStatus = 'pending' | 'syncing' | 'conflict'
 
@@ -39,6 +41,12 @@ export interface SyncItem {
    * queued before this field existed have none and are adopted on next sign-in.
    */
   userId?: string
+  /**
+   * The Idempotency-Key the first attempt carried. The replay sends the same one,
+   * so a save the server already did is answered with that result, not done twice.
+   * Items queued before this field existed have none.
+   */
+  idempotencyKey?: string
 }
 
 type ChangeListener = (items: SyncItem[]) => void
@@ -176,6 +184,21 @@ export const syncEngine = {
     return newItem
   },
 
+  /**
+   * Delete queued items that must never have been queued (they carry secrets, see neverQueue.ts).
+   * Runs at sign-out so anything an older version left behind does not outlive the session.
+   * Other unsent work is kept: it belongs to the person who made it. Returns how many were removed.
+   */
+  async purgeNeverQueued(): Promise<number> {
+    try {
+      const all = await _loadRaw()   // nobody is signed in by now: look at everything on disk
+      const bad = all.filter((i) => isNeverQueued(i.url ?? ''))
+      for (const i of bad) await _delete(i.id)
+      if (bad.length) await _notify()
+      return bad.length
+    } catch { return 0 }
+  },
+
   /** Remove an item from the queue (dismiss a conflict). */
   async dismiss(id: string): Promise<void> {
     await _delete(id)
@@ -254,7 +277,14 @@ export const syncEngine = {
             method: item.method,
             url: item.url,
             data: item.data,
-            headers: { 'X-Offline-Retry': '1' },
+            headers: {
+              'X-Offline-Retry': '1',
+              // Older queued items have no key: their own id is stable across
+              // replays, so at least a replay can never be applied twice.
+              'Idempotency-Key': item.idempotencyKey ?? item.id,
+            },
+            // A slow save is why many items are here. Nobody is waiting on a replay.
+            timeout: REPLAY_TIMEOUT_MS,
           })
 
           // Success — resolve temp ID if this was an optimistic POST

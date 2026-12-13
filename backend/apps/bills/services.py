@@ -97,7 +97,9 @@ class BillService:
         issue_date = validated_data.get('issue_date') or timezone.now().date()
         if AccountingService.is_period_locked(organisation, issue_date, user=user):
             from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+            raise PermissionDenied(
+                AccountingService.closed_year_message(organisation, issue_date)
+                or f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
 
         line_vat = BillService._line_vat_total(items_data)
         if line_vat is not None:
@@ -128,14 +130,51 @@ class BillService:
         return bill
 
     @staticmethod
+    def _ledger_entries(bill):
+        """The bill's own journal (DR cost / VAT, CR payable), if it reached the ledger."""
+        from apps.accounting.models import JournalEntry
+        return JournalEntry.objects.filter(
+            organisation=bill.organisation, source_type='bill_approved', source_ref=str(bill.id))
+
+    @staticmethod
+    def _money_signature(bill):
+        """What the bill's journal was built from, as far as the edit form can express it."""
+        def n(v):
+            return None if v is None else format(Decimal(str(v)).normalize(), 'f')
+        lines = sorted(
+            ((n(i.quantity), n(i.unit_cost), n(i.line_total), bool(i.capitalise),
+              str(i.expense_category_id), i.vat_claimable)
+             for i in BillItem.objects.filter(bill_id=bill.pk)),
+            key=repr,
+        )
+        return (str(bill.supplier_id), str(bill.issue_date), n(bill.total_amount),
+                bill.vat_treatment, bill.vat_not_claimable_reason, lines)
+
+    # Details that never reach the ledger: safe to change on a bill that is already booked.
+    HEADER_ONLY_FIELDS = ('due_date', 'notes', 'reference', 'folder')
+
+    @staticmethod
     @transaction.atomic
     def update_bill(bill, validated_data, items_data, organisation):
-        """Replace bill header fields and line items atomically."""
+        """Replace bill header fields and line items atomically.
+
+        A bill that is already in the books (received, its journal posted) keeps its lines:
+        editing them here never re-posted the journal, so the ledger kept the old amounts
+        while the bill showed the new ones. Only the details that never reach the ledger
+        change; any change to the money is refused with what to do instead.
+        """
         from apps.accounting.services import AccountingService
         issue_date = validated_data.get('issue_date') or bill.issue_date
-        if AccountingService.is_period_locked(organisation, issue_date):
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(f"The period {issue_date.year}-{issue_date.month:02d} is locked.")
+        # both the date it has and the date it is moving to
+        for on in (bill.issue_date, issue_date):
+            if AccountingService.is_period_locked(organisation, on):
+                from django.core.exceptions import PermissionDenied
+                raise PermissionDenied(
+                    AccountingService.closed_year_message(organisation, on)
+                    or f"The period {on.year}-{on.month:02d} is locked.")
+
+        if bill.status != Bill.DRAFT and BillService._ledger_entries(bill).exists():
+            return BillService._update_booked_bill(bill, validated_data, items_data, organisation)
 
         # Capture old status before applying changes
         old_status = bill.status
@@ -169,6 +208,121 @@ class BillService:
             )
 
         return bill
+
+    @staticmethod
+    def _update_booked_bill(bill, validated_data, items_data, organisation):
+        """update_bill for a bill already in the ledger: see update_bill."""
+        before = BillService._money_signature(bill)
+        # Try the full edit on a copy, read what it would book, and throw it away.
+        sid = transaction.savepoint()
+        try:
+            trial = Bill.objects.get(pk=bill.pk)
+            for field, value in validated_data.items():
+                setattr(trial, field, value)
+            BillItem.objects.filter(bill_id=trial.pk).delete()
+            subtotal = BillService._create_items(trial, items_data, organisation)
+            line_vat = BillService._line_vat_total(items_data)
+            tax = line_vat if line_vat is not None else (validated_data.get('tax_amount') or trial.tax_amount)
+            trial.total_amount = subtotal + Decimal(str(tax))
+            trial.save()
+            after = BillService._money_signature(trial)
+        finally:
+            transaction.savepoint_rollback(sid)
+        bill.refresh_from_db()
+
+        new_status = validated_data.get('status', bill.status)
+        if after != before or new_status == Bill.DRAFT:
+            raise ValueError(
+                "This bill is already in your books, so its supplier, date, lines and amounts can't "
+                "be changed here. Void it and record it again with the right figures. You can still "
+                "change the due date, notes, reference and folder.")
+        for field in BillService.HEADER_ONLY_FIELDS:
+            if field in validated_data:
+                setattr(bill, field, validated_data[field])
+        bill.save()
+        return bill
+
+    @staticmethod
+    @transaction.atomic
+    def void_bill(bill, user):
+        """Void a bill and undo everything booking it did, or nothing at all:
+
+        * its journal is reversed line for line (cost, input VAT, payable);
+        * stock it received goes back out;
+        * fixed assets it put on the register come off again;
+        * nothing is owed on it any more.
+
+        Only what actually reached the books is undone: a bill whose ledger posting failed has no
+        journal and received no stock, so nothing is reversed for it. The reversal is dated today,
+        in the current open month; the original entry and a locked month stay as they are
+        (stand-in senior accountant's ruling, 2026-12-11).
+
+        Refused when it clears goods received on a purchase order (the order owns those entries;
+        Purchase Returns records the debit note), when money was already paid on it (the payment
+        would be left with nothing to settle), and when one of its assets has been depreciated.
+
+        Returns (bill, reversal_date or None when nothing had reached the ledger).
+        """
+        from apps.accounting.models import FixedAsset
+        from apps.accounting.services import AccountingService
+        from apps.inventory.models import StockMovement
+        from apps.inventory.services import InventoryService
+
+        bill = Bill.objects.select_for_update().get(pk=bill.pk)
+        org = bill.organisation
+        if bill.status == Bill.VOIDED:
+            raise ValueError("This bill is already voided.")
+        po = bill.source_purchase_order
+        if po is None:
+            first = bill.items.filter(po_item__isnull=False).select_related('po_item__purchase_order').first()
+            po = first.po_item.purchase_order if first else None
+        if bill.status != Bill.DRAFT and po is not None:
+            raise ValueError(
+                f"This bill is for goods received on purchase order {po.po_number}, so the order holds "
+                "its entries and voiding the bill would leave the two disagreeing. Use Purchase Returns "
+                "(under Procurement) on that order: it sends goods back or records the supplier's debit note.")
+        if Decimal(str(bill.amount_paid or 0)) > 0:
+            raise ValueError(
+                "Payments are recorded on this bill, so it can't be voided. Record the supplier's "
+                "refund or debit note as a journal entry in Accounting instead, or ask your accountant to.")
+
+        line_refs = [f"bill_line:{pk}" for pk in bill.items.values_list('pk', flat=True)]
+        assets = list(FixedAsset.objects.filter(organisation=org, source_document_ref__in=line_refs))
+        for asset in assets:
+            if asset.depreciation_entries.exists():
+                raise ValueError(
+                    f"The asset {asset.asset_code} from this bill has already been depreciated. "
+                    "Dispose of it in the fixed asset register instead.")
+
+        reversal_date = None
+        for entry in BillService._ledger_entries(bill):
+            reversal_date = AccountingService.reverse_journal_entry(entry, actor=user).entry_date
+
+        reference = f"BILL-{bill.bill_number}"[:100]
+        for mv in StockMovement.objects.filter(
+                organisation=org, movement_type='purchase_in', reference=reference).select_related('product'):
+            if mv.product is None:
+                continue
+            try:
+                InventoryService.record_movement(
+                    organisation=org, product=mv.product, warehouse=mv.warehouse,
+                    quantity=-Decimal(str(mv.quantity)), movement_type='adjustment_out',
+                    unit_cost=mv.unit_cost, reference=f"VOID-{reference}"[:100],
+                    notes=f"Bill voided ({mv.notes})", created_by=user,
+                )
+            except ValueError:
+                raise ValueError(
+                    f"Some of the {mv.product.name} from this bill has already been sold or moved, so it "
+                    "can't be taken back out and the bill can't be voided. Record the supplier's debit "
+                    "note as a journal entry in Accounting instead, or ask your accountant to.")
+
+        for asset in assets:
+            asset.delete()
+
+        bill.status = Bill.VOIDED
+        bill.amount_due = Decimal('0')
+        bill.save(update_fields=['status', 'amount_due', 'updated_at'])
+        return bill, reversal_date
 
     @staticmethod
     @transaction.atomic

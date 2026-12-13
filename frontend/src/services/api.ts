@@ -17,6 +17,7 @@ import { offlineCache } from '@/lib/offlineCache'
 import { syncEngine, isActionEndpoint, buildListUrl, _extractEntityType, _extractRecordId } from '@/lib/syncEngine'
 import { localStore } from '@/lib/localStore'
 import { getGeneration } from '@/lib/localDataGuard'
+import { newIdempotencyKey } from '@/lib/idempotency'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -490,7 +491,9 @@ async function _mergeLocalStore(orgId: string, url: string, cacheData: unknown):
  * never saved offline and replayed later: they fail visibly instead (the screens say why).
  * Plain cash and card SALES keep today's offline behaviour.
  */
-const CASH_ONLINE_ONLY = ['/sales/withholding/', '/sales/cheques/', '/sales/bank-deposits/', '/payments/gateway-settlements/']
+const CASH_ONLINE_ONLY = ['/sales/withholding/', '/sales/cheques/', '/sales/bank-deposits/', '/payments/gateway-settlements/',
+  // Signing off a reconciliation or closing a year is judged by the server: never queued as done.
+  '/mark_reconciled/', '/balance_check/', '/accounting/year-end-close/']
 
 /**
  * Build an Axios adapter that applies the mutation optimistically and queues it.
@@ -543,7 +546,8 @@ function _buildOfflineMutationAdapter(config: InternalAxiosRequestConfig): Axios
     }
 
     // Enqueue for sync — don't await, fire and forget
-    syncEngine.enqueue({ method: config.method!, url, data: config.data, tempId, userId: madeBy })
+    const idempotencyKey = config.headers?.['Idempotency-Key'] as string | undefined
+    syncEngine.enqueue({ method: config.method!, url, data: config.data, tempId, userId: madeBy, idempotencyKey })
       .catch(() => {/* non-fatal */})
 
     toast('Saved offline — will sync when back online', { icon: '📋', id: 'offline-save', duration: 3000 })
@@ -669,15 +673,38 @@ async function _writeThroughCache(url: string, method: string, responseData: unk
   window.dispatchEvent(new CustomEvent('audity:data-changed'))
 }
 
+// How long a saved GET answer is served without asking the server again.
+const FRESH_MS = 5 * 60 * 1000
+
+const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+
+/**
+ * An action (`/x/{id}/set_permissions/`) or a replayed save changes records the
+ * saved lists still show the old way. Age every saved read of that resource.
+ */
+async function _expireResource(url: string): Promise<void> {
+  const path = url.split('?')[0]
+  const uuidAt = path.search(UUID_IN_PATH)
+  const prefix = uuidAt > 0 ? path.slice(0, uuidAt) : path
+  _pendingCacheBypass.add(prefix)   // before any await: the caller may re-read at once
+  await offlineCache.expirePrefix(prefix, FRESH_MS)
+  _pendingCacheBypass.delete(prefix)
+}
+
 // ─── Request interceptor ──────────────────────────────────────────────────────
 /**
  * Wording for a save's success message. When the app was offline the write was only stored on
  * this device (queued), so say that instead of claiming it is done on the server.
  */
 export function savedMessage(res: { statusText?: string } | undefined, done: string): string {
-  return /\(offline\)/.test(res?.statusText ?? '')
+  return isSavedOffline(res)
     ? `${done.replace(/ (created|updated|deleted)$/i, '')} saved on this device. It will be sent when you are back online.`
     : done
+}
+
+/** True when a write was only stored on this device: the response is a stand-in, not the server's record. */
+export function isSavedOffline(res: { statusText?: string } | undefined): boolean {
+  return /\(offline\)/.test(res?.statusText ?? '')
 }
 
 // ── Saves in flight ───────────────────────────────────────────────────────────
@@ -742,6 +769,15 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
     config.headers.delete('Content-Type')
   }
 
+  // ── One key per save ───────────────────────────────────────────────────────
+  // Set before the first attempt, so that if it times out after reaching the
+  // server, the queued replay carries the same key and nothing is saved twice.
+  // A caller's own key (or the one already on a retried request) is kept.
+  const isWrite = ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase() ?? '')
+  if (isWrite && !(config.url ?? '').includes('/auth/') && !config.headers['Idempotency-Key']) {
+    config.headers['Idempotency-Key'] = newIdempotencyKey()
+  }
+
   // ── Offline optimistic mutations ────────────────────────────────────────────
   // When device is offline (or effectively offline), mutations get an immediate
   // synthetic success response so the UI updates right away.  The real request
@@ -761,6 +797,9 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // tenancy" hours later silently creates a duplicate organisation. If the
   // network is down they should FAIL VISIBLY instead.
   const isAccountLevel = isNeverQueued(config.url ?? '') || CASH_ONLINE_ONLY.some((p) => (config.url ?? '').includes(p))
+  // A file upload cannot be stored in the queue (IndexedDB cannot hold FormData), so saying
+  // "saved offline" would lose it. Let it fail visibly.
+  const isUpload = config.data instanceof FormData
   // An offline grace session (PBKDF2 unlock) has NO tokens — any request that
   // reaches the network 401s and the refresh handler would tear the session
   // down. So while isOfflineSession is true the app stays in cache/queue mode
@@ -770,7 +809,7 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // Requests answered from the saved copy never reach the error handler below, so without this the
   // app would not announce the outage when the OS already reports no network.
   if (!navigator.onLine && !_effectivelyOffline) _signalOffline()
-  if (treatAsOffline && isMutation && !isRetry && !isAuthUrl && !isAccountLevel) {
+  if (treatAsOffline && isMutation && !isRetry && !isAuthUrl && !isAccountLevel && !isUpload) {
     config.adapter = _buildOfflineMutationAdapter(config)
     return config
   }
@@ -779,7 +818,6 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // 1. If cached data is < 5 min old → serve instantly, skip network entirely.
   // 2. If the same URL is already in-flight → share the existing promise.
   // Both save bandwidth on slow/intermittent connections.
-  const FRESH_MS = 5 * 60 * 1000
   const isBypassCache = (config.headers as Record<string, string>)?.['X-Bypass-Cache'] === '1'
   type ExtConfig = InternalAxiosRequestConfig & { _fromCache?: boolean; _dedupeKey?: string }
   if (!isMutation && !isBypassCache) {
@@ -930,6 +968,11 @@ api.interceptors.response.use(
       if (isOnlineMutation && !isRetry && !isActionEndpoint(url)) {
         await _writeThroughCache(url, method, res.data, cfg.data, cfg._gen, cfg._org).catch(() => {/* non-fatal */})
       }
+      // Anything under one record (/x/{id}/approve/, /x/{id}/store-credit/topups/) or replayed
+      // from the queue also changes the list at /x/, which the step above does not reach.
+      if (isOnlineMutation && !url.includes('/auth/') && (isRetry || UUID_IN_PATH.test(url))) {
+        await _expireResource(url).catch(() => {/* non-fatal */})
+      }
 
       _signalOnline()
     }
@@ -1008,7 +1051,7 @@ api.interceptors.response.use(
           _settleDedupe(emptyResp)
           return emptyResp
         }
-      } else if (!isRetry && !url.includes('/auth/') &&
+      } else if (!isRetry && !url.includes('/auth/') && !(original.data instanceof FormData) &&
                  !isNeverQueued(url) && !CASH_ONLINE_ONLY.some((p) => url.includes(p))) {
         // Mutation failed on the wire — treat optimistically (same as request interceptor).
         // Auth endpoints are excluded: a timed-out login must throw so LoginPage shows
@@ -1850,8 +1893,12 @@ export const accountingApi = {
     api.post(`/accounting/reconciliations/${id}/delete_line/`, { line_id: lineId }),
   deleteReconciliation: (id: string) => api.delete(`/accounting/reconciliations/${id}/`),
   reopenReconciliation: (id: string) => api.post(`/accounting/reconciliations/${id}/reopen/`),
-  populateFromLedger: (id: string) =>
-    api.post(`/accounting/reconciliations/${id}/populate_from_ledger/`),
+  populateFromLedger: (id: string, includeEarlier = false) =>
+    api.post(`/accounting/reconciliations/${id}/populate_from_ledger/`, includeEarlier ? { include_earlier: true } : undefined),
+  reconciliationCheck: (id: string, clearedIds: string[]) =>
+    api.post(`/accounting/reconciliations/${id}/balance_check/`, { cleared_ids: clearedIds }),
+  updateReconciliation: (id: string, data: { statement_opening_balance: string }) =>
+    api.patch(`/accounting/reconciliations/${id}/`, data),
   bulkSetCleared: (id: string, data: { line_ids?: string[]; all?: boolean; is_cleared: boolean }) =>
     api.post(`/accounting/reconciliations/${id}/bulk_set_cleared/`, data),
   importStatement: (id: string, file: File) => _importPost(`/accounting/reconciliations/${id}/import_statement/`, file),

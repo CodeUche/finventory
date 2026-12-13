@@ -157,6 +157,8 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
     payment = SalePayment.objects.select_for_update(of=("self",)).select_related(
         "invoice", "bank_deposit").get(pk=payment.pk, organisation_id=payment.organisation_id)
     org = payment.organisation
+    AccountingService.assert_period_open(
+        org, bounce_date or timezone.localdate(), actor, ref=str(payment.id), source="cheque_bounce")
     if payment.method != "cheque" or payment.cheque_status not in ("undeposited", "deposited"):
         raise ValueError("Only a cheque that has not bounced already can be marked as bounced.")
     invoice = Invoice.objects.select_for_update().get(pk=payment.invoice_id)
@@ -208,10 +210,11 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
         organisation=org, payment=payment, status=SaleWithholding.Status.OUTSTANDING,
     ).update(status=SaleWithholding.Status.REVERSED)
 
+    from . import balances
     credit_used = Decimal(str(invoice.credit_applied or 0))
     invoice.amount_paid = Decimal(str(invoice.amount_paid)) - gross
-    invoice.amount_due = Decimal(str(invoice.total_amount)) - credit_used - invoice.amount_paid
-    if invoice.status != Invoice.Status.PROFORMA:
+    invoice.amount_due = balances.balance_due(invoice)
+    if invoice.status not in (Invoice.Status.PROFORMA, Invoice.Status.RETURNED):
         if invoice.amount_paid > Z:
             invoice.status = Invoice.Status.PARTIALLY_PAID
         elif invoice.payment_method == Invoice.PaymentMethod.CREDIT:
@@ -220,6 +223,7 @@ def bounce_cheque(payment, actor, reason="", bank_charge=Z, bounce_date=None):
             invoice.status = Invoice.Status.OVERDUE
         else:
             invoice.status = Invoice.Status.CONFIRMED
+        invoice.status = balances.settled_status(invoice)
     invoice.save(update_fields=["amount_paid", "amount_due", "status", "updated_at"])
     if invoice.customer_id and invoice.status != Invoice.Status.PROFORMA:
         CreditService.record_credit_debit(

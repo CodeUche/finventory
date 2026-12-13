@@ -57,6 +57,9 @@ from .services import (
 
 
 class EmployeeViewSet(ExportMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+    idempotent_slim = True
+
     export_filename = 'employees'
     export_fields = [
         ('Employee ID', 'employee_id'),
@@ -367,6 +370,9 @@ class EmployeeDocumentViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class EmployeePenaltyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+    idempotent_slim = True
+
     serializer_class = EmployeePenaltySerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -392,6 +398,9 @@ class EmployeePenaltyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class EmployeeLoanViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+    idempotent_slim = True
+
     serializer_class = EmployeeLoanSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -506,6 +515,9 @@ class EmployeeLoanViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class BonusViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+    idempotent_slim = True
+
     serializer_class = BonusSerializer
     permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
@@ -604,6 +616,9 @@ class AttendanceViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 
 class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "mark_paid")
+    idempotent_slim = True
+
     serializer_class = PayrollRunSerializer
     permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
@@ -643,7 +658,8 @@ class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         from apps.accounting.services import AccountingService
         if AccountingService.is_period_locked(org, _date(year, month, 1), user=request.user):
             return Response(
-                {'error': f'The period {year}-{month:02d} is locked. Unlock it before running payroll.'},
+                {'error': AccountingService.closed_year_message(org, _date(year, month, 1))
+                 or f'The period {year}-{month:02d} is locked. Unlock it before running payroll.'},
                 status=403,
             )
 
@@ -808,16 +824,23 @@ class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                            object_id=run.id, model_name="PayrollRun", request=request)
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
-        run.status = PayrollRun.APPROVED
-        run.approved_by = request.user
-        run.save()
-
-        # Auto-post payroll journal entry (non-blocking)
+        # The journal is dated the payment date, or the day the run was made. A
+        # locked date refuses the approval, and nothing is left half approved.
+        from django.db import transaction as _tx
         from apps.accounting.services import AccountingService, safe_post_gl
-        safe_post_gl(
-            AccountingService.post_payroll_journal, run.organisation, run, request.user,
-            model_instance=run,
-        )
+        AccountingService.assert_period_open(
+            run.organisation, run.payment_date or run.created_at.date(), request.user,
+            ref=str(run.id), source='payroll_approve')
+        with _tx.atomic():
+            run.status = PayrollRun.APPROVED
+            run.approved_by = request.user
+            run.save()
+
+            # Auto-post payroll journal entry (non-blocking)
+            safe_post_gl(
+                AccountingService.post_payroll_journal, run.organisation, run, request.user,
+                model_instance=run,
+            )
 
         return Response(PayrollRunSerializer(run).data)
 
@@ -835,8 +858,16 @@ class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                     {'error': 'Only approved payrolls can be marked as paid.'},
                     status=400,
                 )
+            from apps.accounting.services import AccountingService, safe_post_gl
+            payment_date = request.data.get('payment_date') or timezone.localdate()
+            try:
+                payment_date = AccountingService._coerce_date(payment_date)
+            except ValueError:
+                return Response({'error': 'payment_date must be YYYY-MM-DD.'}, status=400)
+            AccountingService.assert_period_open(
+                run.organisation, payment_date, request.user, ref=str(run.id), source='payroll_paid')
             run.status = PayrollRun.PAID
-            run.payment_date = request.data.get('payment_date', timezone.now().date())
+            run.payment_date = payment_date
             run.save()
             # A payslip whose Paystack transfer is known to have failed did not
             # actually reach the employee — marking it PAID anyway would hide
@@ -846,12 +877,11 @@ class PayrollRunViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             run.payslips.filter(status=PayslipLine.CALCULATED).exclude(
                 transfer_status=PayslipLine.TRANSFER_FAILED
             ).update(status=PayslipLine.PAID)
-        # Money has now gone out: clear Net Salaries Payable against Bank.
-        from apps.accounting.services import AccountingService, safe_post_gl
-        safe_post_gl(
-            AccountingService.post_payroll_payment_journal, run.organisation, run, request.user,
-            model_instance=run,
-        )
+            # Money has now gone out: clear Net Salaries Payable against Bank.
+            safe_post_gl(
+                AccountingService.post_payroll_payment_journal, run.organisation, run, request.user,
+                model_instance=run,
+            )
         return Response(PayrollRunSerializer(run).data)
 
     @action(detail=True, methods=['post'])
@@ -2192,7 +2222,7 @@ class StatutoryRemittanceViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 class TaxAuthorityViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """GET/PATCH /payroll/tax-authorities/ — the State IRS registry."""
     serializer_class = TaxAuthoritySerializer
-    permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsStaff, _PlanPayroll, _HRAccess]
 
     def get_queryset(self):
         org = self._get_organisation()
@@ -2244,6 +2274,10 @@ class CompensationRecordViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 class PayrollAdjustmentViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """GET/POST /payroll/adjustments/ — arrears and back-pay."""
+
+    idempotent_actions = ("create",)
+
+    idempotent_slim = True
     serializer_class = PayrollAdjustmentSerializer
     permission_classes = [IsAuthenticated, IsOwnerOrAdmin, _HRAccess]
 
@@ -2700,6 +2734,9 @@ class EmployeeBenefitViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class AdvanceRequestViewSet(TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create",)
+    idempotent_slim = True
+
     serializer_class = AdvanceRequestSerializer
     # _HRAccess: every advance names an employee and their accrued pay. Without
     # the tick check, a staff member refused the staff list could still read
@@ -2771,20 +2808,29 @@ class AdvanceRequestViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         if not can_fund:
             return Response({'error': reason}, status=400)
 
+        from django.db import transaction as _tx
+        from apps.accounting.services import AccountingService, safe_post_gl
+        from apps.accounting.exceptions import PeriodLockedError
+        AccountingService.assert_period_open(
+            advance.organisation, timezone.localdate(), request.user,
+            ref=str(advance.id), source='salary_advance')
+
         advance.status = AdvanceRequest.DISBURSED
         advance.decided_by = request.user
         advance.decided_at = timezone.now()
         advance.decision_note = request.data.get('note', '')
         advance.disbursed_at = timezone.now()
-        advance.save(update_fields=[
-            'status', 'decided_by', 'decided_at', 'decision_note', 'disbursed_at',
-        ])
-
-        try:
-            from apps.accounting.services import AccountingService, safe_post_gl
-            safe_post_gl(AccountingService.post_advance_journal, advance, user=request.user)
-        except Exception:
-            pass
+        with _tx.atomic():
+            advance.save(update_fields=[
+                'status', 'decided_by', 'decided_at', 'decision_note', 'disbursed_at',
+            ])
+            try:
+                with _tx.atomic():
+                    safe_post_gl(AccountingService.post_advance_journal, advance, user=request.user)
+            except PeriodLockedError:
+                raise
+            except Exception:
+                pass
         return Response(AdvanceRequestSerializer(advance).data)
 
     @action(detail=True, methods=['post'])
@@ -2830,7 +2876,7 @@ class AdvancePolicyViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 
 class OffboardingCaseViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     serializer_class = OffboardingCaseSerializer
-    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
     def get_queryset(self):
         org = self._get_organisation()
@@ -2946,7 +2992,7 @@ class HRAnalyticsViewSet(TenantFilterMixin, viewsets.ViewSet):
     report class has a documented prior 6.7s N+1 incident on exactly this
     shape elsewhere in the codebase; the same mistake is not repeated here).
     """
-    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll]
+    permission_classes = [IsAuthenticated, IsManager, _PlanPayroll, _HRAccess]
 
     # NDPR-motivated: demographic/tenure buckets under this size are suppressed.
     MIN_BUCKET_SIZE = 5

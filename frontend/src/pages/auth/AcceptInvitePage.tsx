@@ -29,7 +29,7 @@ type PageMode = 'accept' | 'reject'
 export default function AcceptInvitePage({ mode }: { mode: PageMode }) {
   const { token } = useParams<{ token: string }>()
   const navigate = useNavigate()
-  const { isAuthenticated } = useAuthStore()
+  const { isAuthenticated, user, logout } = useAuthStore()
 
   const [invite, setInvite] = useState<InviteData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -135,6 +135,8 @@ export default function AcceptInvitePage({ mode }: { mode: PageMode }) {
   }
 
   const isExpiredOrUsed = invite.status !== 'pending'
+  // The server refuses this too; saying it here saves a failed click.
+  const wrongAccount = isAuthenticated && !!user?.email && user.email.toLowerCase() !== invite.email.toLowerCase()
 
   return (
     <div className="min-h-screen bg-surface-950 flex items-center justify-center p-6">
@@ -159,6 +161,15 @@ export default function AcceptInvitePage({ mode }: { mode: PageMode }) {
           <div className="text-center space-y-2">
             <p className="text-amber-400 text-sm">This invitation has already been {invite.status}.</p>
             <button onClick={() => navigate('/login')} className="btn-secondary mx-auto">Go to Login</button>
+          </div>
+        ) : wrongAccount ? (
+          <div className="text-center space-y-3" role="alert">
+            <p className="text-amber-400 text-sm">
+              You are signed in as {user?.email}. This invitation was sent to {invite.email}. Sign out, then sign in or sign up with that email.
+            </p>
+            <button onClick={() => { logout(); navigate(`/login?next=/accept-invite/${token}`) }} className="btn-secondary mx-auto">
+              Sign out
+            </button>
           </div>
         ) : (
           <div className="flex gap-3">

@@ -223,19 +223,14 @@ def _act_on_verified_event(provider, provider_slug, config, payload):
     if event is None:
         return Response({'status': 'ignored'})
 
-    # A subscription payment is Audity's own billing, not a merchant sale.
-    metadata = (payload.get('data') or {}).get('metadata') or {}
-    if metadata.get('plan_id'):
-        from apps.subscriptions.services import PaystackSubscriptionService
-        PaystackSubscriptionService.activate_from_webhook(payload.get('data') or {})
-        return Response({'status': 'subscription'})
-
+    # Audity's own subscription billing is handled only on the platform-signed route above.
+    # A merchant-signed event must never reach plan activation, whatever its metadata says.
     outcome = PaymentService.settle(config.organisation, provider_slug, event)
     logger.info("%s webhook %s → %s", provider_slug, event.event_id, outcome)
     return Response({'status': outcome})
 
 
-def _handle_webhook(request, provider_slug):
+def _handle_webhook(request, provider_slug, url_org_id=None):
     raw_body = request.body
     try:
         payload = json.loads(raw_body or b'{}')
@@ -280,7 +275,10 @@ def _handle_webhook(request, provider_slug):
     # use this provider, then bind to one at a time and read its settings under
     # row-level security. The secrets never leave that tenant's context.
     candidates = tenant_ids_for('gateway_provider', provider_slug)
-    org_id = _org_id_from_payload(provider_slug, payload)
+    # The merchant's own webhook address names the business; otherwise the payload
+    # may. Either only narrows who is tried: the signature must still match that
+    # merchant's own secret.
+    org_id = url_org_id or _org_id_from_payload(provider_slug, payload)
     if org_id:
         candidates = [c for c in candidates if c == str(org_id).lower()]
 
@@ -290,6 +288,7 @@ def _handle_webhook(request, provider_slug):
     # dropped a genuine payment from any merchant past the 50th). Each try is one
     # indexed read and one HMAC, and the route is rate-limited.
     deadline = time.monotonic() + WEBHOOK_SEARCH_SECONDS
+    verified = []
     for candidate in candidates:
         if time.monotonic() > deadline:
             # Bounded work per unsigned request. 503 makes the provider retry.
@@ -306,7 +305,26 @@ def _handle_webhook(request, provider_slug):
             provider = get_provider(config)
             if not provider.verify_signature(raw_body, request.META):
                 continue
-            return _act_on_verified_event(provider, provider_slug, config, payload)
+            if org_id:
+                # the address names the business: no guessing involved
+                return _act_on_verified_event(provider, provider_slug, config, payload)
+            verified.append(candidate)
+
+    if len(verified) > 1:
+        # The same secret is on more than one business: we cannot tell whose payment this is.
+        # 503 makes the provider retry; nothing is settled for anyone.
+        logger.error("%s webhook verified against %d merchants (shared secret); refusing to guess",
+                     provider_slug, len(verified))
+        return Response({'status': 'ambiguous'}, status=503)
+    if verified:
+        with bound_to(verified[0]):
+            config = (
+                PaymentGatewayConfig.objects
+                .filter(organisation_id=verified[0], provider=provider_slug, is_active=True)
+                .select_related('organisation').first()
+            )
+            if config is not None:
+                return _act_on_verified_event(get_provider(config), provider_slug, config, payload)
 
     logger.warning(
         "%s webhook could not be verified against any active configuration (ip=%s)",
@@ -318,14 +336,14 @@ def _handle_webhook(request, provider_slug):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @throttle_classes([WebhookRateThrottle])
-def paystack_webhook(request):
-    """POST /api/v1/payments/webhook/paystack/"""
-    return _handle_webhook(request, 'paystack')
+def paystack_webhook(request, org_id=None):
+    """POST /api/v1/payments/webhook/paystack/[<business id>/]"""
+    return _handle_webhook(request, 'paystack', org_id)
 
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @throttle_classes([WebhookRateThrottle])
-def monnify_webhook(request):
-    """POST /api/v1/payments/webhook/monnify/"""
-    return _handle_webhook(request, 'monnify')
+def monnify_webhook(request, org_id=None):
+    """POST /api/v1/payments/webhook/monnify/[<business id>/]"""
+    return _handle_webhook(request, 'monnify', org_id)

@@ -502,3 +502,35 @@ html.light .legal-content strong { color: #0f172a; }
 html.light .legal-content th, html.light .legal-content td { border-color: #e2e8f0; }
 html.light .legal-content th { background: #f1f5f9; color: #1e293b; }
 html.light .legal-content .note { background: #fff8e6; border-color: #f0d68a; color: #6b5312; }
+
+/* Printing: the browser must not add its header and footer (date, title, the app's address
+   such as tauri.localhost/pos/till). Empty margin boxes keep a real margin on every page while
+   leaving the browser no room for them. Older engines: installPrintFallback in lib/printDoc.ts. */
+@page {
+  margin: 12mm;
+  @top-left { content: ""; }
+  @top-center { content: ""; }
+  @top-right { content: ""; }
+  @bottom-left { content: ""; }
+  @bottom-center { content: ""; }
+  @bottom-right { content: ""; }
+}
+
+/* Barcode labels (components/PrintLabelModal.tsx). */
+.label-tile {
+  width: 50mm; height: 30mm; padding: 2mm;
+  border: 1px solid #000; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; overflow: hidden;
+  background: #fff; color: #000; box-sizing: border-box;
+}
+.label-name { font-size: 9px; font-weight: 600; text-align: center; width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1mm; }
+.label-barcode { width: 100%; max-height: 16mm; }
+.label-footer { display: flex; justify-content: space-between; width: 100%; font-size: 9px; margin-top: 1mm; }
+.label-price { font-weight: 700; }
+@page audity-label { margin: 5mm; @top-left{content:""} @top-center{content:""} @top-right{content:""} @bottom-left{content:""} @bottom-center{content:""} @bottom-right{content:""} }
+@media print {
+  body:has(> .label-print-sheet) { background: #fff; }
+  body:has(> .label-print-sheet) > :not(.label-print-sheet) { display: none !important; }
+  body > .label-print-sheet { page: audity-label; display: flex; flex-wrap: wrap; gap: 3mm; }
+}

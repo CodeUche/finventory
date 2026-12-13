@@ -220,7 +220,7 @@ describe('New sale & invoice totals and request body', () => {
     await pickCustomer()
     fireEvent.click(screen.getByRole('button', { name: 'Credit · pay later' }))
     fireEvent.change(screen.getByLabelText(/Delivery \/ shipping/), { target: { value: '500' } })
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-100' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-100' } })
     // goods 1,400 + 105 VAT, delivery 500 + 37.50 VAT = 2,042.50
     expect(grand()).toBe('₦2,042.50')
     fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }))
@@ -230,7 +230,7 @@ describe('New sale & invoice totals and request body', () => {
 
   it('a plus adjustment on a walk-in cash sale is paid in full (server rule: walk-ins pay in full)', async () => {
     await setup([vatEx])
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '+100' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '+100' } })
     expect(grand()).toBe('₦1,720.00')
     fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
@@ -246,7 +246,7 @@ describe('New sale & invoice totals and request body', () => {
 
   it('Total adjustment is signed, changes the grand total and is sent as adjustment_amount', async () => {
     await setup([vatEx])
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-100' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-100' } })
     expect(grand()).toBe('₦1,505.00')
     expect(screen.getByTestId('adjustment-signed').textContent).toBe('-₦100.00')
     fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
@@ -260,10 +260,10 @@ describe('New sale & invoice totals and request body', () => {
 
   it('an adjustment bigger than the total, or not a number, is refused with a plain message', async () => {
     await setup([noVat])
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-5000' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-5000' } })
     expect(screen.getAllByText('Adjustment is bigger than the total.').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Complete sale' })).toBeDisabled()
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-' } })
     expect(screen.getAllByText('Enter a number, like -500 or 200.').length).toBeGreaterThan(0)
   }, 20000)
 
@@ -296,6 +296,15 @@ describe('New sale & invoice totals and request body', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
     expect(createMock.mock.calls[0][0]).toMatchObject({ defer_fulfillment: true, amount_paid: '1000.00' })
+  }, 20000)
+
+  it('save as proforma sends the discount that the total on screen includes', async () => {
+    await setup([vatEx])
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-100' } })
+    expect(grand()).toBe('₦1,505.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Save as proforma' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0]).toMatchObject({ is_proforma: true, adjustment_amount: '-100.00' })
   }, 20000)
 
   it('save as proforma posts no payment', async () => {
@@ -366,7 +375,7 @@ describe('New sale & invoice totals and request body', () => {
   it('no mismatch pop-up when the saved total equals the screen total (adjustment live on the server)', async () => {
     await setup([vatEx])
     vi.mocked(alertDialog).mockClear()
-    fireEvent.change(screen.getByLabelText(/Total adjustment/), { target: { value: '-100' } })
+    fireEvent.change(screen.getByLabelText(/Discount or extra charge on goods/), { target: { value: '-100' } })
     createMock.mockResolvedValue({ data: { id: 'x1', invoice_number: 'INV-1', total_amount: '1505.0000' }, statusText: 'Created' })
     fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
@@ -406,4 +415,49 @@ describe('saleTotals with a signed adjustment', () => {
   it('adds up to the kobo with awkward figures', () => {
     expect(saleTotals([{ unitPrice: 0.1, quantity: 3 }], 0.2, -0.05).total).toBe(0.45)
   })
+})
+
+describe('default VAT: ticked with no VAT class is 7.5%', () => {
+  const noClass = (extra: P = {}) => product('n', '10000.00', { is_taxable: true, ...extra })
+  beforeEach(() => {
+    sellable = []
+    localStorage.clear()
+    useAuthStore.setState({
+      user: { id: 'u1', first_name: 'Test', last_name: 'Cashier', email: 't@example.com' },
+      organisation: { id: 'o1', charges_vat: true, country: 'NG' },
+    } as never)
+  })
+
+  it('adds 750 to 10,000 and says VAT 7.5% on the line', async () => {
+    const got = await runCase([noClass()])
+    expect(got.lines).toMatchObject({ vat: '+ ₦750.00', grandTotal: '₦10,750.00' })
+    expect(screen.getByText('VAT 7.5%')).toBeInTheDocument()
+    expect(JSON.parse(got.body).items[0].tax_rate).toBeUndefined()
+  }, 20000)
+
+  it('takes 750 out of an inclusive 10,750', async () => {
+    const got = await runCase([noClass({ selling_price: '10750.00', tax_type: 'inclusive' })])
+    expect(got.lines).toMatchObject({ vatIncluded: '₦750.00', grandTotal: '₦10,750.00' })
+  }, 20000)
+
+  it('sends 7.5 when the cashier ticks VAT on an unticked product', async () => {
+    await setup([noClass({ is_taxable: false })])
+    fireEvent.click(screen.getByLabelText('Apply VAT to this line'))
+    expect(grand()).toBe('₦10,750.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Complete sale' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    expect(createMock.mock.calls[0][0].items[0].tax_rate).toBe('7.50')
+  }, 20000)
+
+  it('is 0 for a business that does not charge VAT', async () => {
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: false, country: 'NG' } } as never)
+    const got = await runCase([noClass()])
+    expect(got.lines.grandTotal).toBe('₦10,000.00')
+  }, 20000)
+
+  it('outside Nigeria a product with no class stays at 0', async () => {
+    useAuthStore.setState({ organisation: { id: 'o1', charges_vat: true, country: 'GH' } } as never)
+    const got = await runCase([noClass()])
+    expect(got.lines.grandTotal).toBe('₦10,000.00')
+  }, 20000)
 })

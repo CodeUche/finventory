@@ -4,7 +4,7 @@ import { ArrowLeft, Minus, Plus, Search, Trash2, User, AlertTriangle, Loader2, I
 import toast from 'react-hot-toast'
 import { customerApi, inventoryApi, salesApi, taxApi } from '@/services/api'
 import { formatCurrency, stripCommas } from '@/lib/utils'
-import { saleBreakdown, productTaxRate, roundMoney, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, productTaxRate, noClassRate, roundMoney, type SaleLineInput } from '@/lib/saleMath'
 import { useAuthStore } from '@/store/authStore'
 import AmountInput from '@/components/AmountInput'
 import EditableTotal from '@/components/EditableTotal'
@@ -16,6 +16,8 @@ interface CartItem {
   quantity: number
   unit_price: number
   discount_percent: number
+  /** The rate this line was billed at on an issued invoice; the server keeps it. */
+  billedRate?: number
 }
 
 const PAYMENT_METHODS = ['cash', 'pos', 'bank_transfer', 'credit']
@@ -32,19 +34,6 @@ const STATUS_LABELS: Record<string, string> = {
 }
 
 const LOCKED_STATUSES = new Set(['paid', 'voided'])
-
-function isoToDDMMYYYY(iso: string) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-')
-  return `${d}/${m}/${y}`
-}
-
-function ddmmyyyyToISO(dd: string) {
-  if (!dd) return ''
-  const [d, m, y] = dd.split('/')
-  if (!d || !m || !y) return dd
-  return `${y}-${m}-${d}`
-}
 
 export default function EditInvoicePage() {
   const { id } = useParams<{ id: string }>()
@@ -76,18 +65,21 @@ export default function EditInvoicePage() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [showCustomerDrop, setShowCustomerDrop] = useState(false)
+  // What the user has typed. The box also shows the invoice's customer, and that
+  // must not start a search: it opened the list over the page on load.
+  const [customerSearch, setCustomerSearch] = useState('')
 
   useEffect(() => {
-    if (!customerQuery.trim()) { setCustomers([]); return }
+    if (!customerSearch.trim()) { setCustomers([]); return }
     const t = setTimeout(async () => {
       try {
-        const { data } = await customerApi.list({ search: customerQuery })
+        const { data } = await customerApi.list({ search: customerSearch })
         setCustomers(data.results ?? data)
         setShowCustomerDrop(true)
       } catch { /* silent */ }
     }, 280)
     return () => clearTimeout(t)
-  }, [customerQuery])
+  }, [customerSearch])
 
   // Cart
   const [cart, setCart] = useState<CartItem[]>([])
@@ -145,9 +137,11 @@ export default function EditInvoicePage() {
   const [shippingAmount, setShippingAmount] = useState('')
   const shippingNum = parseFloat(stripCommas(shippingAmount)) || 0
 
+  const lineRate = (c: CartItem) =>
+    chargesVat ? c.billedRate ?? productTaxRate(c.product, taxRates, true, noClassRate(organisation?.country)) : 0
   const toSaleLine = (c: CartItem): SaleLineInput => ({
     unitPrice: c.unit_price, quantity: c.quantity, discountPercent: c.discount_percent,
-    taxRate: productTaxRate(c.product, taxRates), inclusive: c.product.tax_type === 'inclusive',
+    taxRate: lineRate(c), inclusive: c.product.tax_type === 'inclusive',
   })
   // An invoice keeps the delivery-VAT treatment it was raised with: one raised before the rule was on is
   // not quietly given VAT by an edit, one raised under it keeps it. The server decides; we read it.
@@ -199,8 +193,9 @@ export default function EditInvoicePage() {
       setSelectedWarehouse((inv as any).warehouse ?? (whs.find((w) => w.is_default) ?? whs[0])?.id ?? '')
       setNotes(inv.notes ?? '')
       setPaymentMethod((inv as any).payment_method ?? 'cash')
-      setIssueDate(isoToDDMMYYYY(inv.issue_date ?? ''))
-      setDueDate(isoToDDMMYYYY((inv as any).due_date ?? ''))
+      // DateInput takes and gives YYYY-MM-DD, which is what the API sends.
+      setIssueDate(inv.issue_date ?? '')
+      setDueDate((inv as any).due_date ?? '')
       const typed = inv.delivery_charge ?? inv.shipping_amount
       setShippingAmount(typed && parseFloat(typed) > 0 ? String(typed) : '')
 
@@ -217,7 +212,9 @@ export default function EditInvoicePage() {
         } catch { /* walk-in */ }
       }
 
-      // Pre-populate cart from invoice items
+      // Pre-populate cart from invoice items. An issued invoice keeps each line's VAT rate
+      // (as the server does); a draft or proforma takes today's.
+      const issued = !['draft', 'proforma'].includes((inv as any).status)
       const lineItems: CartItem[] = []
       for (const item of ((inv as any).items ?? [])) {
         try {
@@ -227,6 +224,7 @@ export default function EditInvoicePage() {
             quantity: parseFloat(item.quantity),
             unit_price: parseFloat(item.unit_price),
             discount_percent: parseFloat(item.discount_percent ?? '0'),
+            ...(issued && item.tax_rate != null ? { billedRate: parseFloat(item.tax_rate) } : {}),
           })
         } catch { /* skip items whose product was deleted */ }
       }
@@ -255,8 +253,8 @@ export default function EditInvoicePage() {
         })),
         notes,
         payment_method: paymentMethod,
-        issue_date: ddmmyyyyToISO(issueDate) || undefined,
-        due_date: ddmmyyyyToISO(dueDate) || undefined,
+        issue_date: issueDate || undefined,
+        due_date: dueDate || undefined,
         warehouse_id: selectedWarehouse || undefined,
         customer_id: selectedCustomer?.id ?? null,
         shipping_amount: shippingNum.toFixed(4),
@@ -417,8 +415,13 @@ export default function EditInvoicePage() {
                                   className="input text-right w-16 text-sm py-1.5"
                                 />
                               </td>
-                              <td className="py-2.5 text-right text-slate-400" title={c.product.is_taxable && c.product.tax_class ? `${(taxRates[c.product.tax_class] ?? 0)}% VAT` : 'Not taxable'}>
-                                {c.product.is_taxable && c.product.tax_class ? formatCurrency(lineVat(c)) : '—'}
+                              <td className="py-2.5 text-right text-slate-400" title={lineRate(c) > 0 ? `${lineRate(c)}% VAT` : 'No VAT'}>
+                                {lineRate(c) > 0 ? (
+                                  <>
+                                    {formatCurrency(lineVat(c))}
+                                    <span className="block text-[11px]">VAT {lineRate(c)}%</span>
+                                  </>
+                                ) : '—'}
                               </td>
                               <td className="py-2.5 text-right font-medium text-white">
                                 {formatCurrency(lineTotal)}
@@ -484,7 +487,7 @@ export default function EditInvoicePage() {
                 <div className="relative">
                   <input
                     value={customerQuery}
-                    onChange={(e) => { setCustomerQuery(e.target.value); if (!e.target.value) { setSelectedCustomer(null) } }}
+                    onChange={(e) => { setCustomerQuery(e.target.value); setCustomerSearch(e.target.value); if (!e.target.value) { setSelectedCustomer(null) } }}
                     placeholder="Search customer…"
                     className="input text-sm"
                   />
@@ -495,7 +498,7 @@ export default function EditInvoicePage() {
                         {customers.map((cu) => (
                           <button
                             key={cu.id}
-                            onClick={() => { setSelectedCustomer(cu); setCustomerQuery(cu.name); setShowCustomerDrop(false) }}
+                            onClick={() => { setSelectedCustomer(cu); setCustomerQuery(cu.name); setCustomerSearch(''); setShowCustomerDrop(false) }}
                             className="w-full px-4 py-2.5 text-sm text-left hover:bg-surface-700 text-slate-200"
                           >
                             {cu.name}
@@ -506,7 +509,7 @@ export default function EditInvoicePage() {
                   )}
                 </div>
                 {selectedCustomer && (
-                  <button onClick={() => { setSelectedCustomer(null); setCustomerQuery('') }} className="text-xs text-red-400 hover:underline">Remove customer (walk-in)</button>
+                  <button onClick={() => { setSelectedCustomer(null); setCustomerQuery(''); setCustomerSearch('') }} className="text-xs text-red-400 hover:underline">Remove customer (walk-in)</button>
                 )}
               </div>
 

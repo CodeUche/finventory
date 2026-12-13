@@ -1551,13 +1551,14 @@ class ImportPurchaseOrdersView(APIView):
                     continue
 
             # Same VAT rule as the PO create API (PurchaseOrderItemSerializer.validate):
-            # tax comes from the product's OWN tax_class, never from the CSV.
+            # tax comes from the PRODUCT (SaleService.default_tax_rate), never from the CSV.
             gross = quantity * unit_cost
             discount_amount = (gross * discount_percent / Decimal("100")).quantize(Decimal("0.01"))
             after_discount = gross - discount_amount
-            tax_rate = Decimal("0")
-            if product.is_taxable and product.tax_class_id:
-                tax_rate = product.tax_class.rate
+            from apps.sales.services import SaleService
+            tax_rate = SaleService.default_tax_rate(product)
+            if supplier.vat_registered == "no":
+                tax_rate = Decimal("0")   # a supplier not VAT registered cannot charge VAT
             if product.tax_type == product.TaxType.INCLUSIVE and tax_rate > 0:
                 tax_amount = (after_discount * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.01"))
                 line_total = after_discount

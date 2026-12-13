@@ -46,7 +46,7 @@ def _make_product(org):
     return Product.objects.create(
         organisation=org, sku="P001", name="Test Product",
         product_type="service",   # service skips inventory movements
-        cost_price=500, selling_price=1000, unit_of_measure="unit",
+        cost_price=500, selling_price=1000, unit_of_measure="unit", is_taxable=False,
     )
 
 
@@ -321,6 +321,26 @@ class InvoiceStatusBypassTests(TestCase):
         self.assertEqual(res.status_code, 200, res.content[:300])
         self.invoice.refresh_from_db()
         self.assertEqual(self.invoice.notes, "Customer asked to hold")
+
+    def test_a_confirmed_sale_cannot_be_set_back_to_draft(self):
+        """Set back to draft, a confirmed sale could be deleted with its stock and ledger
+        entries left behind; overdue, credit and returned are worked out, not typed."""
+        Invoice.objects.filter(pk=self.invoice.pk).update(status=Invoice.Status.CONFIRMED)
+        for bad in (Invoice.Status.DRAFT, Invoice.Status.PROFORMA, Invoice.Status.OVERDUE,
+                    Invoice.Status.CREDIT, Invoice.Status.RETURNED):
+            with self.subTest(status=bad):
+                res = self._patch({"status": bad})
+                self.assertEqual(res.status_code, 422, res.content[:300])
+                self.invoice.refresh_from_db()
+                self.assertEqual(self.invoice.status, Invoice.Status.CONFIRMED)
+
+    def test_a_proforma_can_still_switch_to_draft_and_back(self):
+        res = self._patch({"status": Invoice.Status.DRAFT})
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        res = self._patch({"status": Invoice.Status.PROFORMA})
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.status, Invoice.Status.PROFORMA)
 
 
 class ProductHistoryOpeningBalanceTests(TestCase):
@@ -664,7 +684,7 @@ class ShippingIncomeAccountMappingTests(TestCase):
         self.customer = _make_customer(self.org)
         self.warehouse = _make_warehouse(self.org)
         self.plain_product = Product.objects.create(
-            organisation=self.org, sku="SHIPACCT-PLAIN", name="Plain Item",
+            organisation=self.org, sku="SHIPACCT-PLAIN", name="Plain Item", is_taxable=False,
             product_type="service", cost_price=0, selling_price=10000,
         )
         self.custom_revenue = Account.objects.create(
@@ -672,7 +692,7 @@ class ShippingIncomeAccountMappingTests(TestCase):
             account_type="income", normal_balance="credit",
         )
         self.override_product = Product.objects.create(
-            organisation=self.org, sku="SHIPACCT-OVR", name="Overridden Item",
+            organisation=self.org, sku="SHIPACCT-OVR", name="Overridden Item", is_taxable=False,
             product_type="service", cost_price=0, selling_price=10000,
             sales_account=self.custom_revenue,
         )

@@ -108,7 +108,7 @@ class TaxClassTests(TestCase):
         self.assertEqual(tc.rate, Decimal("7.5"))
 
     def test_delete_tax_class(self):
-        tc = TaxClass.objects.create(organisation=self.org, name="Exempt", rate=Decimal("0"))
+        tc = TaxClass.objects.create(organisation=self.org, name="Island levy", rate=Decimal("0"))
         res = self.client.delete(f"/api/v1/tax/classes/{tc.id}/")
         self.assertEqual(res.status_code, 204)
         self.assertFalse(TaxClass.objects.filter(id=tc.id).exists())

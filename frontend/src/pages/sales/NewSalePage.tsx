@@ -17,7 +17,7 @@ import { customerApi, inventoryApi, locationApi, salesApi, savedMessage, taxApi,
 import { printReceipt, formatReceiptTime } from '@/lib/receipt'
 import { useReceiptDefaults } from '@/hooks/useReceiptDefaults'
 import { formatCurrency, formatDate, normalizeAmountStr, stripCommas } from '@/lib/utils'
-import { saleBreakdown, saleLine, roundMoney, deliveryFigures, type SaleLineInput } from '@/lib/saleMath'
+import { saleBreakdown, saleLine, roundMoney, deliveryFigures, productTaxRate, noClassRate, type SaleLineInput } from '@/lib/saleMath'
 import AmountInput from '@/components/AmountInput'
 import DateInput from '@/components/DateInput'
 import { useNotifications } from '@/contexts/NotificationsContext'
@@ -128,6 +128,7 @@ export default function NewSalePage() {
   // ── VAT classes ────────────────────────────────────────────────────────────
   // Rates are empty when the business does not charge VAT, matching the server.
   const chargesVat = organisation?.charges_vat !== false
+  const noClass = noClassRate(organisation?.country)
   const [taxClasses, setTaxClasses] = useState<TaxClass[]>([])
   useEffect(() => {
     if (!chargesVat) { setTaxClasses([]); return }
@@ -163,9 +164,11 @@ export default function NewSalePage() {
   const filled = lines.filter((l) => l.product)
   const lineRate = (l: Line) => {
     // The VAT tick box is the master switch: unticked is always zero.
-    if (!l.vatOn) return 0
+    if (!chargesVat || !l.vatOn) return 0
     if (l.manualRate !== '') return parseFloat(l.manualRate) || 0
-    return l.taxClass ? taxRates[l.taxClass] ?? 0 : 0
+    // Untouched line: the product's own rate. Ticked with no class: the standard rate.
+    if (l.product && l.product.is_taxable && l.taxClass === l.product.tax_class) return productTaxRate(l.product, taxRates, true, noClass)
+    return l.taxClass ? taxRates[l.taxClass] ?? 0 : noClass
   }
   const toSaleLine = (l: Line): SaleLineInput => ({
     unitPrice: parseFloat(stripCommas(l.price)) || 0,
@@ -442,7 +445,7 @@ export default function NewSalePage() {
       is_proforma: isProforma,
       // Signed: minus is a discount, plus an extra charge. Left out when zero so an ordinary
       // sale posts exactly as before.
-      ...(adjustmentNum !== 0 && !isProforma ? { adjustment_amount: adjustmentNum.toFixed(2) } : {}),
+      ...(adjustmentNum !== 0 ? { adjustment_amount: adjustmentNum.toFixed(2) } : {}),
       ...(isInvoice ? {
         issue_date: issueDate,
         due_date: dueDate || null,
@@ -466,7 +469,11 @@ export default function NewSalePage() {
           discount_percent: Math.min(100, Math.max(0, parseFloat(l.disc) || 0)).toFixed(2),
           ...(overridden ? {
             tax_class_id: !l.vatOn || l.manualRate !== '' ? null : (l.taxClass || null),
-            tax_rate: !l.vatOn ? '0.00' : (l.manualRate !== '' ? (parseFloat(l.manualRate) || 0).toFixed(2) : null),
+            // Ticked with no class on a product that is not taxable: the server would take the
+            // product's own 0, so the standard rate is sent.
+            tax_rate: !l.vatOn ? '0.00'
+              : l.manualRate !== '' ? (parseFloat(l.manualRate) || 0).toFixed(2)
+              : l.taxClass ? null : noClass.toFixed(2),
           } : {}),
         }
       }),
@@ -581,6 +588,7 @@ export default function NewSalePage() {
           // The saved invoice's own figures — what the customer was charged.
           subtotal: made.subtotal ?? subtotal,
           discount: made.discount_amount ?? discountTotal,
+          adjustment: made.adjustment_amount ?? adjustmentNum,
           tax: made.tax_amount ?? (taxTotal + taxIncluded),
           // VAT already inside VAT-inclusive prices: shown as information, not added.
           taxIncluded: roundMoney(taxIncluded
@@ -857,6 +865,7 @@ export default function NewSalePage() {
                         value={l.disc} disabled={locked} onFocus={(e) => e.target.select()}
                         onChange={(e) => updateLine(l.key, { disc: e.target.value })} />
                       <VatCell line={l} classes={taxClasses} disabled={locked || !l.product}
+                        rate={l.product ? lineRate(l) : 0}
                         vatAmount={a.tax} inclusive={l.product?.tax_type === 'inclusive'}
                         onChange={(patch) => updateLine(l.key, patch)} />
                       <div className="ds-amount" aria-label={`Amount, line ${i + 1}`}>
@@ -997,11 +1006,11 @@ export default function NewSalePage() {
               </div>
             )}
             <div className="ds-sum-row pt-1">
-              <label htmlFor="ns-adjust" className="text-slate-400">Total adjustment (₦)</label>
+              <label htmlFor="ns-adjust" className="text-slate-400">Discount or extra charge on goods (₦)</label>
               <input id="ns-adjust" className="input text-left w-[120px]" placeholder="0.00" inputMode="decimal" disabled={locked}
                 value={adjustment} onChange={(e) => setAdjustment(e.target.value.replace(/[^0-9.,+\-−]/g, '').replace('−', '-'))} />
             </div>
-            <p className="ds-sum-note">Use − for a discount, + for an extra charge.</p>
+            <p className="ds-sum-note">- for a discount, + for a charge. VAT applies as it does on your items. Not for delivery, deposits or tips.</p>
             {adjustmentParsed === null && <p className="text-sm ds-line-bad" role="alert">Enter a number, like -500 or 200.</p>}
             {adjustmentParsed !== null && breakdown.adjustmentError === 'bigger-than-invoice' && (
               <p className="text-sm ds-line-bad" role="alert">Adjustment is bigger than the total.</p>
@@ -1212,10 +1221,11 @@ function ProductCell({ line, disabled, onPick, onClear }: {
 }
 
 // ── VAT cell: tick box, plus the class / own-rate choice the old invoice screen had ──
-function VatCell({ line, classes, disabled, vatAmount, inclusive, onChange }: {
+function VatCell({ line, classes, disabled, rate, vatAmount, inclusive, onChange }: {
   line: Line
   classes: TaxClass[]
   disabled: boolean
+  rate: number
   vatAmount: number
   inclusive: boolean
   onChange: (patch: Partial<Line>) => void
@@ -1234,6 +1244,7 @@ function VatCell({ line, classes, disabled, vatAmount, inclusive, onChange }: {
           onChange={(e) => onChange(e.target.checked
             ? { vatOn: true, taxClass: line.taxClass ?? p?.tax_class ?? null }
             : { vatOn: false })} />
+        {line.vatOn && rate > 0 && <span className="text-slate-400">VAT {rate}%</span>}
         {line.vatOn && vatAmount > 0 && (
           <span className="text-slate-400" title={inclusive ? 'VAT already inside the price' : 'VAT added on top'}>
             {formatCurrency(vatAmount)}

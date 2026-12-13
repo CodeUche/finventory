@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 class SupplierViewSet(FriendlyUniqueErrorMixin, TenantFilterMixin, viewsets.ModelViewSet):
+    idempotent_actions = ("create", "set_opening_balance")
+
     unique_error_message = "A supplier with that code already exists in your organisation."
     queryset = Supplier.objects.filter(is_active=True)
     serializer_class = SupplierSerializer

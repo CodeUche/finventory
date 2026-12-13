@@ -157,15 +157,17 @@ def tax_withheld(invoice) -> Decimal:
 def money_received(invoice) -> Decimal:
     """CASH the business is holding on this invoice: what really arrived (a payment less any tax the
     customer withheld) minus refunds already given back. A refund can never exceed this."""
-    pos = invoice.payments.filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or ZERO
-    neg = invoice.payments.filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or ZERO
+    from .balances import live_payments
+    pos = live_payments(invoice).filter(amount__gt=0).aggregate(t=Sum("amount"))["t"] or ZERO
+    neg = live_payments(invoice).filter(amount__lt=0).aggregate(t=Sum("amount"))["t"] or ZERO
     return max(Decimal(str(pos)) - tax_withheld(invoice) + Decimal(str(neg)), ZERO)
 
 
 def held_by_method(invoice) -> dict:
     """Cash held per payment method (net of tax withheld)."""
+    from .balances import live_payments
     out = {}
-    for p in invoice.payments.all():
+    for p in live_payments(invoice):
         value = p.cash_received if Decimal(str(p.amount)) > 0 else Decimal(str(p.amount))
         out[p.method] = out.get(p.method, ZERO) + value
     return out
@@ -653,7 +655,8 @@ def execute_deposit_refund(invoice, actor, amount, method, refund_request=None):
     # the invoice's own figures, and what the customer owes again
     invoice.amount_paid = Decimal(str(invoice.amount_paid)) - amount
     credit_used = Decimal(str(invoice.credit_applied or 0))
-    invoice.amount_due = Decimal(str(invoice.total_amount)) - credit_used - invoice.amount_paid
+    from . import balances
+    invoice.amount_due = balances.balance_due(invoice)
     if invoice.status != Invoice.Status.PROFORMA:
         if invoice.amount_paid + credit_used >= Decimal(str(invoice.total_amount)):
             invoice.status = Invoice.Status.PAID
@@ -661,6 +664,7 @@ def execute_deposit_refund(invoice, actor, amount, method, refund_request=None):
             invoice.status = Invoice.Status.PARTIALLY_PAID
         elif invoice.status in (Invoice.Status.PAID, Invoice.Status.PARTIALLY_PAID):
             invoice.status = Invoice.Status.CONFIRMED
+        invoice.status = balances.settled_status(invoice)
     invoice.save(update_fields=["amount_paid", "amount_due", "status", "updated_at"])
     if invoice.status != Invoice.Status.PROFORMA and invoice.customer_id:
         from apps.credits.services import CreditService

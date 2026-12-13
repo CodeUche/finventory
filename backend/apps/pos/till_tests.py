@@ -114,7 +114,7 @@ class PaymentAttributionTests(TillTestBase):
         from apps.inventory.models import Product
         product = Product.objects.create(
             organisation=self.org, sku="TILL-SVC", name="Service",
-            product_type="service", cost_price=0, selling_price=Decimal("1500"),
+            product_type="service", cost_price=0, selling_price=Decimal("1500"), is_taxable=False,
         )
         session = TillService.open_session(self.org, self.user, "20000")
         SaleService.create_sale(
@@ -461,7 +461,7 @@ class CashRefundTests(TillTestBase):
         from apps.inventory.services import InventoryService
         self.product = Product.objects.create(
             organisation=self.org, sku="RFND", name="Item", cost_price=Decimal("100"),
-            selling_price=Decimal("1000"),
+            selling_price=Decimal("1000"), is_taxable=False,
         )
         InventoryService.record_movement(
             organisation=self.org, product=self.product, warehouse=self.warehouse, quantity=Decimal("10"),

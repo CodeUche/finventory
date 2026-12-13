@@ -401,7 +401,7 @@ class OrganisationViewSet(viewsets.ModelViewSet):
             with bound_to(org_id):
                 invitations = Invitation.objects.filter(
                     organisation_id=org_id,
-                    email=request.user.email,
+                    email__iexact=request.user.email,
                     is_consumed=False,
                     is_rejected=False,
                     expires_at__gte=timezone.now(),
@@ -581,6 +581,8 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         from apps.accounting.models import Account
         before = Account.objects.filter(organisation=org).count()
         AccountingService.seed_chart_of_accounts(org)
+        from apps.accounting.services import AccountMappingService
+        AccountMappingService.complete_from_seeded_chart(org)
         after = Account.objects.filter(organisation=org).count()
         return Response({
             "detail": f"COA reseeded for '{org.name}'.",
@@ -607,6 +609,18 @@ class OrganisationViewSet(viewsets.ModelViewSet):
         except Invitation.DoesNotExist:
             return Response(
                 {"error": {"code": "invalid_token", "message": "Invitation not found or expired."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Only the person the invitation was sent to may use it. Sign-up and sign-in
+        # require a verified email, so this proves they own that address. Checked
+        # before anything is written: a wrong account does not use the invitation up.
+        signed_in = (request.user.email or "").strip().casefold()
+        if signed_in != invitation.email.strip().casefold():
+            return Response(
+                {"error": {"code": "email_mismatch", "message": (
+                    f"This invitation was sent to {invitation.email}, but you are signed in as "
+                    f"{request.user.email}. Sign out, then sign in or sign up with {invitation.email}."
+                )}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         membership = OrganisationService.accept_invitation(invitation, request.user)
@@ -1846,6 +1860,15 @@ class PartnerViewSet(viewsets.ViewSet):
                 status=PartnerAccessRequest.Status.PENDING,
             )
         except PartnerAccessRequest.DoesNotExist:
+            # A live invite that names someone else: say so, and leave it unused.
+            if PartnerAccessRequest.objects.filter(
+                invite_token=token, invite_token_used=False,
+                status=PartnerAccessRequest.Status.PENDING,
+            ).exists():
+                return Response({"error": (
+                    "This invitation was sent to a different email address. "
+                    "Sign in with the email address it was sent to, then try again."
+                )}, status=400)
             # Return a generic message to avoid leaking token validity
             return Response({"error": "Token not found, already used, or expired."}, status=400)
 
@@ -1897,11 +1920,9 @@ class PartnerViewSet(viewsets.ViewSet):
         Aggregated metrics across all managed client organisations.
         Returns a summary per client + totals.
         """
-        from django.db.models import Sum, Count, Q
-        from apps.sales.models import Invoice
-        from apps.inventory.models import Product, StockItem
+        from apps.inventory.models import Product
         from apps.customers.models import Customer
-        import datetime
+        from apps.reports.services import ReportService, _ledger_pnl, _sales_not_in_books
 
         profile = self._get_profile(request)
 
@@ -1920,11 +1941,12 @@ class PartnerViewSet(viewsets.ViewSet):
             if oid in active_member_org_ids
         ]
 
-        today = datetime.date.today()
+        today = timezone.localdate()          # the Nigerian day, as on every report
         month_start = today.replace(day=1)
 
         clients_data = []
-        totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": 0, "total_products": 0}
+        totals = {"total_revenue": 0, "total_outstanding": 0, "total_customers": None, "total_products": None}
+        money = []                            # (currency, net sales, owed) per client we may total
 
         def add(link):
             org = link.organisation
@@ -1934,25 +1956,25 @@ class PartnerViewSet(viewsets.ViewSet):
             # "None" (or no tick at all) means no sales numbers, here or anywhere.
             sales_hidden = _effective_module_level(request.user, org, "sales") == "none"
             if sales_hidden:
-                revenue = outstanding = overdue_count = None
+                revenue = outstanding = overdue_count = not_in_books = None
             else:
-                # Revenue this month
-                revenue = Invoice.objects.filter(
-                    organisation=oid,
-                    status__in=["paid", "partially_paid", "credit"],
-                    issue_date__gte=month_start,
-                ).aggregate(total=Sum("total_amount"))["total"] or 0
+                # Net sales this month: excl. VAT, after returns, from the client's own books.
+                revenue = _ledger_pnl(org, month_start, today)["sales"]
+                not_in_books = _sales_not_in_books(org)
+                # Customers owe: the same figure as the client's AR Aging, incl. VAT.
+                aging = ReportService.ar_aging(org, as_of=today)
+                outstanding = aging["total_outstanding"]
+                overdue_count = sum(1 for i in aging["invoices"] if i["days_overdue"] > 0)
 
-                # Outstanding (overdue + credit)
-                outstanding = Invoice.objects.filter(
-                    organisation=oid,
-                    status__in=["overdue", "credit", "partially_paid"],
-                ).aggregate(total=Sum("amount_due"))["total"] or 0
-                overdue_count = Invoice.objects.filter(organisation=oid, status="overdue").count()
-
-            # Counts
-            customers = Customer.objects.filter(organisation=oid, is_active=True).count()
-            products = Product.objects.filter(organisation=oid, is_active=True).count()
+            # Counts follow the same ticks as the screens they summarise: no access
+            # to Customers (or Inventory) means no figure is sent at all.
+            customers = products = None
+            if _effective_module_level(request.user, org, "customers") != "none":
+                customers = Customer.objects.filter(organisation=oid, is_active=True).count()
+                totals["total_customers"] = (totals["total_customers"] or 0) + customers
+            if _effective_module_level(request.user, org, "inventory") != "none":
+                products = Product.objects.filter(organisation=oid, is_active=True).count()
+                totals["total_products"] = (totals["total_products"] or 0) + products
 
             clients_data.append({
                 "link_id": str(link.id),
@@ -1964,15 +1986,13 @@ class PartnerViewSet(viewsets.ViewSet):
                 "revenue_this_month": None if sales_hidden else float(revenue),
                 "outstanding_balance": None if sales_hidden else float(outstanding),
                 "overdue_count": overdue_count,
+                "sales_not_in_books": not_in_books,
                 "total_customers": customers,
                 "total_products": products,
                 "linked_at": link.linked_at.strftime("%Y-%m-%d"),
             })
             if not sales_hidden:
-                totals["total_revenue"] += float(revenue)
-                totals["total_outstanding"] += float(outstanding)
-            totals["total_customers"] += customers
-            totals["total_products"] += products
+                money.append((org.currency, revenue, outstanding))
 
         for org_id in org_ids:
             with bound_to(org_id):
@@ -1982,8 +2002,19 @@ class PartnerViewSet(viewsets.ViewSet):
                 if link:
                     add(link)
 
+        # Different currencies are never added together; no sales access anywhere means no figure.
+        currencies = {currency for currency, _, _ in money}
+        totals["mixed_currencies"] = len(currencies) > 1
+        totals["currency"] = next(iter(currencies)) if len(currencies) == 1 else None
+        if len(currencies) > 1 or (clients_data and not money):
+            totals["total_revenue"] = totals["total_outstanding"] = None
+        else:
+            totals["total_revenue"] = float(sum(revenue for _, revenue, _ in money))
+            totals["total_outstanding"] = float(sum(owed for _, _, owed in money))
+
         if not clients_data:
-            return Response({"clients": [], "totals": {**totals, "client_count": 0}})
+            return Response({"clients": [], "totals": {
+                **totals, "total_customers": 0, "total_products": 0, "client_count": 0}})
 
         totals["client_count"] = len(clients_data)
         return Response({"clients": clients_data, "totals": totals})
@@ -2088,7 +2119,7 @@ class PartnerViewSet(viewsets.ViewSet):
 
         available = CommissionService.available_balance(profile)
         plan_price = Decimal(str(sub.plan.price))
-        apply_amount = min(amount, available)
+        apply_amount = min(amount, available, plan_price)
 
         if apply_amount <= 0 or available <= 0:
             return Response({"error": "No confirmed credits available to apply."}, status=400)
@@ -2098,12 +2129,17 @@ class PartnerViewSet(viewsets.ViewSet):
 
         try:
             with _tx.atomic():
-                CommissionService.apply_credit(
+                recorded = CommissionService.apply_credit(
                     partner_profile=profile,
                     subscription=sub,
                     amount=apply_amount,
                     idempotency_key=idempotency_key,
                 )
+                if not recorded:
+                    return Response(
+                        {"error": "Credits have already been applied to this subscription."},
+                        status=409,
+                    )
                 # Path A — fully covered: activate subscription directly
                 if remainder == 0:
                     SubscriptionService.upgrade_plan(target_org, sub.plan)

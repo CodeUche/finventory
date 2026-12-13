@@ -48,7 +48,7 @@ def _shop(tag_, slug, price, published=True):
     wh = Warehouse.objects.create(organisation=org, name="Main", is_default=True)
     product = Product.objects.create(
         organisation=org, sku=f"SKU-{tag_}", name=f"{tag_} item",
-        cost_price=Decimal("100"), selling_price=Decimal(price), is_published=True,
+        cost_price=Decimal("100"), selling_price=Decimal(price), is_published=True, is_taxable=False,
     )
     InventoryService.record_movement(
         organisation=org, product=product, warehouse=wh, quantity=Decimal("50"),

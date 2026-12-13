@@ -48,6 +48,11 @@ class PurchaseService:
         - ``receipt_date`` is the day the goods arrived (default today); the receipt entry is dated then.
         """
         receipt_date = receipt_date or timezone.localdate()
+        # refused before any stock moves
+        from apps.accounting.services import AccountingService
+        AccountingService.assert_period_open(
+            po.organisation, AccountingService._coerce_date(receipt_date), received_by,
+            ref=str(po.id), source='po_receipt')
         # A closed order cannot take delivery. Without this, receiving could be
         # replayed against an already-received PO and add the stock again, each
         # call also re-running _upsert_bill_for_po and inflating AP with it.

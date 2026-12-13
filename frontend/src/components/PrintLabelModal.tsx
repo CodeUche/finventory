@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Printer } from 'lucide-react'
 import BarcodeSvg from './BarcodeSvg'
 import { formatCurrency } from '@/lib/utils'
@@ -32,24 +33,6 @@ export default function PrintLabelModal({ product, onClose }: { product: Product
   return (
     <Fragment>
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm print:hidden">
-      <style>{`
-        .label-tile {
-          width: 50mm; height: 30mm; padding: 2mm;
-          border: 1px solid #000; display: flex; flex-direction: column;
-          align-items: center; justify-content: center; overflow: hidden;
-          background: #fff; color: #000; box-sizing: border-box;
-        }
-        .label-name { font-size: 9px; font-weight: 600; text-align: center; width: 100%;
-          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1mm; }
-        .label-barcode { width: 100%; max-height: 16mm; }
-        .label-footer { display: flex; justify-content: space-between; width: 100%; font-size: 9px; margin-top: 1mm; }
-        .label-price { font-weight: 700; }
-        @media print {
-          @page { margin: 5mm; }
-          .label-print-sheet { display: flex; flex-wrap: wrap; gap: 3mm; }
-        }
-      `}</style>
-
       <div className="bg-surface-800 border border-surface-700 rounded-2xl w-full max-w-sm shadow-2xl animate-slide-up">
         <div className="flex items-center justify-between p-5 border-b border-surface-700">
           <h2 className="font-semibold text-white text-lg flex items-center gap-2">
@@ -98,18 +81,17 @@ export default function PrintLabelModal({ product, onClose }: { product: Product
     </div>
 
     {/*
-      Print-only content — deliberately a SIBLING of the modal backdrop above,
-      not a child of it: the backdrop is print:hidden (display:none when
-      printing), and a display:none ancestor collapses its entire subtree to
-      nothing no matter what display value a descendant sets on itself. This
-      has to live outside that subtree or it would never actually print.
+      Print-only content, placed directly under <body> so index.css can print it
+      alone (without the page behind the modal). The label styles live there too:
+      the desktop app's content security policy blocks <style> elements.
     */}
-    {product.barcode && (
+    {product.barcode && createPortal(
       <div className="hidden print:block label-print-sheet">
         {Array.from({ length: copies }).map((_, i) => (
           <LabelTile key={i} product={product} />
         ))}
-      </div>
+      </div>,
+      document.body,
     )}
     </Fragment>
   )

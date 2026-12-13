@@ -18,7 +18,7 @@ _GRACE = timedelta(hours=1)
 @shared_task(name="core.purge_expired_idempotency_records")
 def purge_expired_idempotency_records():
     """Daily: delete idempotency records (saved answers to retried requests) that expired more than an
-    hour ago. They are only useful for 24 hours; left alone the table grows forever. Returns how many
+    hour ago. They are only useful for 30 days; left alone the table grows forever. Returns how many
     were removed."""
     from apps.core.models import IdempotencyRecord
 

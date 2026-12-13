@@ -15,7 +15,7 @@ Usage:
 from django.core.management.base import BaseCommand
 
 from apps.accounting.models import Account
-from apps.accounting.services import AccountingService
+from apps.accounting.services import AccountingService, AccountMappingService
 from apps.tenancy.models import Organisation
 
 
@@ -71,6 +71,7 @@ class Command(BaseCommand):
             try:
                 before = Account.objects.filter(organisation=org).count()
                 AccountingService.seed_chart_of_accounts(org)
+                AccountMappingService.complete_from_seeded_chart(org)
                 after = Account.objects.filter(organisation=org).count()
                 added = after - before
                 self.stdout.write(

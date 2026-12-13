@@ -202,7 +202,7 @@ class BankReconciliationSerializer(serializers.ModelSerializer):
         model = BankReconciliation
         fields = [
             'id', 'account', 'account_name', 'account_code',
-            'period_start', 'period_end', 'statement_closing_balance',
+            'period_start', 'period_end', 'statement_opening_balance', 'statement_closing_balance',
             'book_balance', 'is_reconciled', 'reconciled_by', 'reconciled_at',
             'notes', 'lines', 'ai_matches', 'created_at',
         ]

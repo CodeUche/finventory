@@ -3,6 +3,7 @@ Tests for the one VAT calculation (apps.tax.vat.compute_vat) and every place
 that now reads it. Each test states its expected numbers.
 """
 import itertools
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal
 
@@ -470,6 +471,26 @@ class TenantAndEntryPointTests(VatBase):
         self.assertTrue(res.content.startswith(b"%PDF"))
         self.assertIn("VAT_Worksheet_", res["Content-Disposition"])
         self.assertNotIn("VAT_Return", res["Content-Disposition"])
+
+    def test_pdf_tables_use_only_characters_the_pdf_font_can_draw(self):
+        """The built-in Helvetica has no naira sign: it printed as a black box."""
+        from reportlab import platypus
+        self._own_data()
+        client = _auth_client(self.user, self.org)
+        cells = []
+        real = platypus.Table
+
+        def spy(rows, *args, **kwargs):
+            cells.extend(c for row in rows for c in row if isinstance(c, str))
+            return real(rows, *args, **kwargs)
+
+        with patch.object(platypus, "Table", spy):
+            res = client.get("/api/v1/tax/vat-transactions/export_pdf/",
+                             {"period_start": "2025-10-01", "period_end": "2025-10-31"})
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Amount (NGN)", cells)
+        self.assertIn("VAT (NGN)", cells)
+        "".join(cells).encode("cp1252")
 
     def test_tax_endpoints_keep_their_role_gate(self):
         from apps.authentication.models import User

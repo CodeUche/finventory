@@ -199,6 +199,8 @@ export async function buildInvoicePDF(
   const creditApplied  = parseFloat((inv as any).credit_applied ?? '0')
   const amtPaidNum     = parseFloat(inv.amount_paid ?? '0')
   const amtDue         = parseFloat(inv.amount_due ?? '0')
+  // What returns took off the debt: shown so Total, Returns, Paid and Balance due add up
+  const returnsNum     = parseFloat(inv.returns_amount ?? '0') || 0
 
   const firstPaymentNotes = inv.payments?.[0]?.notes ?? ''
   const tenderedMatch = firstPaymentNotes.match(/Tendered:\s*([\d.]+)/)
@@ -208,6 +210,10 @@ export async function buildInvoicePDF(
   const totalRows: Array<{ label: string; value: string; bold?: boolean; color?: [number,number,number] }> = []
   totalRows.push({ label: 'Subtotal', value: pdfMoney(subtotalNum) })
   if (discountNum > 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(discountNum)}`, color: COLORS.AMBER })
+  // The whole-invoice discount or extra charge is already in the VAT and the total: show it, or the rows do not add up.
+  const adjustmentNum = parseFloat(inv.adjustment_amount ?? '0') || 0
+  if (adjustmentNum < 0) totalRows.push({ label: 'Discount', value: `- ${pdfMoney(-adjustmentNum)}`, color: COLORS.AMBER })
+  if (adjustmentNum > 0) totalRows.push({ label: 'Extra charge', value: pdfMoney(adjustmentNum) })
   // VAT that sits inside VAT-inclusive prices is not added on top: the Tax row shows only the VAT that was added, the rest is a note.
   const vat = invoiceVatSplit(inv)
   if (vat.added > 0.004) totalRows.push({ label: 'Tax / VAT', value: pdfMoney(vat.added) })
@@ -218,10 +224,12 @@ export async function buildInvoicePDF(
   })
   if (delivery.vatOnTop > 0) totalRows.push({ label: 'VAT on delivery', value: pdfMoney(delivery.vatOnTop) })
   if (vat.includedInItems > 0.004) totalRows.push({ label: 'VAT included in total', value: pdfMoney(vat.includedInItems), color: MUTED })
-  if (discountNum > 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0)
+  if (discountNum > 0 || adjustmentNum !== 0 || taxNum > 0 || shippingNum > 0 || creditApplied > 0 || returnsNum > 0)
     totalRows.push({ label: 'Invoice Total', value: pdfMoney(totalNum), bold: true })
   if (creditApplied > 0)
     totalRows.push({ label: 'Store Credit Applied', value: `- ${pdfMoney(creditApplied)}`, color: COLORS.GREEN })
+  if (returnsNum > 0)
+    totalRows.push({ label: 'Returns', value: `- ${pdfMoney(returnsNum)}`, color: COLORS.AMBER })
   if (amtPaidNum > 0) {
     totalRows.push({ label: 'Amount Tendered', value: pdfMoney(tenderedNum), color: COLORS.GREEN })
     if (changeNum > 0) totalRows.push({ label: 'Change Given', value: pdfMoney(changeNum), color: COLORS.GREEN })

@@ -53,7 +53,7 @@ class TwoConnectionRaces(TransactionTestCase):
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.prod = Product.objects.create(
             organisation=self.org, sku="G1", name="Goods", product_type="physical",
-            cost_price=600, selling_price=1000, unit_of_measure="unit")
+            cost_price=600, selling_price=1000, unit_of_measure="unit", is_taxable=False)
         InventoryService.record_movement(
             organisation=self.org, product=self.prod, warehouse=self.wh, quantity=D("100"),
             movement_type="purchase_in", unit_cost=D("600"), created_by=self.user)

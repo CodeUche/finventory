@@ -143,6 +143,8 @@ export interface Product {
   is_active: boolean
   is_taxable: boolean
   tax_class: string | null
+  /** What a sale of this product charges, worked out by the server. */
+  vat_rate?: string
   /** Scanned at the till to add straight to the basket. */
   barcode?: string
   inventory_account?: string | null
@@ -267,6 +269,8 @@ export interface Invoice {
   credit_applied: string
   amount_paid: string
   amount_due: string
+  /** What returns took off the debt: Total - Returns - Paid (- store credit) = Amount due. */
+  returns_amount?: string
   notes: string
   sold_by?: string
   items: SaleItem[]
@@ -1644,6 +1648,8 @@ export interface PaymentGatewayConfig {
   allow_card?: boolean
   allow_transfer?: boolean
   virtual_account_minutes?: number
+  /** This business's own webhook address, to paste into the provider's dashboard. */
+  webhook_url?: string
 }
 
 /** A bank account the merchant asks customers to transfer into directly. */

@@ -145,6 +145,9 @@ class OrganisationService:
             # Seed country-specific default tax configuration (non-fatal)
             OrganisationService._seed_tax_config(org)
 
+            # Standard / Zero-rated / Exempt VAT classes (non-fatal)
+            OrganisationService._seed_vat_classes(org)
+
             # Seed WHT 2024 Regulation rates for Nigerian orgs (non-fatal)
             OrganisationService._seed_wht_rates(org)
 
@@ -196,6 +199,16 @@ class OrganisationService:
             logger.info("Account mapping seeded for org %s", org.id)
         except Exception as exc:
             logger.warning("Could not seed account mapping for org %s: %s", org.id, exc)
+
+    @staticmethod
+    def _seed_vat_classes(org: Organisation) -> None:
+        try:
+            from apps.tax.defaults import add_missing_vat_classes
+            from apps.tax.models import TaxClass
+            if org.country == "NG":   # the 7.5 classes are the Nigerian rates
+                add_missing_vat_classes(TaxClass, org.id)
+        except Exception as exc:
+            logger.warning("Could not seed VAT classes for org %s: %s", org.id, exc)
 
     # ─── Tax seed data ────────────────────────────────────────────────────────
     # Each entry: { name, tax_type, is_progressive, flat_rate, personal_allowance, brackets }

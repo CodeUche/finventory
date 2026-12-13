@@ -171,6 +171,8 @@ class WHTRateViewSet(TenantFilterMixin, viewsets.ModelViewSet):
 class WHTTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """Manage withholding tax transactions."""
 
+    idempotent_actions = ("create", "remit")
+
     serializer_class = WHTTransactionSerializer
     permission_classes = [IsAuthenticated, IsAccountant, _ModAccess_tax]
 
@@ -351,6 +353,8 @@ class WHTCertificateViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
 
 class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     """CRUD /api/v1/tax/vat-transactions/ — per-transaction VAT ITC tracking."""
+
+    idempotent_actions = ("create",)
     serializer_class = VATTransactionSerializer
     permission_classes = [IsAuthenticated, IsAccountant, _ModAccess_tax]
 
@@ -605,7 +609,7 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
             return f"{v:,.2f}"
 
         summary_data = [
-            ["", "Amount (₦)"],
+            ["", "Amount (NGN)"],
             ["Output VAT on sales", m(vat["output_vat_on_sales"])],
             ["Less: VAT on sales returns / credit notes", m(vat["output_vat_returns"])],
             ["Manual output adjustments", m(vat["output_vat_manual_adjustments"])],
@@ -635,7 +639,8 @@ class VATTransactionViewSet(TenantFilterMixin, viewsets.ModelViewSet):
                 story.append(Paragraph("No documents in this period.", styles['Normal']))
                 story.append(Spacer(1, 4*mm))
                 return
-            rows = [["Date", "Counterparty", "TIN", "Ref", "Net (₦)", "VAT (₦)", "Claim", "Note"]]
+            # "NGN", not the naira sign: the built-in PDF fonts have no glyph for it (black box).
+            rows = [["Date", "Counterparty", "TIN", "Ref", "Net (NGN)", "VAT (NGN)", "Claim", "Note"]]
             for l in lines:
                 rows.append([
                     l["date"] or "", escape((l["counterparty_name"] or "—")[:24]),
@@ -687,6 +692,8 @@ class TaxObligationViewSet(TenantFilterMixin, viewsets.ModelViewSet):
     Tax compliance calendar — list, create, update obligations.
     Auto-generated obligations (VAT, PAYE) are created by Celery Beat.
     """
+
+    idempotent_actions = ("mark_paid",)
     serializer_class = TaxObligationSerializer
     permission_classes = [IsAuthenticated, IsAccountant, _ModAccess_tax]
 
@@ -802,12 +809,17 @@ class DeferredTaxItemViewSet(TenantFilterMixin, viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
+        from django.utils import timezone
+        from apps.accounting.exceptions import PeriodLockedError
+        from apps.accounting.services import AccountingService
         org = self._get_organisation()
+        AccountingService.assert_period_open(org, timezone.localdate(), self.request.user, source='deferred_tax')
         instance = serializer.save(organisation=org)
         # Auto-post deferred tax GL journal (non-blocking)
         try:
-            from apps.accounting.services import AccountingService
             AccountingService.post_deferred_tax_journal(org, instance, self.request.user)
+        except PeriodLockedError:
+            raise
         except Exception as exc:
             import logging
             logging.getLogger(__name__).error("post_deferred_tax_journal failed: %s", exc)

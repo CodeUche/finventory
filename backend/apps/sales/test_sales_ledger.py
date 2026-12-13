@@ -398,7 +398,7 @@ class DeliveryChargeTests(LedgerBase):
     def test_mixed_basket_splits_delivery_vat_by_line_value(self):
         # 1,000 taxed + 1,000 untaxed, delivery 400 -> half the delivery is taxable: 400 x 50% x 7.5% = 15
         plain = Product.objects.create(organisation=self.org, sku="PL", name="Plain", product_type="service",
-                                       cost_price=0, selling_price=1000)
+                                       cost_price=0, selling_price=1000, is_taxable=False)
         inv = self.ok(items=[self.line(self.taxed_service, 1, "1000"), self.line(plain, 1, "1000")],
                       shipping_amount="400", amount_paid="0")
         self.assertEqual(inv.shipping_tax_amount, D("15"))

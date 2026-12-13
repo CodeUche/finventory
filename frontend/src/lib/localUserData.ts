@@ -101,7 +101,7 @@ export function slimProduct(p: Product): Product {
     id: p.id, sku: p.sku, name: p.name, brand: '', category: null, category_name: null,
     unit_of_measure: p.unit_of_measure, product_type: p.product_type,
     cost_price: '', selling_price: p.selling_price, reorder_level: 0, is_active: true,
-    is_taxable: p.is_taxable, tax_class: p.tax_class, tax_type: p.tax_type, barcode: p.barcode,
+    is_taxable: p.is_taxable, tax_class: p.tax_class, vat_rate: p.vat_rate, tax_type: p.tax_type, barcode: p.barcode,
     total_stock: 0,
   }
 }

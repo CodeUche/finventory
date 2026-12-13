@@ -20,7 +20,7 @@ class RestaurantEndToEndFlowTests(TestCase):
         self.wh = Warehouse.objects.create(organisation=self.org, name="Main", is_default=True)
         self.product = Product.objects.create(
             organisation=self.org, sku="M-1", name="Grilled Chicken", product_type="physical",
-            cost_price=Decimal("600"), selling_price=Decimal("1500"))
+            cost_price=Decimal("600"), selling_price=Decimal("1500"), is_taxable=False)
         InventoryService.record_movement(
             organisation=self.org, product=self.product, warehouse=self.wh,
             quantity=Decimal("100"), movement_type="purchase_in", unit_cost=Decimal("600"),
