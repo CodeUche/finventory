@@ -309,7 +309,7 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
                 org, plan, user_email
             )
         except ValueError as e:
-            return Response({"error": str(e)}, status=400)
+            return Response({"error": str(e), "code": getattr(e, "code", "")}, status=400)
         except Exception:
             logger.exception(
                 "Unexpected error in initiate_payment for org %s, plan %s",
@@ -363,7 +363,7 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
                 org, PaymentHistory.Kind.INTEGRATION, product, request.user.email,
             )
         except ValueError as e:
-            return Response({"error": str(e)}, status=400)
+            return Response({"error": str(e), "code": getattr(e, "code", "")}, status=400)
         except Exception:
             logger.exception(
                 "Unexpected error purchasing integration %s for org %s", product_key, org.id,

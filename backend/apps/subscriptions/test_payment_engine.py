@@ -492,11 +492,9 @@ class InitiateIntegrationDoubleCheckoutRaceTests(TestCase):
         return resp
 
     @patch("apps.subscriptions.payment_engine.requests.post")
-    def test_second_purchase_call_rejected_while_first_payment_pending(self, mock_post):
-        """First call succeeds and leaves a PENDING PaymentHistory row +
-        reference. A second purchase call for the same (org, product) made
-        before the first payment resolves must be rejected — not issue a
-        second independent Paystack reference."""
+    def test_second_purchase_call_reuses_first_checkout_while_pending(self, mock_post):
+        """A second click made right after the first must be handed the SAME
+        checkout (same reference), not mint a second independent reference."""
         mock_post.return_value = self._init_ok_response()
 
         first_result = PaymentEngine.initiate(
@@ -504,15 +502,14 @@ class InitiateIntegrationDoubleCheckoutRaceTests(TestCase):
         )
         self.assertTrue(first_result["reference"].startswith("INT-"))
 
-        with self.assertRaises(ValueError) as ctx:
-            PaymentEngine.initiate(
-                self.org, PaymentHistory.Kind.INTEGRATION, self.product, "race@example.com",
-            )
-        self.assertIn("already in progress", str(ctx.exception))
+        second_result = PaymentEngine.initiate(
+            self.org, PaymentHistory.Kind.INTEGRATION, self.product, "race@example.com",
+        )
+        self.assertEqual(second_result["reference"], first_result["reference"])
+        self.assertEqual(second_result["access_code"], first_result["access_code"])
 
         # Only one Paystack initialize call happened, and only one
-        # PaymentHistory row exists for this entitlement — no double-charge
-        # risk from a second independent reference.
+        # PaymentHistory row exists: no double-charge risk.
         self.assertEqual(mock_post.call_count, 1)
         count = PaymentHistory.objects.filter(
             kind=PaymentHistory.Kind.INTEGRATION,

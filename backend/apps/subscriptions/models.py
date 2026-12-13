@@ -208,6 +208,12 @@ class PaymentHistory(TimeStampedModel):
     currency = models.CharField(max_length=3, default="NGN")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUCCEEDED)
     description = models.CharField(max_length=255, blank=True)
+    # Paystack checkout data from the initialize call, kept so a second click
+    # shortly after the first can be handed the SAME checkout instead of
+    # minting a second reference (see PaymentEngine._resolve_inflight).
+    # Neither value is a secret: both are returned to the browser anyway.
+    checkout_access_code = models.CharField(max_length=100, blank=True, default="")
+    checkout_url = models.CharField(max_length=500, blank=True, default="")
 
     class Meta(TimeStampedModel.Meta):
         verbose_name = "Payment History"

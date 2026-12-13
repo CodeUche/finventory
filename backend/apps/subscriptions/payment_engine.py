@@ -41,6 +41,23 @@ logger = logging.getLogger(__name__)
 
 _PAYSTACK_API = "https://api.paystack.co"
 
+# A second click inside this window reuses the first checkout (same reference).
+_REUSE_WINDOW = timedelta(minutes=2)
+# Paystack says it is still processing (e.g. a bank transfer): refuse a new
+# attempt for this long before giving up on the old one.
+_LIVE_MAX_AGE = timedelta(minutes=15)
+_MAX_STALE_PASSES = 5
+
+
+class PaymentInProgress(ValueError):
+    """An earlier payment for the same purchase is still in flight."""
+    code = "payment_in_progress"
+
+
+class PaymentAlreadyCompleted(ValueError):
+    """The earlier payment actually succeeded; nothing more to charge."""
+    code = "payment_already_completed"
+
 
 def _get_sub(organisation):
     """Safe accessor for org.subscription — returns None if FK points to deleted row."""
@@ -231,15 +248,162 @@ class PaymentEngine:
             return PaymentEngine._initiate_connector_addon(organisation, connector_key, interval, user_email)
         raise ValueError(f"Unknown payment kind: {kind}")
 
+    # ── Shared in-flight guard (one copy for all three kinds) ───────────────
+    #
+    # A PENDING row is created on every click, then only settled by a webhook
+    # or a poll. If the customer closes the Paystack popup (or the tab, or the
+    # initialize call dies after the row exists) that row used to stay PENDING
+    # forever and every later click was refused. Now, for the newest PENDING
+    # row on the same purchase target:
+    #   * younger than _REUSE_WINDOW and for the same item: hand back the SAME
+    #     checkout (same reference), so a real double-click cannot mint a
+    #     second charge; if the first click has not finished talking to
+    #     Paystack yet, ask the user to wait a few seconds.
+    #   * otherwise: ask Paystack (outside any DB lock). Paid -> grant it and
+    #     tell the user. Abandoned/failed/unknown reference -> mark the old row
+    #     FAILED and carry on with a fresh attempt. Still being processed, or
+    #     Paystack could not be reached -> refuse safely (never risk a second
+    #     charge for a payment that may yet land).
+
+    @staticmethod
+    def _check_pending(pending_qs, description: str, expected_amount, user_email: str):
+        """
+        Call INSIDE the caller's transaction.atomic(), after the target row is
+        locked. Returns None (nothing in flight), ("reuse", checkout_dict) or
+        ("stale", payment). May raise PaymentInProgress.
+        """
+        payment = pending_qs.select_for_update().order_by("-created_at").first()
+        if payment is None:
+            return None
+
+        same_item = (
+            payment.description == description
+            and payment.expected_amount == expected_amount
+        )
+        if same_item and timezone.now() - payment.created_at < _REUSE_WINDOW:
+            if payment.checkout_access_code or payment.checkout_url:
+                return ("reuse", {
+                    "authorization_url": payment.checkout_url,
+                    "reference": payment.provider_payment_id,
+                    "access_code": payment.checkout_access_code,
+                    "public_key": getattr(settings, "PAYSTACK_PUBLIC_KEY", ""),
+                    "amount_kobo": int(expected_amount * 100),
+                    "email": user_email,
+                })
+            raise PaymentInProgress(
+                "Your payment page is still being prepared. Please wait a few seconds and try again."
+            )
+        return ("stale", payment)
+
+    @staticmethod
+    def _paystack_state(reference: str) -> str:
+        """
+        One of "success", "dead" (abandoned/failed/reversed/never existed),
+        "live" (Paystack still processing it) or "unknown" (could not tell).
+        Network call: callers must not hold a DB lock.
+        """
+        try:
+            resp = requests.get(
+                f"{_PAYSTACK_API}/transaction/verify/{reference}",
+                headers=_headers(),
+                timeout=15,
+            )
+            if resp.status_code == 404:
+                return "dead"
+            resp.raise_for_status()
+            data = resp.json()
+        except (requests.RequestException, ValueError) as e:
+            logger.warning("Paystack verify failed while resolving pending ref %s: %s", reference, e)
+            return "unknown"
+
+        if not data.get("status"):
+            return "dead"
+        ps_status = (data.get("data") or {}).get("status")
+        if ps_status == "success":
+            return "success"
+        if ps_status in ("abandoned", "failed", "reversed"):
+            return "dead"
+        if ps_status in ("ongoing", "pending", "processing", "queued"):
+            return "live"
+        return "unknown"
+
+    @staticmethod
+    def _fail_if_still_pending(payment_pk) -> None:
+        """Mark FAILED only if still PENDING under lock, so a webhook that
+        settled it a moment ago is never overwritten."""
+        with transaction.atomic():
+            payment = PaymentHistory.objects.select_for_update().filter(
+                pk=payment_pk, status=PaymentHistory.Status.PENDING,
+            ).first()
+            if payment is not None:
+                payment.status = PaymentHistory.Status.FAILED
+                payment.save(update_fields=["status"])
+
+    @staticmethod
+    def _settle_stale(payment: PaymentHistory) -> None:
+        """
+        Resolve an old PENDING row. Returns normally when the row is now FAILED
+        (caller may start a fresh attempt); raises PaymentAlreadyCompleted or
+        PaymentInProgress otherwise.
+        """
+        reference = payment.provider_payment_id
+        state = PaymentEngine._paystack_state(reference)
+
+        if state == "success":
+            try:
+                PaymentEngine.activate(reference)
+            except ValueError:
+                payment.refresh_from_db()
+                if payment.status == PaymentHistory.Status.FAILED:
+                    return  # activate rejected it (e.g. underpaid) and already failed it
+                if payment.status != PaymentHistory.Status.SUCCEEDED:
+                    raise PaymentInProgress(
+                        "We could not confirm your earlier payment just now. Please try again in a moment."
+                    )
+            raise PaymentAlreadyCompleted(
+                "Your payment already went through, so you have not been charged again. "
+                "Your purchase is now active."
+            )
+
+        if state == "unknown":
+            raise PaymentInProgress(
+                "We could not check your earlier payment just now. Please try again in a moment."
+            )
+
+        if state == "live" and timezone.now() - payment.created_at < _LIVE_MAX_AGE:
+            raise PaymentInProgress(
+                "Your earlier payment is still being confirmed by Paystack. "
+                "Please wait a few minutes before trying again."
+            )
+
+        PaymentEngine._fail_if_still_pending(payment.pk)
+
+    @staticmethod
+    def _run_guarded(reserve, user_email: str) -> dict:
+        """
+        `reserve()` runs one locked transaction and returns one of
+        ("reuse", checkout_dict), ("stale", payment) or
+        ("new", (payment, payload, amount_kobo)).
+        """
+        for _ in range(_MAX_STALE_PASSES):
+            outcome, value = reserve()
+            if outcome == "reuse":
+                return value
+            if outcome == "new":
+                payment, payload, amount_kobo = value
+                return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
+            PaymentEngine._settle_stale(value)
+        raise PaymentInProgress(
+            "A payment for this purchase is already in progress. Please wait a moment and try again."
+        )
+
     @staticmethod
     def _initiate_connector_addon(organisation, connector_key: str, interval: str, user_email: str) -> dict:
         """
         Recurring ₦4,500/connector/month (or /year) add-on purchase — see
         apps.connectors.models.ConnectorAddonSubscription and
-        ConnectorAddonHandler above. Mirrors _initiate_integration's
-        select_for_update + in-flight-payment guard against a double-click/
-        two-tab race minting two references for one add-on, adapted to the
-        renewing (not one-time) target model.
+        ConnectorAddonHandler above. select_for_update + the shared in-flight
+        guard stop a double-click/two-tab race minting two references.
         """
         from apps.connectors.models import Connector, ConnectorAddonSubscription
         from apps.connectors.pricing import price_for_interval
@@ -251,193 +415,192 @@ class PaymentEngine:
 
         amount = price_for_interval(interval)
         amount_kobo = int(amount * 100)
-        reference = f"ADDON-{uuid.uuid4().hex[:16].upper()}"
+        description = f"Pending payment for {connector_key} connector add-on ({interval})"
 
-        with transaction.atomic():
-            addon, created = ConnectorAddonSubscription.objects.get_or_create(
-                organisation=organisation,
-                connector_key=connector_key,
-                defaults={
-                    "status": ConnectorAddonSubscription.Status.INCOMPLETE,
-                    "interval": interval,
-                    "amount": amount,
-                },
-            )
-            if not created:
-                addon = ConnectorAddonSubscription.objects.select_for_update().get(pk=addon.pk)
-                if addon.is_active:
-                    raise ValueError(f"This organisation already has an active {connector_key} add-on.")
-                # Renewing/upgrading an existing (lapsed/canceled) row rather
-                # than creating a second one — the unique_together
-                # (organisation, connector_key) constraint would reject a
-                # second row anyway, but re-using it also preserves history.
-                addon.interval = interval
-                addon.amount = amount
-                addon.save(update_fields=["interval", "amount", "updated_at"])
+        def reserve():
+            reference = f"ADDON-{uuid.uuid4().hex[:16].upper()}"
+            with transaction.atomic():
+                addon, created = ConnectorAddonSubscription.objects.get_or_create(
+                    organisation=organisation,
+                    connector_key=connector_key,
+                    defaults={
+                        "status": ConnectorAddonSubscription.Status.INCOMPLETE,
+                        "interval": interval,
+                        "amount": amount,
+                    },
+                )
+                if not created:
+                    addon = ConnectorAddonSubscription.objects.select_for_update().get(pk=addon.pk)
+                    if addon.is_active:
+                        raise ValueError(f"This organisation already has an active {connector_key} add-on.")
 
-            has_pending_payment = PaymentHistory.objects.filter(
-                connector_addon_subscription=addon,
-                status=PaymentHistory.Status.PENDING,
-            ).exists()
-            if has_pending_payment:
-                raise ValueError(
-                    "A payment for this connector add-on is already in progress. "
-                    "Please complete or wait for it to finish before trying again."
+                    pending = PaymentEngine._check_pending(
+                        PaymentHistory.objects.filter(
+                            connector_addon_subscription=addon,
+                            status=PaymentHistory.Status.PENDING,
+                        ),
+                        description, amount, user_email,
+                    )
+                    if pending is not None:
+                        return pending
+
+                    # Renewing/upgrading an existing (lapsed/canceled) row rather
+                    # than creating a second one (unique_together would reject
+                    # it anyway, and re-using it preserves history).
+                    addon.interval = interval
+                    addon.amount = amount
+                    addon.save(update_fields=["interval", "amount", "updated_at"])
+
+                payment = PaymentHistory.objects.create(
+                    kind=PaymentHistory.Kind.CONNECTOR_ADDON,
+                    organisation=organisation,
+                    connector_addon_subscription=addon,
+                    expected_amount=amount,
+                    amount=amount,
+                    status=PaymentHistory.Status.PENDING,
+                    provider_payment_id=reference,
+                    description=description,
                 )
 
-            payment = PaymentHistory.objects.create(
-                kind=PaymentHistory.Kind.CONNECTOR_ADDON,
-                organisation=organisation,
-                connector_addon_subscription=addon,
-                expected_amount=amount,
-                amount=amount,
-                status=PaymentHistory.Status.PENDING,
-                provider_payment_id=reference,
-                description=f"Pending payment for {connector_key} connector add-on ({interval})",
-            )
+            payload = {
+                "email": user_email,
+                "amount": amount_kobo,
+                "reference": reference,
+                "currency": "NGN",
+                "metadata": {
+                    "payment_kind": "connector_addon",
+                    "connector_key": connector_key,
+                    "interval": interval,
+                    "org_id": str(organisation.id),
+                },
+            }
+            return ("new", (payment, payload, amount_kobo))
 
-        payload = {
-            "email": user_email,
-            "amount": amount_kobo,
-            "reference": reference,
-            "currency": "NGN",
-            "metadata": {
-                "payment_kind": "connector_addon",
-                "connector_key": connector_key,
-                "interval": interval,
-                "org_id": str(organisation.id),
-            },
-        }
-        return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
+        return PaymentEngine._run_guarded(reserve, user_email)
 
     @staticmethod
     def _initiate_subscription(organisation, plan: Plan, user_email: str) -> dict:
-        reference = f"SUB-{uuid.uuid4().hex[:16].upper()}"
         amount_kobo = int(plan.price * 100)
+        description = f"Pending payment for {plan.name} plan"
 
-        # Resolve (but do not activate) the org's Subscription row up front,
-        # same eager-target pattern as integration_entitlement below. This is
-        # required by the DB CHECK constraint
-        # `payment_history_exactly_one_target_when_settled`, which demands a
-        # non-null `subscription` FK the moment a kind=subscription row is
-        # anything other than PENDING (e.g. FAILED on a Paystack API error) —
-        # a PaymentHistory row can go PENDING -> FAILED without ever reaching
-        # apply_success, so `subscription` cannot be left null until then.
-        # SubscriptionHandler.apply_success still does the real activation
-        # (status -> ACTIVE, period dates); this only guarantees a row exists
-        # to point at.
-        sub = _get_sub(organisation)
-        if sub is None:
-            sub = Subscription.objects.create(plan=plan, status=Subscription.Status.INCOMPLETE)
-            organisation.subscription = sub
-            organisation.save(update_fields=["subscription"])
+        def reserve():
+            reference = f"SUB-{uuid.uuid4().hex[:16].upper()}"
+            # Resolve (but do not activate) the org's Subscription row up front.
+            # Required by the DB CHECK constraint
+            # `payment_history_exactly_one_target_when_settled`: a
+            # kind=subscription row needs a non-null `subscription` FK the
+            # moment it is anything other than PENDING (e.g. FAILED), so the
+            # FK cannot wait until apply_success.
+            with transaction.atomic():
+                sub = _get_sub(organisation)
+                if sub is None:
+                    sub = Subscription.objects.create(plan=plan, status=Subscription.Status.INCOMPLETE)
+                    organisation.subscription = sub
+                    organisation.save(update_fields=["subscription"])
+                else:
+                    # Lock the subscription row so two concurrent clicks
+                    # serialise on the in-flight check below.
+                    sub = Subscription.objects.select_for_update().get(pk=sub.pk)
 
-        payment = PaymentHistory.objects.create(
-            kind=PaymentHistory.Kind.SUBSCRIPTION,
-            organisation=organisation,
-            subscription=sub,
-            expected_amount=plan.price,
-            amount=plan.price,
-            status=PaymentHistory.Status.PENDING,
-            provider_payment_id=reference,
-            description=f"Pending payment for {plan.name} plan",
-        )
+                pending = PaymentEngine._check_pending(
+                    PaymentHistory.objects.filter(
+                        kind=PaymentHistory.Kind.SUBSCRIPTION,
+                        subscription=sub,
+                        status=PaymentHistory.Status.PENDING,
+                    ),
+                    description, plan.price, user_email,
+                )
+                if pending is not None:
+                    return pending
 
-        payload = {
-            "email": user_email,
-            "amount": amount_kobo,
-            "reference": reference,
-            "currency": "NGN",
-            "metadata": {
-                "payment_kind": "subscription",
-                "plan_id": str(plan.id),
-                "plan_slug": plan.slug,
-                "org_id": str(organisation.id),
-            },
-        }
-        return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
+                payment = PaymentHistory.objects.create(
+                    kind=PaymentHistory.Kind.SUBSCRIPTION,
+                    organisation=organisation,
+                    subscription=sub,
+                    expected_amount=plan.price,
+                    amount=plan.price,
+                    status=PaymentHistory.Status.PENDING,
+                    provider_payment_id=reference,
+                    description=description,
+                )
+
+            payload = {
+                "email": user_email,
+                "amount": amount_kobo,
+                "reference": reference,
+                "currency": "NGN",
+                "metadata": {
+                    "payment_kind": "subscription",
+                    "plan_id": str(plan.id),
+                    "plan_slug": plan.slug,
+                    "org_id": str(organisation.id),
+                },
+            }
+            return ("new", (payment, payload, amount_kobo))
+
+        return PaymentEngine._run_guarded(reserve, user_email)
 
     @staticmethod
     def _initiate_integration(organisation, product: IntegrationProduct, user_email: str) -> dict:
-        # The entitlement lookup and the subsequent ACTIVE-status check must
-        # happen as one atomic check-then-act under a row lock — get_or_create's
-        # own atomicity only covers the create, not the .status branch that
-        # follows it. Without the lock, two near-simultaneous purchase
-        # requests (double-click, two tabs) can both read "not yet ACTIVE"
-        # before either commits, minting two separate Paystack references
-        # for one entitlement and risking a real double-charge if both
-        # checkouts are completed. select_for_update() on the existing row
-        # makes the second concurrent caller block until the first commits
-        # (and then correctly see ACTIVE/PENDING-with-a-live-payment and be
-        # rejected) or rolls back.
+        # Entitlement lookup, ACTIVE check, in-flight check and the new PENDING
+        # row all happen in ONE locked transaction: select_for_update() on the
+        # entitlement makes a second near-simultaneous request (double-click,
+        # two tabs) wait for the first to commit its PENDING row and then see
+        # it, so two references (and two real charges) cannot be minted for one
+        # entitlement.
         amount_kobo = int(product.price * 100)
-        reference = f"INT-{uuid.uuid4().hex[:16].upper()}"
+        description = f"Pending payment for {product.name} integration"
 
-        # The entitlement lookup, the ACTIVE-status check, the in-flight-payment
-        # check, and the new PENDING PaymentHistory row must all happen inside
-        # ONE locked transaction — get_or_create's own atomicity only covers the
-        # create, not the .status branch (or the pending-payment existence
-        # check) that follows it. If the lock were released before the PENDING
-        # row is inserted, a second concurrent caller's "is there already a
-        # pending payment" check could still run in the gap and see nothing,
-        # reopening the exact race this fix closes. select_for_update() on the
-        # entitlement row makes a second near-simultaneous purchase request
-        # (double-click, two tabs) block until the first commits its PENDING
-        # row (and the second then correctly sees it and is rejected) or rolls
-        # back — preventing two Paystack references, and two real charges, for
-        # one entitlement.
-        with transaction.atomic():
-            entitlement, created = OrganisationIntegrationEntitlement.objects.get_or_create(
-                organisation=organisation,
-                product=product,
-                defaults={"status": OrganisationIntegrationEntitlement.Status.PENDING},
-            )
-            if not created:
-                entitlement = OrganisationIntegrationEntitlement.objects.select_for_update().get(
-                    pk=entitlement.pk,
+        def reserve():
+            reference = f"INT-{uuid.uuid4().hex[:16].upper()}"
+            with transaction.atomic():
+                entitlement, created = OrganisationIntegrationEntitlement.objects.get_or_create(
+                    organisation=organisation,
+                    product=product,
+                    defaults={"status": OrganisationIntegrationEntitlement.Status.PENDING},
                 )
-                if entitlement.status == OrganisationIntegrationEntitlement.Status.ACTIVE:
-                    raise ValueError("This organisation already owns this integration.")
+                if not created:
+                    entitlement = OrganisationIntegrationEntitlement.objects.select_for_update().get(
+                        pk=entitlement.pk,
+                    )
+                    if entitlement.status == OrganisationIntegrationEntitlement.Status.ACTIVE:
+                        raise ValueError("This organisation already owns this integration.")
 
-            # Reject a second concurrent purchase attempt while a prior
-            # PENDING payment for this same entitlement is still in flight
-            # (not yet succeeded or failed) — the ACTIVE guard above only
-            # catches an already-owned integration; two simultaneous
-            # first-time purchases both see PENDING/created=True and would
-            # otherwise both proceed to mint a reference.
-            has_pending_payment = PaymentHistory.objects.filter(
-                integration_entitlement=entitlement,
-                status=PaymentHistory.Status.PENDING,
-            ).exists()
-            if has_pending_payment:
-                raise ValueError(
-                    "A payment for this integration is already in progress. "
-                    "Please complete or wait for it to finish before trying again."
+                    pending = PaymentEngine._check_pending(
+                        PaymentHistory.objects.filter(
+                            integration_entitlement=entitlement,
+                            status=PaymentHistory.Status.PENDING,
+                        ),
+                        description, product.price, user_email,
+                    )
+                    if pending is not None:
+                        return pending
+
+                payment = PaymentHistory.objects.create(
+                    kind=PaymentHistory.Kind.INTEGRATION,
+                    organisation=organisation,
+                    integration_entitlement=entitlement,
+                    expected_amount=product.price,
+                    amount=product.price,
+                    status=PaymentHistory.Status.PENDING,
+                    provider_payment_id=reference,
+                    description=description,
                 )
 
-            payment = PaymentHistory.objects.create(
-                kind=PaymentHistory.Kind.INTEGRATION,
-                organisation=organisation,
-                integration_entitlement=entitlement,
-                expected_amount=product.price,
-                amount=product.price,
-                status=PaymentHistory.Status.PENDING,
-                provider_payment_id=reference,
-                description=f"Pending payment for {product.name} integration",
-            )
+            payload = {
+                "email": user_email,
+                "amount": amount_kobo,
+                "reference": reference,
+                "currency": "NGN",
+                "metadata": {
+                    "payment_kind": "integration",
+                    "product_key": product.key,
+                    "org_id": str(organisation.id),
+                },
+            }
+            return ("new", (payment, payload, amount_kobo))
 
-        payload = {
-            "email": user_email,
-            "amount": amount_kobo,
-            "reference": reference,
-            "currency": "NGN",
-            "metadata": {
-                "payment_kind": "integration",
-                "product_key": product.key,
-                "org_id": str(organisation.id),
-            },
-        }
-        return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
+        return PaymentEngine._run_guarded(reserve, user_email)
 
     @staticmethod
     def _call_initialize(payment: PaymentHistory, payload: dict, user_email: str, amount_kobo: int) -> dict:
@@ -446,7 +609,7 @@ class PaymentEngine:
                 f"{_PAYSTACK_API}/transaction/initialize",
                 json=payload,
                 headers=_headers(),
-                timeout=15,
+                timeout=(5, 15),  # 5s to connect, 15s to answer
             )
             resp.raise_for_status()
             data = resp.json()
@@ -463,11 +626,18 @@ class PaymentEngine:
             logger.error("Paystack initialize failed: %s", msg)
             raise ValueError(f"Paystack error: {msg}")
 
+        authorization_url = data["data"]["authorization_url"]
+        access_code = data["data"].get("access_code", "")
+        # Persist the checkout so a second click can be handed the same one.
+        payment.checkout_url = authorization_url[:500]
+        payment.checkout_access_code = access_code[:100]
+        payment.save(update_fields=["checkout_url", "checkout_access_code"])
+
         public_key = getattr(settings, "PAYSTACK_PUBLIC_KEY", "")
         return {
-            "authorization_url": data["data"]["authorization_url"],
+            "authorization_url": authorization_url,
             "reference": payment.provider_payment_id,
-            "access_code": data["data"].get("access_code", ""),
+            "access_code": access_code,
             "public_key": public_key,
             "amount_kobo": amount_kobo,
             "email": user_email,

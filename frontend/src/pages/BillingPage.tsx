@@ -6,7 +6,7 @@ import toast from 'react-hot-toast'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { subscriptionApi, orgApi, bypassNextGets, partnerApi, authApi } from '@/services/api'
 import { openExternal } from '@/lib/openExternal'
-import { loadPaystackScript } from '@/lib/paystack'
+import { loadPaystackScript, paymentConflictCode, preloadPaystackScript } from '@/lib/paystack'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 import { useAuthStore } from '@/store/authStore'
@@ -130,6 +130,10 @@ export default function BillingPage() {
   }
 
   useEffect(() => { load(); loadCommission() }, [])
+
+  // Download the Paystack script now so the checkout opens the moment the
+  // server answers the click (the desktop app uses the hosted page instead).
+  useEffect(() => { if (!isTauri) preloadPaystackScript() }, [])
   useDataRefresh(() => { load(); loadCommission() })
 
   // Deep-link support for the sidebar's Billing sub-items:
@@ -241,8 +245,16 @@ export default function BillingPage() {
     } catch (err: any) {
       // The Axios interceptor already shows a toast when errData.message is set (envelope errors).
       // Only show a component-level toast for non-envelope errors to avoid duplicates.
+      const conflict = paymentConflictCode(err)
       const errData = err?.response?.data?.error
-      if (!errData?.message) {
+      if (conflict === 'payment_already_completed') {
+        toast.success(typeof errData === 'string' ? errData : 'Your payment already went through.', { duration: 8000 })
+        bypassNextGets()
+        window.dispatchEvent(new CustomEvent('audity:app-refresh'))
+        load()
+      } else if (conflict === 'payment_in_progress') {
+        toast(typeof errData === 'string' ? errData : 'An earlier payment is still being confirmed.', { duration: 8000 })
+      } else if (!errData?.message) {
         const msg = typeof errData === 'string' ? errData : err?.message ?? 'Failed to initiate payment'
         toast.error(msg)
       }

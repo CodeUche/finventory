@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 import { Globe, Loader2, CheckCircle, ExternalLink, Trash2, Send, Key, Copy, Plus, RefreshCw } from 'lucide-react'
 import { confirmDialog } from '@/lib/dialog'
 import { openExternal } from '@/lib/openExternal'
-import { loadPaystackScript } from '@/lib/paystack'
+import { loadPaystackScript, paymentConflictCode, preloadPaystackScript } from '@/lib/paystack'
 import {
   integrationsApi,
   unwrapList,
@@ -94,6 +94,10 @@ export default function IntegrationsPage() {
 
   useEffect(() => { load() }, [load])
 
+  // Download the Paystack script now so the checkout opens the moment the
+  // server answers the click (the desktop app uses the hosted page instead).
+  useEffect(() => { if (!isTauri) preloadPaystackScript() }, [])
+
   const handlePaymentSuccess = useCallback(async (reference: string) => {
     toast.loading('Confirming payment…', { id: 'int-pay-verify' })
     try {
@@ -170,8 +174,16 @@ export default function IntegrationsPage() {
       })
       handler.openIframe()
     } catch (err: any) {
-      const errData = err?.response?.data?.error
-      if (!errData?.message) toast.error(errMsg(err, 'Failed to initiate payment'))
+      const conflict = paymentConflictCode(err)
+      if (conflict === 'payment_already_completed') {
+        toast.success(errMsg(err, 'Your payment already went through.'), { duration: 8000 })
+        load()
+      } else if (conflict === 'payment_in_progress') {
+        toast(errMsg(err, 'An earlier payment is still being confirmed.'), { duration: 8000 })
+      } else {
+        const errData = err?.response?.data?.error
+        if (!errData?.message) toast.error(errMsg(err, 'Failed to initiate payment'))
+      }
     } finally {
       setPurchasing(null)
     }

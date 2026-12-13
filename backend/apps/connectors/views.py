@@ -352,7 +352,9 @@ class ConnectorAddonInitiateView(APIView):
                 org, PaymentHistory.Kind.CONNECTOR_ADDON, (connector_key, interval), request.user.email,
             )
         except ValueError as exc:
-            return _err(str(exc), 400)
+            return Response(
+                {"error": str(exc), "code": getattr(exc, "code", "")}, status=status.HTTP_400_BAD_REQUEST,
+            )
         except Exception:
             logger.exception("Unexpected error initiating connector add-on for org %s connector %s", org.id, connector_key)
             return _err("Payment initialization failed. Please try again.", 500)
