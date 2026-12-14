@@ -236,16 +236,17 @@ export default function IntegrationsPage() {
                 </div>
                 {isPending && (
                   <p className="text-xs text-slate-500 -mt-1">
-                    Already paid? Click "Restore access" below — no need to pay again.
+                    Already paid? Click "Restore access". Not finished paying? Click "Purchase" to continue; you will not be charged twice.
                   </p>
                 )}
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-lg font-bold text-white tabular-nums">{fmt(product.price)}</span>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                   {!isActive && isPending && (
                     <button
                       onClick={() => handleRestore(product)}
                       disabled={restoring === product.id}
-                      className="btn-primary text-sm flex items-center gap-1.5"
+                      className="btn-secondary text-sm flex items-center gap-1.5"
                       title="Already paid? Re-check your payment status and grant access."
                     >
                       {restoring === product.id ? (
@@ -256,7 +257,7 @@ export default function IntegrationsPage() {
                       Restore access
                     </button>
                   )}
-                  {!isActive && !isPending && (
+                  {!isActive && (
                     <button
                       onClick={() => handlePurchase(product)}
                       disabled={purchasing === product.id}
@@ -270,6 +271,7 @@ export default function IntegrationsPage() {
                       {`Purchase — ${fmt(product.price)}`}
                     </button>
                   )}
+                  </div>
                 </div>
               </div>
             )

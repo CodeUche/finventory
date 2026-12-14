@@ -30,6 +30,8 @@ interface Props {
 export default function SubscriptionPaywall({ subscription, onDismiss, onGoToBilling }: Props) {
   const [loading, setLoading] = useState(false)
   const [verifying, setVerifying] = useState(false)
+  // Only the desktop hosted-page flow shows the waiting view. After closing the
+  // web popup we keep checking quietly so Renew is available right away.
   const [polling, setPolling] = useState(false)
   const [reference, setReference] = useState<string | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -80,8 +82,9 @@ export default function SubscriptionPaywall({ subscription, onDismiss, onGoToBil
     } catch { /* keep polling */ }
   }
 
-  const startPolling = (ref: string) => {
-    setPolling(true)
+  const startPolling = (ref: string, { quiet = false } = {}) => {
+    stopPolling()
+    setPolling(!quiet)
     let attempts = 0
     pollRef.current = setInterval(async () => {
       attempts++
@@ -124,7 +127,8 @@ export default function SubscriptionPaywall({ subscription, onDismiss, onGoToBil
         currency: 'NGN',
         onClose: () => {
           toast('Payment cancelled.', { icon: '🚫' })
-          startPolling(ref) // fall back to polling in case popup closed after payment
+          // In case the popup was closed after paying.
+          startPolling(ref, { quiet: true })
         },
         callback: (response) => {
           handlePaymentSuccess(response.reference)
@@ -236,6 +240,13 @@ export default function SubscriptionPaywall({ subscription, onDismiss, onGoToBil
             >
               <CheckCircle size={15} />
               I&apos;ve completed payment
+            </button>
+            <button
+              onClick={handleRenew}
+              disabled={loading}
+              className="w-full py-2.5 text-sm text-slate-300 border border-surface-600 rounded-xl hover:bg-surface-700/50 transition-colors disabled:opacity-50"
+            >
+              {loading ? 'Opening payment…' : 'Open the payment page again'}
             </button>
           </div>
         )}

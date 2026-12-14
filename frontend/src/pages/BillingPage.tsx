@@ -281,41 +281,14 @@ export default function BillingPage() {
         window.dispatchEvent(new CustomEvent('audity:app-refresh'))
         load()
       } else {
-        // Partial — remaining goes to Paystack
-        await handleSubscribeWithRemainder(plan, res.data.remainder)
+        // Partial: the server charges the price less the applied credit.
+        await handleSubscribe(plan)
       }
     } catch (err: any) {
       const msg = err?.response?.data?.error ?? 'Failed to apply credits'
       toast.error(typeof msg === 'string' ? msg : msg?.message ?? 'Failed to apply credits')
     } finally {
       setApplyingCredit(false)
-    }
-  }
-
-  const handleSubscribeWithRemainder = async (plan: Plan, remainder: number) => {
-    if (remainder <= 0) return
-    setSubscribing(plan.id)
-    try {
-      const res = await subscriptionApi.initiatePayment(plan.id)
-      const { public_key, reference, amount_kobo: _orig, email, authorization_url } = res.data
-      const adjustedKobo = Math.round(remainder * 100)
-      if (!public_key) { toast.error('Paystack public key not configured.'); return }
-      if (isTauri || plan.slug?.startsWith('partner-')) {
-        await openExternal(authorization_url)
-        toast('Payment page opened in your browser.', { duration: 8000 })
-        return
-      }
-      await loadPaystackScript()
-      const handler = window.PaystackPop.setup({
-        key: public_key, email, amount: adjustedKobo, ref: reference, currency: 'NGN',
-        onClose: () => toast('Payment cancelled.', { icon: '🚫' }),
-        callback: (response) => handlePaymentSuccess(response.reference),
-      })
-      handler.openIframe()
-    } catch {
-      toast.error('Failed to initiate payment for remaining amount')
-    } finally {
-      setSubscribing(null)
     }
   }
 

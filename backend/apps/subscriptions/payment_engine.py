@@ -46,6 +46,13 @@ _REUSE_WINDOW = timedelta(minutes=2)
 # Paystack says it is still processing (e.g. a bank transfer): refuse a new
 # attempt for this long before giving up on the old one.
 _LIVE_MAX_AGE = timedelta(minutes=15)
+# No PENDING row outlives this: after it we stop reopening the old checkout
+# and, unless Paystack says it was paid, start a new one.
+_REUSE_LIMIT = timedelta(hours=24)
+# Description prefix on a FAILED row where Paystack took the money but we could
+# not grant the purchase. Blocks a second charge until support resolves it
+# (re-verifying the reference successfully, or refunding it).
+_NEEDS_SUPPORT = "NEEDS SUPPORT: "
 _MAX_STALE_PASSES = 5
 
 
@@ -57,6 +64,63 @@ class PaymentInProgress(ValueError):
 class PaymentAlreadyCompleted(ValueError):
     """The earlier payment actually succeeded; nothing more to charge."""
     code = "payment_already_completed"
+
+
+class PaymentNeedsSupport(ValueError):
+    """Money was received but the purchase could not be granted."""
+    code = "payment_needs_support"
+
+
+def _support_error(reference: str) -> PaymentNeedsSupport:
+    return PaymentNeedsSupport(
+        "We received your payment but could not switch on your purchase automatically. "
+        f"Please do not pay again. Contact support and quote reference {reference}."
+    )
+
+
+def _already_completed() -> PaymentAlreadyCompleted:
+    return PaymentAlreadyCompleted(
+        "Your payment already went through, so you have not been charged again. "
+        "Your purchase is now active."
+    )
+
+
+def _checkout_data(payment: PaymentHistory, user_email: str) -> dict:
+    return {
+        "authorization_url": payment.checkout_url,
+        "reference": payment.provider_payment_id,
+        "access_code": payment.checkout_access_code,
+        "public_key": getattr(settings, "PAYSTACK_PUBLIC_KEY", ""),
+        "amount_kobo": int(payment.expected_amount * 100),
+        "email": user_email,
+    }
+
+
+def _unused_credit(sub: Subscription) -> Decimal:
+    """
+    Partner commission credit already deducted from the ledger for this
+    subscription but not yet used by a payment or a credit-only renewal. The
+    next checkout must charge the price less this amount.
+    """
+    from apps.tenancy.models import CommissionLedger  # local import avoids a cycle
+
+    entry = CommissionLedger.objects.filter(
+        applied_to_sub=sub, event_type=CommissionLedger.EventType.CREDIT_APPLIED,
+    ).order_by("-created_at").first()
+    if entry is None:
+        return Decimal("0")
+    if sub.current_period_start and sub.current_period_start >= entry.created_at:
+        return Decimal("0")
+    if PaymentHistory.objects.filter(
+        subscription=sub, created_at__gte=entry.created_at,
+        status__in=[
+            PaymentHistory.Status.SUCCEEDED,
+            PaymentHistory.Status.REFUNDED,
+            PaymentHistory.Status.PARTIALLY_REFUNDED,
+        ],
+    ).exists():
+        return Decimal("0")
+    return (-entry.commission_amount).quantize(Decimal("0.01"))
 
 
 def _get_sub(organisation):
@@ -253,26 +317,40 @@ class PaymentEngine:
     # A PENDING row is created on every click, then only settled by a webhook
     # or a poll. If the customer closes the Paystack popup (or the tab, or the
     # initialize call dies after the row exists) that row used to stay PENDING
-    # forever and every later click was refused. Now, for the newest PENDING
+    # forever and every later click was refused. Rules for the newest PENDING
     # row on the same purchase target:
-    #   * younger than _REUSE_WINDOW and for the same item: hand back the SAME
-    #     checkout (same reference), so a real double-click cannot mint a
-    #     second charge; if the first click has not finished talking to
-    #     Paystack yet, ask the user to wait a few seconds.
-    #   * otherwise: ask Paystack (outside any DB lock). Paid -> grant it and
-    #     tell the user. Abandoned/failed/unknown reference -> mark the old row
-    #     FAILED and carry on with a fresh attempt. Still being processed, or
-    #     Paystack could not be reached -> refuse safely (never risk a second
-    #     charge for a payment that may yet land).
+    #   * paid: grant it and say so; never start a second charge.
+    #   * same item and price, checkout stored, under _REUSE_LIMIT, and not
+    #     truly dead: hand back the SAME reference. Paystack accepts only one
+    #     successful charge per reference, so this cannot charge twice and
+    #     never blocks the user. Under _REUSE_WINDOW this skips the Paystack
+    #     check altogether.
+    #   * dead (failed, reversed, unknown reference), different item, no stored
+    #     checkout, or over _REUSE_LIMIT: mark it FAILED and start fresh. The
+    #     one exception is a different-item or data-less row that Paystack is
+    #     still processing (or cannot be asked about), refused for up to
+    #     _LIVE_MAX_AGE.
 
     @staticmethod
-    def _check_pending(pending_qs, description: str, expected_amount, user_email: str):
+    def _check_pending(target: dict, description: str, expected_amount, user_email: str):
         """
         Call INSIDE the caller's transaction.atomic(), after the target row is
-        locked. Returns None (nothing in flight), ("reuse", checkout_dict) or
-        ("stale", payment). May raise PaymentInProgress.
+        locked. `target` filters PaymentHistory to this purchase. Returns None
+        (nothing in flight), ("reuse", checkout_dict) or
+        ("stale", (payment, same_item)). May raise PaymentInProgress or
+        PaymentNeedsSupport.
         """
-        payment = pending_qs.select_for_update().order_by("-created_at").first()
+        held = PaymentHistory.objects.filter(
+            **target, status=PaymentHistory.Status.FAILED, description__startswith=_NEEDS_SUPPORT,
+        ).order_by("-created_at").first()
+        if held is not None and not PaymentHistory.objects.filter(
+            **target, status=PaymentHistory.Status.SUCCEEDED, created_at__gt=held.created_at,
+        ).exists():
+            raise _support_error(held.provider_payment_id)
+
+        payment = PaymentHistory.objects.select_for_update().filter(
+            **target, status=PaymentHistory.Status.PENDING,
+        ).order_by("-created_at").first()
         if payment is None:
             return None
 
@@ -282,25 +360,19 @@ class PaymentEngine:
         )
         if same_item and timezone.now() - payment.created_at < _REUSE_WINDOW:
             if payment.checkout_access_code or payment.checkout_url:
-                return ("reuse", {
-                    "authorization_url": payment.checkout_url,
-                    "reference": payment.provider_payment_id,
-                    "access_code": payment.checkout_access_code,
-                    "public_key": getattr(settings, "PAYSTACK_PUBLIC_KEY", ""),
-                    "amount_kobo": int(expected_amount * 100),
-                    "email": user_email,
-                })
+                return ("reuse", _checkout_data(payment, user_email))
             raise PaymentInProgress(
                 "Your payment page is still being prepared. Please wait a few seconds and try again."
             )
-        return ("stale", payment)
+        return ("stale", (payment, same_item))
 
     @staticmethod
     def _paystack_state(reference: str) -> str:
         """
-        One of "success", "dead" (abandoned/failed/reversed/never existed),
-        "live" (Paystack still processing it) or "unknown" (could not tell).
-        Network call: callers must not hold a DB lock.
+        One of "success", "dead" (failed/reversed/never existed), "abandoned"
+        (checkout not completed, still open to pay), "live" (Paystack is
+        processing it) or "unknown" (could not tell). Network call: callers
+        must not hold a DB lock.
         """
         try:
             resp = requests.get(
@@ -308,8 +380,14 @@ class PaymentEngine:
                 headers=_headers(),
                 timeout=15,
             )
-            if resp.status_code == 404:
-                return "dead"
+            if resp.status_code in (400, 404):
+                # Paystack reports a reference it never saw as 400 or 404.
+                body = resp.json()
+                message = str(body.get("message", "")).lower()
+                if body.get("code") == "transaction_not_found" or "reference not found" in message:
+                    return "dead"
+                logger.warning("Paystack verify returned %s for ref %s", resp.status_code, reference)
+                return "unknown"
             resp.raise_for_status()
             data = resp.json()
         except (requests.RequestException, ValueError) as e:
@@ -317,34 +395,33 @@ class PaymentEngine:
             return "unknown"
 
         if not data.get("status"):
-            return "dead"
+            return "unknown"
         ps_status = (data.get("data") or {}).get("status")
-        if ps_status == "success":
-            return "success"
-        if ps_status in ("abandoned", "failed", "reversed"):
+        if ps_status in ("success", "abandoned"):
+            return ps_status
+        if ps_status in ("failed", "reversed"):
             return "dead"
         if ps_status in ("ongoing", "pending", "processing", "queued"):
             return "live"
         return "unknown"
 
     @staticmethod
-    def _fail_if_still_pending(payment_pk) -> None:
+    def _fail_if_still_pending(payment_pk) -> str:
         """Mark FAILED only if still PENDING under lock, so a webhook that
-        settled it a moment ago is never overwritten."""
+        settled it a moment ago is never overwritten. Returns the status."""
         with transaction.atomic():
-            payment = PaymentHistory.objects.select_for_update().filter(
-                pk=payment_pk, status=PaymentHistory.Status.PENDING,
-            ).first()
-            if payment is not None:
+            payment = PaymentHistory.objects.select_for_update().get(pk=payment_pk)
+            if payment.status == PaymentHistory.Status.PENDING:
                 payment.status = PaymentHistory.Status.FAILED
                 payment.save(update_fields=["status"])
+            return payment.status
 
     @staticmethod
-    def _settle_stale(payment: PaymentHistory) -> None:
+    def _settle_stale(payment: PaymentHistory, same_item: bool, user_email: str):
         """
-        Resolve an old PENDING row. Returns normally when the row is now FAILED
-        (caller may start a fresh attempt); raises PaymentAlreadyCompleted or
-        PaymentInProgress otherwise.
+        Resolve an older PENDING row. Returns a checkout dict to reopen, or
+        None when the caller should look again (the row is no longer PENDING).
+        Raises when no new charge may be started.
         """
         reference = payment.provider_payment_id
         state = PaymentEngine._paystack_state(reference)
@@ -352,37 +429,42 @@ class PaymentEngine:
         if state == "success":
             try:
                 PaymentEngine.activate(reference)
-            except ValueError:
-                payment.refresh_from_db()
-                if payment.status == PaymentHistory.Status.FAILED:
-                    return  # activate rejected it (e.g. underpaid) and already failed it
-                if payment.status != PaymentHistory.Status.SUCCEEDED:
-                    raise PaymentInProgress(
-                        "We could not confirm your earlier payment just now. Please try again in a moment."
-                    )
-            raise PaymentAlreadyCompleted(
-                "Your payment already went through, so you have not been charged again. "
-                "Your purchase is now active."
-            )
+            except PaymentNeedsSupport:
+                raise
+            except ValueError as e:
+                logger.warning("Could not activate paid ref %s yet: %s", reference, e)
 
-        if state == "unknown":
+        # A webhook or poll may have settled the row while we were asking.
+        payment.refresh_from_db()
+        if payment.status == PaymentHistory.Status.SUCCEEDED:
+            raise _already_completed()
+        if state == "success":
             raise PaymentInProgress(
-                "We could not check your earlier payment just now. Please try again in a moment."
+                "We could not confirm your earlier payment just now. Please try again in a moment."
             )
+        if payment.status != PaymentHistory.Status.PENDING:
+            return None
 
-        if state == "live" and timezone.now() - payment.created_at < _LIVE_MAX_AGE:
+        age = timezone.now() - payment.created_at
+        has_checkout = bool(payment.checkout_access_code or payment.checkout_url)
+        if same_item and has_checkout and state != "dead" and age < _REUSE_LIMIT:
+            return _checkout_data(payment, user_email)
+
+        if state in ("live", "unknown") and age < _LIVE_MAX_AGE:
             raise PaymentInProgress(
                 "Your earlier payment is still being confirmed by Paystack. "
                 "Please wait a few minutes before trying again."
             )
 
-        PaymentEngine._fail_if_still_pending(payment.pk)
+        if PaymentEngine._fail_if_still_pending(payment.pk) == PaymentHistory.Status.SUCCEEDED:
+            raise _already_completed()
+        return None
 
     @staticmethod
     def _run_guarded(reserve, user_email: str) -> dict:
         """
         `reserve()` runs one locked transaction and returns one of
-        ("reuse", checkout_dict), ("stale", payment) or
+        ("reuse", checkout_dict), ("stale", (payment, same_item)) or
         ("new", (payment, payload, amount_kobo)).
         """
         for _ in range(_MAX_STALE_PASSES):
@@ -392,7 +474,9 @@ class PaymentEngine:
             if outcome == "new":
                 payment, payload, amount_kobo = value
                 return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
-            PaymentEngine._settle_stale(value)
+            checkout = PaymentEngine._settle_stale(*value, user_email)
+            if checkout is not None:
+                return checkout
         raise PaymentInProgress(
             "A payment for this purchase is already in progress. Please wait a moment and try again."
         )
@@ -435,10 +519,7 @@ class PaymentEngine:
                         raise ValueError(f"This organisation already has an active {connector_key} add-on.")
 
                     pending = PaymentEngine._check_pending(
-                        PaymentHistory.objects.filter(
-                            connector_addon_subscription=addon,
-                            status=PaymentHistory.Status.PENDING,
-                        ),
+                        {"connector_addon_subscription": addon},
                         description, amount, user_email,
                     )
                     if pending is not None:
@@ -480,7 +561,6 @@ class PaymentEngine:
 
     @staticmethod
     def _initiate_subscription(organisation, plan: Plan, user_email: str) -> dict:
-        amount_kobo = int(plan.price * 100)
         description = f"Pending payment for {plan.name} plan"
 
         def reserve():
@@ -502,13 +582,22 @@ class PaymentEngine:
                     # serialise on the in-flight check below.
                     sub = Subscription.objects.select_for_update().get(pk=sub.pk)
 
+                # Charge less any commission credit already spent on this
+                # subscription. Decided here, never taken from the client.
+                payable = plan.price
+                credit = _unused_credit(sub)
+                if credit > 0:
+                    if credit >= plan.price:
+                        raise ValueError(
+                            "Your applied credit is more than this plan costs. "
+                            "Please choose your current plan or contact support."
+                        )
+                    payable = plan.price - credit
+                amount_kobo = int(payable * 100)
+
                 pending = PaymentEngine._check_pending(
-                    PaymentHistory.objects.filter(
-                        kind=PaymentHistory.Kind.SUBSCRIPTION,
-                        subscription=sub,
-                        status=PaymentHistory.Status.PENDING,
-                    ),
-                    description, plan.price, user_email,
+                    {"kind": PaymentHistory.Kind.SUBSCRIPTION, "subscription": sub},
+                    description, payable, user_email,
                 )
                 if pending is not None:
                     return pending
@@ -517,8 +606,8 @@ class PaymentEngine:
                     kind=PaymentHistory.Kind.SUBSCRIPTION,
                     organisation=organisation,
                     subscription=sub,
-                    expected_amount=plan.price,
-                    amount=plan.price,
+                    expected_amount=payable,
+                    amount=payable,
                     status=PaymentHistory.Status.PENDING,
                     provider_payment_id=reference,
                     description=description,
@@ -567,10 +656,7 @@ class PaymentEngine:
                         raise ValueError("This organisation already owns this integration.")
 
                     pending = PaymentEngine._check_pending(
-                        PaymentHistory.objects.filter(
-                            integration_entitlement=entitlement,
-                            status=PaymentHistory.Status.PENDING,
-                        ),
+                        {"integration_entitlement": entitlement},
                         description, product.price, user_email,
                     )
                     if pending is not None:
@@ -613,7 +699,7 @@ class PaymentEngine:
             )
             resp.raise_for_status()
             data = resp.json()
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
             payment.status = PaymentHistory.Status.FAILED
             payment.save(update_fields=["status"])
             logger.error("Paystack initialize transaction failed for ref %s: %s", payment.provider_payment_id, e)
@@ -657,6 +743,42 @@ class PaymentEngine:
         with transaction.atomic():
             payment.status = PaymentHistory.Status.FAILED
             payment.save(update_fields=["status"])
+
+    @staticmethod
+    def _warn_if_superseded(payment: PaymentHistory) -> None:
+        """A payment we had given up on was paid after all. If a newer attempt
+        exists for the same purchase, ops must check for a double charge."""
+        target = {
+            "subscription_id": payment.subscription_id,
+            "integration_entitlement_id": payment.integration_entitlement_id,
+            "connector_addon_subscription_id": payment.connector_addon_subscription_id,
+        }
+        newer = PaymentHistory.objects.filter(
+            **target, kind=payment.kind, created_at__gt=payment.created_at,
+            status__in=[PaymentHistory.Status.PENDING, PaymentHistory.Status.SUCCEEDED],
+        ).values_list("provider_payment_id", flat=True)[:3]
+        if newer:
+            logger.error(
+                "POSSIBLE DOUBLE CHARGE: late success on ref=%s org=%s, newer attempts %s",
+                payment.provider_payment_id, payment.organisation_id, list(newer),
+            )
+
+    @staticmethod
+    def _reject_paid(payment: PaymentHistory, reason: str) -> None:
+        """Paystack took the money but we cannot grant it: record that on the
+        row (so no second charge is offered), alert, and tell the user."""
+        with transaction.atomic():
+            row = PaymentHistory.objects.select_for_update().get(pk=payment.pk)
+            if row.status != PaymentHistory.Status.SUCCEEDED:
+                row.status = PaymentHistory.Status.FAILED
+                if not row.description.startswith(_NEEDS_SUPPORT):
+                    row.description = f"{_NEEDS_SUPPORT}{row.description}"[:255]
+                row.save(update_fields=["status", "description"])
+        logger.error(
+            "PAID BUT NOT ACTIVATED ref=%s kind=%s org=%s: %s",
+            payment.provider_payment_id, payment.kind, payment.organisation_id, reason,
+        )
+        raise _support_error(payment.provider_payment_id)
 
     @staticmethod
     def activate(reference: str) -> PaymentHistory:
@@ -718,28 +840,24 @@ class PaymentEngine:
         # payment can legitimately come back slightly ABOVE what we expected.
         # Only genuine underpayment is a real mismatch worth rejecting.
         if actual_kobo < expected_kobo:
-            PaymentEngine._mark_failed(payment)
-            raise ValueError(
-                f"Amount mismatch for payment {reference}: expected at least {expected_kobo} kobo, "
-                f"got {actual_kobo} kobo."
-            )
+            PaymentEngine._reject_paid(payment, (
+                f"Amount mismatch: expected at least {expected_kobo} kobo, got {actual_kobo} kobo."
+            ))
 
         metadata = tx.get("metadata") or {}
         tx_org_id = metadata.get("org_id")
         if tx_org_id != str(payment.organisation_id):
-            PaymentEngine._mark_failed(payment)
-            raise ValueError(
-                f"Organisation mismatch for payment {reference}: payment belongs to "
-                f"org {payment.organisation_id}, transaction metadata claims org {tx_org_id}."
-            )
+            PaymentEngine._reject_paid(payment, (
+                f"Organisation mismatch: payment belongs to org {payment.organisation_id}, "
+                f"transaction metadata claims org {tx_org_id}."
+            ))
 
         if payment.kind == PaymentHistory.Kind.SUBSCRIPTION:
             plan_id = metadata.get("plan_id")
             try:
                 plan = Plan.objects.get(id=plan_id, is_active=True)
             except Plan.DoesNotExist:
-                PaymentEngine._mark_failed(payment)
-                raise ValueError("Plan not found for this payment reference.")
+                PaymentEngine._reject_paid(payment, "Plan not found for this payment reference.")
             payment._resolved_plan = plan  # stashed for SubscriptionHandler.apply_success
 
         with transaction.atomic():
@@ -753,9 +871,12 @@ class PaymentEngine:
             if payment.kind == PaymentHistory.Kind.SUBSCRIPTION:
                 payment._resolved_plan = plan
 
+            if payment.status == PaymentHistory.Status.FAILED:
+                PaymentEngine._warn_if_superseded(payment)
             payment.amount = Decimal(actual_kobo) / Decimal("100")
             payment.status = PaymentHistory.Status.SUCCEEDED
-            payment.save(update_fields=["amount", "status"])
+            payment.description = payment.description.removeprefix(_NEEDS_SUPPORT)
+            payment.save(update_fields=["amount", "status", "description"])
 
             HANDLERS[payment.kind].apply_success(payment)
         return payment

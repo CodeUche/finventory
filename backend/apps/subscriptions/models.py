@@ -212,8 +212,10 @@ class PaymentHistory(TimeStampedModel):
     # shortly after the first can be handed the SAME checkout instead of
     # minting a second reference (see PaymentEngine._resolve_inflight).
     # Neither value is a secret: both are returned to the browser anyway.
-    checkout_access_code = models.CharField(max_length=100, blank=True, default="")
-    checkout_url = models.CharField(max_length=500, blank=True, default="")
+    # db_default as well as default: old code that does not know these columns
+    # (rolling deploy, or after a rollback) must still be able to insert.
+    checkout_access_code = models.CharField(max_length=100, blank=True, default="", db_default="")
+    checkout_url = models.CharField(max_length=500, blank=True, default="", db_default="")
 
     class Meta(TimeStampedModel.Meta):
         verbose_name = "Payment History"

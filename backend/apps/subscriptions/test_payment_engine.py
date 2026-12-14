@@ -192,7 +192,7 @@ class PaymentEngineActivateTests(TestCase):
 
         with self.assertRaises(ValueError) as ctx:
             PaymentEngine.activate("SUB-BADAMT")
-        self.assertIn("Amount mismatch", str(ctx.exception))
+        self.assertEqual(ctx.exception.code, "payment_needs_support")
 
         payment = PaymentHistory.objects.get(provider_payment_id="SUB-BADAMT")
         self.assertEqual(payment.status, PaymentHistory.Status.FAILED)
@@ -280,7 +280,7 @@ class PaymentEngineActivateTests(TestCase):
 
         with self.assertRaises(ValueError) as ctx:
             PaymentEngine.activate("SUB-BADORG")
-        self.assertIn("Organisation mismatch", str(ctx.exception))
+        self.assertEqual(ctx.exception.code, "payment_needs_support")
 
         payment = PaymentHistory.objects.get(provider_payment_id="SUB-BADORG")
         self.assertEqual(payment.status, PaymentHistory.Status.FAILED)

@@ -4,12 +4,14 @@ integration, connector add-on): see PaymentEngine._check_pending /
 _settle_stale. Every scenario is run for each kind so the kinds cannot drift.
 """
 
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import requests
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.authentication.models import User
@@ -24,6 +26,7 @@ from apps.subscriptions.payment_engine import (
     PaymentAlreadyCompleted,
     PaymentEngine,
     PaymentInProgress,
+    PaymentNeedsSupport,
 )
 
 POST = "apps.subscriptions.payment_engine.requests.post"
@@ -52,6 +55,13 @@ def _init_ok(code="code123"):
     return resp
 
 
+def _error_response(http, message):
+    resp = MagicMock(status_code=http)
+    resp.raise_for_status.side_effect = requests.HTTPError(f"{http} error")
+    resp.json.return_value = {"status": False, "message": message}
+    return resp
+
+
 def _verify(status, amount_kobo=0, org_id="", http=200, plan_id=None):
     resp = MagicMock(status_code=http)
     resp.raise_for_status.return_value = None
@@ -74,6 +84,9 @@ class PendingResolutionMixin:
 
     def _verify_success_payload(self, payment):
         raise NotImplementedError
+
+    def _reset_grant(self):
+        """Undo a grant so the same scenario can be replayed."""
 
     def _age(self, payment, minutes):
         PaymentHistory.objects.filter(pk=payment.pk).update(
@@ -109,13 +122,17 @@ class PendingResolutionMixin:
         self.assertEqual(self._rows().first().provider_payment_id, first["reference"])
 
     # -- stale pending ------------------------------------------------------
+    def _first_click_then_age(self, mock_post, minutes=10, code="one"):
+        mock_post.return_value = _init_ok(code)
+        first = self._initiate()
+        old = self._rows().get()
+        self._age(old, minutes)
+        return first, old
+
     @patch(GET)
     @patch(POST)
     def test_stale_pending_paystack_success_activates_without_second_charge(self, mock_post, mock_get):
-        mock_post.return_value = _init_ok()
-        first = self._initiate()
-        old = self._rows().get()
-        self._age(old, 10)
+        first, old = self._first_click_then_age(mock_post)
         mock_get.return_value = _verify(
             *self._verify_success_payload(old), plan_id=getattr(getattr(self, "plan", None), "id", None),
         )
@@ -131,18 +148,46 @@ class PendingResolutionMixin:
         self.assertEqual(mock_post.call_count, 1)  # no second initialize
         self.assertEqual(self._rows().count(), 1)
 
+    def _assert_reopened(self, mock_post, mock_get, minutes=10):
+        first, old = self._first_click_then_age(mock_post, minutes)
+        again = self._initiate()
+        self.assertEqual(again["reference"], first["reference"])
+        self.assertEqual(again["access_code"], first["access_code"])
+        self.assertEqual(again["authorization_url"], first["authorization_url"])
+        self.assertEqual(again["amount_kobo"], first["amount_kobo"])
+        old.refresh_from_db()
+        self.assertEqual(old.status, PaymentHistory.Status.PENDING)
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(self._rows().count(), 1)
+
     @patch(GET)
     @patch(POST)
-    def test_stale_pending_abandoned_fails_old_and_creates_new(self, mock_post, mock_get):
-        mock_post.return_value = _init_ok("one")
-        first = self._initiate()
-        old = self._rows().get()
-        self._age(old, 10)
+    def test_abandoned_reopens_the_same_reference(self, mock_post, mock_get):
         mock_get.return_value = _verify("abandoned")
+        self._assert_reopened(mock_post, mock_get)
+
+    @patch(GET)
+    @patch(POST)
+    def test_processing_reopens_the_same_reference(self, mock_post, mock_get):
+        mock_get.return_value = _verify("processing")
+        self._assert_reopened(mock_post, mock_get, minutes=60)
+
+    @patch(GET)
+    @patch(POST)
+    def test_verify_unreachable_reopens_the_same_reference(self, mock_post, mock_get):
+        mock_get.side_effect = requests.ConnectionError("down")
+        self._assert_reopened(mock_post, mock_get)
+
+    @patch(GET)
+    @patch(POST)
+    def test_other_400_is_unknown_and_reopens_the_same_reference(self, mock_post, mock_get):
+        mock_get.return_value = _error_response(400, "Invalid key")
+        self._assert_reopened(mock_post, mock_get)
+
+    def _assert_replaced(self, mock_post, minutes=10):
+        first, old = self._first_click_then_age(mock_post, minutes)
         mock_post.return_value = _init_ok("two")
-
         second = self._initiate()
-
         old.refresh_from_db()
         self.assertEqual(old.status, PaymentHistory.Status.FAILED)
         self.assertNotEqual(second["reference"], first["reference"])
@@ -152,62 +197,150 @@ class PendingResolutionMixin:
 
     @patch(GET)
     @patch(POST)
-    def test_stale_pending_unknown_to_paystack_fails_old_and_creates_new(self, mock_post, mock_get):
-        mock_post.return_value = _init_ok()
-        self._initiate()
-        old = self._rows().get()
-        self._age(old, 10)
-        mock_get.return_value = MagicMock(status_code=404)
-        self._initiate()
-        old.refresh_from_db()
-        self.assertEqual(old.status, PaymentHistory.Status.FAILED)
-        self.assertEqual(self._rows().filter(status=PaymentHistory.Status.PENDING).count(), 1)
+    def test_failed_at_paystack_gets_a_new_reference(self, mock_post, mock_get):
+        mock_get.return_value = _verify("failed")
+        self._assert_replaced(mock_post)
 
     @patch(GET)
     @patch(POST)
-    def test_verify_error_refuses_safely_and_keeps_old_pending(self, mock_post, mock_get):
-        """Choice: if Paystack cannot be asked, we do NOT fail the old row and
-        do NOT start a new one, because the old payment may have succeeded and
-        a second charge must never be possible."""
-        mock_post.return_value = _init_ok()
-        self._initiate()
-        old = self._rows().get()
-        self._age(old, 10)
-        mock_get.side_effect = requests.ConnectionError("down")
-
-        with self.assertRaises(PaymentInProgress):
-            self._initiate()
-
-        old.refresh_from_db()
-        self.assertEqual(old.status, PaymentHistory.Status.PENDING)
-        self.assertEqual(mock_post.call_count, 1)
-        self.assertEqual(self._rows().count(), 1)
+    def test_not_found_as_404_is_dead(self, mock_post, mock_get):
+        mock_get.return_value = _error_response(404, "Transaction reference not found")
+        self._assert_replaced(mock_post)
 
     @patch(GET)
     @patch(POST)
-    def test_stale_but_paystack_still_processing_refuses(self, mock_post, mock_get):
-        mock_post.return_value = _init_ok()
-        self._initiate()
-        old = self._rows().get()
-        self._age(old, 10)
+    def test_not_found_as_400_is_dead(self, mock_post, mock_get):
+        mock_get.return_value = _error_response(400, "Transaction reference not found")
+        self._assert_replaced(mock_post)
+
+    @patch(GET)
+    @patch(POST)
+    def test_no_pending_row_outlives_the_age_limit(self, mock_post, mock_get):
+        for answer in (_verify("abandoned"), _verify("ongoing"), _error_response(400, "Invalid key")):
+            PaymentHistory.objects.all().delete()
+            mock_get.return_value = answer
+            self._assert_replaced(mock_post, minutes=25 * 60)
+
+    @patch(GET)
+    @patch(POST)
+    def test_row_without_stored_checkout_is_replaced_when_abandoned(self, mock_post, mock_get):
+        """Rows stuck before this fix have nothing to reopen."""
+        first, old = self._first_click_then_age(mock_post)
+        self._rows().update(checkout_access_code="", checkout_url="")
+        mock_get.return_value = _verify("abandoned")
+        mock_post.return_value = _init_ok("two")
+        self.assertNotEqual(self._initiate()["reference"], first["reference"])
+
+    @patch(GET)
+    @patch(POST)
+    def test_row_without_stored_checkout_still_processing_is_refused_briefly(self, mock_post, mock_get):
+        first, old = self._first_click_then_age(mock_post)
+        self._rows().update(checkout_access_code="", checkout_url="")
         mock_get.return_value = _verify("processing")
         with self.assertRaises(PaymentInProgress):
             self._initiate()
-        old.refresh_from_db()
-        self.assertEqual(old.status, PaymentHistory.Status.PENDING)
+        self._age(old, 30)
+        mock_post.return_value = _init_ok("two")
+        self.assertNotEqual(self._initiate()["reference"], first["reference"])
 
     @patch(GET)
     @patch(POST)
-    def test_processing_for_over_fifteen_minutes_is_given_up(self, mock_post, mock_get):
-        mock_post.return_value = _init_ok("one")
-        self._initiate()
-        old = self._rows().get()
-        self._age(old, 30)
-        mock_get.return_value = _verify("ongoing")
-        mock_post.return_value = _init_ok("two")
-        self._initiate()
+    def test_webhook_settling_during_the_check_is_reported_as_paid(self, mock_post, mock_get):
+        first, old = self._first_click_then_age(mock_post)
+        paid = _verify(
+            *self._verify_success_payload(old), plan_id=getattr(getattr(self, "plan", None), "id", None),
+        )
+        for answer in ("abandoned", "failed"):
+            calls = []
+
+            def verify(url, **kwargs):
+                calls.append(url)
+                if len(calls) == 1:  # our check; the webhook lands meanwhile
+                    PaymentEngine.activate(first["reference"])
+                    return _verify(answer)
+                return paid
+
+            mock_get.side_effect = verify
+            PaymentHistory.objects.filter(pk=old.pk).update(status=PaymentHistory.Status.PENDING)
+            self._reset_grant()
+            with self.assertRaises(PaymentAlreadyCompleted):
+                self._initiate()
+            self.assertEqual(mock_post.call_count, 1)
+            self.assertEqual(self._rows().count(), 1)
+
+    def _underpaid(self):
+        return _verify(
+            "success", 100, self.org.id, plan_id=getattr(getattr(self, "plan", None), "id", None),
+        )
+
+    @patch(GET)
+    @patch(POST)
+    def test_paid_but_rejected_never_offers_a_second_charge(self, mock_post, mock_get):
+        first, old = self._first_click_then_age(mock_post)
+        mock_get.return_value = self._underpaid()
+        with self.assertLogs("apps.subscriptions.payment_engine", level="ERROR") as logs:
+            with self.assertRaises(PaymentNeedsSupport) as ctx:
+                self._initiate()
+        self.assertEqual(ctx.exception.code, "payment_needs_support")
+        self.assertIn(first["reference"], str(ctx.exception))
+        self.assertIn("PAID BUT NOT ACTIVATED", "".join(logs.output))
+        self.assertNotIn("sk_", "".join(logs.output))
+        for _ in range(2):
+            with self.assertRaises(PaymentNeedsSupport):
+                self._initiate()
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(self._rows().count(), 1)
+
+        # Support re-verifies successfully: the block is gone.
+        mock_get.return_value = _verify(
+            *self._verify_success_payload(old), plan_id=getattr(getattr(self, "plan", None), "id", None),
+        )
+        PaymentEngine.activate(first["reference"])
         old.refresh_from_db()
-        self.assertEqual(old.status, PaymentHistory.Status.FAILED)
+        self.assertEqual(old.status, PaymentHistory.Status.SUCCEEDED)
+        self.assertTrue(old.description.startswith("Pending payment") or old.description.startswith("Payment"))
+
+    @patch(GET)
+    @patch(POST)
+    def test_rejected_by_webhook_also_blocks_a_second_charge(self, mock_post, mock_get):
+        first, _old = self._first_click_then_age(mock_post, minutes=0)
+        mock_get.return_value = self._underpaid()
+        with self.assertRaises(PaymentNeedsSupport):
+            PaymentEngine.activate(first["reference"])
+        with self.assertRaises(PaymentNeedsSupport):
+            self._initiate()
+        self.assertEqual(mock_post.call_count, 1)
+
+    @patch(GET)
+    @patch(POST)
+    def test_missing_secret_key_leaves_no_pending_row(self, mock_post, mock_get):
+        with override_settings(PAYSTACK_SECRET_KEY=""):
+            with self.assertRaises(ValueError):
+                self._initiate()
+        self.assertEqual(self._rows().filter(status=PaymentHistory.Status.PENDING).count(), 0)
+
+    @patch(POST)
+    def test_insert_without_the_new_columns_still_works(self, mock_post):
+        """Old code (rolling deploy, rollback) does not send these columns."""
+        mock_post.return_value = _init_ok()
+        self._initiate()
+        source = self._rows().get()
+        new_id = uuid.uuid4()
+        skipped = {"id", "provider_payment_id", "checkout_access_code", "checkout_url"}
+        cols = [f.column for f in PaymentHistory._meta.concrete_fields if f.column not in skipped]
+        col_sql = ", ".join(connection.ops.quote_name(c) for c in cols)
+        pk = PaymentHistory._meta.pk
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"INSERT INTO subscriptions_paymenthistory (id, provider_payment_id, {col_sql}) "
+                f"SELECT %s, %s, {col_sql} FROM subscriptions_paymenthistory WHERE id = %s",
+                [
+                    pk.get_db_prep_value(new_id, connection), "OLD-CODE-INSERT",
+                    pk.get_db_prep_value(source.pk, connection),
+                ],
+            )
+        row = PaymentHistory.objects.get(provider_payment_id="OLD-CODE-INSERT")
+        self.assertEqual((row.checkout_access_code, row.checkout_url), ("", ""))
 
     @patch(GET)
     @patch(POST)
@@ -282,6 +415,59 @@ class SubscriptionPendingTests(PendingResolutionMixin, TestCase):
         self.assertNotEqual(first["reference"], second["reference"])
 
 
+    @patch(GET)
+    @patch(POST)
+    def test_paid_for_a_plan_since_retired_never_charges_again(self, mock_post, mock_get):
+        other_plan = Plan.objects.exclude(pk=self.plan.pk).exclude(price=0).filter(is_active=True).first()
+        _first, old = self._first_click_then_age(mock_post)
+        mock_get.return_value = _verify(*self._verify_success_payload(old), plan_id=self.plan.id)
+        Plan.objects.filter(pk=self.plan.pk).update(is_active=False)
+        with self.assertRaises(PaymentNeedsSupport):
+            PaymentEngine.initiate(self.org, self.kind, other_plan, EMAIL)
+        self.assertEqual(mock_post.call_count, 1)
+
+    def _spend_credit(self, amount):
+        from apps.tenancy.models import CommissionLedger, PartnerProfile
+
+        self.org.refresh_from_db()
+        partner, _ = PartnerProfile.objects.get_or_create(
+            user=User.objects.get(email=EMAIL),
+        )
+        CommissionLedger.objects.create(
+            partner_profile=partner,
+            event_type=CommissionLedger.EventType.CREDIT_APPLIED,
+            commission_amount=-amount,
+            status=CommissionLedger.Status.CONFIRMED,
+            applied_to_sub=self.org.subscription,
+        )
+
+    @patch(GET)
+    @patch(POST)
+    def test_applied_credit_lowers_the_charge_and_activation_accepts_it(self, mock_post, mock_get):
+        credit = Decimal("1000.50")
+        self._spend_credit(credit)
+        mock_post.return_value = _init_ok()
+        result = self._initiate()
+        expected_kobo = int((self.plan.price - credit) * 100)
+        self.assertEqual(result["amount_kobo"], expected_kobo)
+        self.assertEqual(mock_post.call_args.kwargs["json"]["amount"], expected_kobo)
+        mock_get.return_value = _verify("success", expected_kobo, self.org.id, plan_id=self.plan.id)
+        payment = PaymentEngine.activate(result["reference"])
+        self.assertEqual(payment.status, PaymentHistory.Status.SUCCEEDED)
+        self.assertEqual(payment.amount, self.plan.price - credit)
+        # Used once: the next renewal is full price.
+        self.assertEqual(self._initiate()["amount_kobo"], int(self.plan.price * 100))
+
+    @patch(POST)
+    def test_credit_that_already_renewed_the_plan_is_not_discounted_again(self, mock_post):
+        from apps.subscriptions.services import SubscriptionService
+
+        self._spend_credit(self.plan.price)
+        SubscriptionService.upgrade_plan(self.org, self.plan)
+        mock_post.return_value = _init_ok()
+        self.assertEqual(self._initiate()["amount_kobo"], int(self.plan.price * 100))
+
+
 class IntegrationPendingTests(PendingResolutionMixin, TestCase):
     kind = PaymentHistory.Kind.INTEGRATION
 
@@ -307,6 +493,11 @@ class IntegrationPendingTests(PendingResolutionMixin, TestCase):
 
     def _verify_success_payload(self, payment):
         return "success", int(self.product.price * 100), self.org.id
+
+    def _reset_grant(self):
+        OrganisationIntegrationEntitlement.objects.filter(organisation=self.org).update(
+            status=OrganisationIntegrationEntitlement.Status.PENDING,
+        )
 
     def _make_other(self):
         from apps.tenancy.services import OrganisationService
@@ -338,6 +529,11 @@ class ConnectorAddonPendingTests(PendingResolutionMixin, TestCase):
 
     def _verify_success_payload(self, payment):
         return "success", int(payment.expected_amount * 100), self.org.id
+
+    def _reset_grant(self):
+        ConnectorAddonSubscription.objects.filter(organisation=self.org).update(
+            status=ConnectorAddonSubscription.Status.INCOMPLETE,
+        )
 
     def _make_other(self):
         from apps.tenancy.services import OrganisationService
