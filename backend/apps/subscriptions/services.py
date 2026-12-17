@@ -138,11 +138,13 @@ class SubscriptionService:
         if sub:
             sub.plan = plan
             sub.status = Subscription.Status.ACTIVE
-            sub.trial_end = None
+            # trial_end is kept on purpose: it is the record that this business
+            # used its one free trial. Clearing it allowed trial, downgrade to
+            # free, trial again, for ever.
             sub.current_period_start = timezone.now()
             sub.current_period_end = None  # Free plan never expires
             sub.save(update_fields=[
-                "plan", "status", "trial_end",
+                "plan", "status",
                 "current_period_start", "current_period_end", "updated_at",
             ])
         else:

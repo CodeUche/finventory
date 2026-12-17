@@ -237,13 +237,21 @@ class ConnectorAddonHandler(PaymentKindHandler):
 
         addon = payment.connector_addon_subscription
         now = timezone.now()
+        # Grant what THIS payment bought. addon.interval follows the newest
+        # click, so a monthly checkout paid after the buyer also opened an
+        # annual one must not be given a year.
+        for bought in ConnectorAddonSubscription.Interval.values:
+            if payment.description.endswith(f"({bought})"):
+                addon.interval = bought
+                addon.amount = payment.expected_amount or payment.amount
         days = 365 if addon.interval == ConnectorAddonSubscription.Interval.ANNUAL else 30
         addon.status = ConnectorAddonSubscription.Status.ACTIVE
         addon.provider = "paystack"
         addon.current_period_start = now
         addon.current_period_end = now + timedelta(days=days)
         addon.save(update_fields=[
-            "status", "provider", "current_period_start", "current_period_end", "updated_at",
+            "status", "provider", "interval", "amount",
+            "current_period_start", "current_period_end", "updated_at",
         ])
 
     def apply_refund(self, payment: PaymentHistory, full: bool) -> None:

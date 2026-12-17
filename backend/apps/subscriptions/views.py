@@ -239,14 +239,33 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
 
     @action(detail=False, methods=["post"])
     def upgrade(self, request):
-        """POST /api/v1/subscriptions/upgrade/ — Upgrade/downgrade plan."""
+        """
+        POST /api/v1/subscriptions/upgrade/
+
+        Moves to the free plan for an owner or admin. A paid plan is only
+        granted here by platform staff (superuser); everyone else pays through
+        initiate-payment, so no paid plan is ever given without money or an
+        explicit staff grant.
+        """
         plan_id = request.data.get("plan_id")
         try:
             plan = Plan.objects.get(id=plan_id, is_active=True)
         except Plan.DoesNotExist:
             return Response({"error": "Plan not found."}, status=400)
 
-        sub = SubscriptionService.upgrade_plan(request.organisation, plan)
+        if plan.price == 0:
+            sub = SubscriptionService.activate_free_plan(request.organisation)
+        elif request.user.is_superuser:
+            logger.warning(
+                "Staff grant: user %s gave org %s the %s plan without payment",
+                request.user.id, request.organisation.id, plan.slug,
+            )
+            sub = SubscriptionService.upgrade_plan(request.organisation, plan)
+        else:
+            return Response(
+                {"error": "Payment is required for this plan. Please subscribe from the Billing page."},
+                status=status.HTTP_402_PAYMENT_REQUIRED,
+            )
         return Response(SubscriptionSerializer(sub).data)
 
     @action(detail=False, methods=["post"])
@@ -528,6 +547,11 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
         if float(plan.price) == 0:
             sub = SubscriptionService.activate_free_plan(org)
             return Response(SubscriptionSerializer(sub).data, status=status.HTTP_200_OK)
+
+        # Plans that are not on sale (Enterprise) are arranged by staff, not
+        # self-served as a trial. Partner plans are offered from the app.
+        if not plan.is_public and not plan.slug.startswith("partner-"):
+            return Response({"error": "A free trial is not available for this plan."}, status=400)
 
         try:
             sub = SubscriptionService.start_trial_for_plan(org, plan)
