@@ -5,9 +5,13 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
 
+import android.webkit.WebView;
+
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -18,6 +22,8 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         blockScreenCapture();
         keepClearOfSystemBars();
+        paintSystemBars();
+        handleBackButton();
     }
 
     /** No screenshots, screen recording or app-switcher preview. Left off only in debug builds. */
@@ -36,6 +42,32 @@ public class MainActivity extends BridgeActivity {
                     | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return WindowInsetsCompat.CONSUMED;
+        });
+    }
+
+    /** Paint behind the system bars in the page colour and use dark icons, so the status bar is not a grey strip. */
+    private void paintSystemBars() {
+        getWindow().getDecorView().setBackgroundColor(0xFFF7F7FA);
+        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(true);
+        controller.setAppearanceLightNavigationBars(true);
+    }
+
+    /**
+     * The phone back button asks the page first. The page goes back one screen and answers true,
+     * or answers false from the Home tab and the app closes.
+     */
+    private void handleBackButton() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView web = getBridge().getWebView();
+                web.evaluateJavascript("window.__phoneBack ? window.__phoneBack() : false", (answer) -> {
+                    if (!"true".equals(answer)) {
+                        finish();
+                    }
+                });
+            }
         });
     }
 }
