@@ -12,4 +12,4 @@ Editing this file before a release is the difference between a user seeing
 
 ---
 
-Paying to subscribe to a plan now works from the checkout screen. This update also includes tax and payroll accuracy fixes.
+Closing the payment window no longer blocks you from trying again, and checkout opens faster. A paid plan can now only be activated by paying for it.
