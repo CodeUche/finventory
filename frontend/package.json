@@ -15,6 +15,7 @@
     "build:staging": "tsc && vite build --mode staging",
     "build:staging-desktop": "tsc && vite build --mode staging-desktop",
     "build:android": "tsc && vite build --mode android",
+    "build:phone": "tsc && vite build --config vite.mobile.config.ts",
     "prebuild:android": "npm run version:sync",
     "preview": "vite preview",
     "test": "vitest run",

@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/mobile", "src/types", "src/lib/decimalMoney.ts", "src/vite-env.d.ts"]
+}

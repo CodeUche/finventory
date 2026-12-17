@@ -11,3 +11,4 @@ playwright-report/
 # directory, so the exception has to be repeated here.
 !.env.staging
 !.env.staging-desktop
+dist-mobile/
