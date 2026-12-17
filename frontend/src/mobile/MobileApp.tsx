@@ -15,6 +15,8 @@ import { InvoiceView, SalesList } from './screens/Sales'
 import { ProductView, StockList } from './screens/Stock'
 import { CustomerList, CustomerView } from './screens/Customers'
 import More from './screens/More'
+import NewSale from './screens/NewSale'
+import { AddCustomer, AddExpense, AddProduct } from './screens/Forms'
 
 const TABS: [Tab, string, typeof House][] = [
   ['home', 'Home', House],
@@ -33,6 +35,10 @@ function screenFor(route: Route): ReactNode {
     case 'customers': return <CustomerList />
     case 'customer': return <CustomerView id={route.id} />
     case 'more': return <More />
+    case 'new-sale': return <NewSale />
+    case 'add-customer': return <AddCustomer />
+    case 'add-product': return <AddProduct />
+    case 'add-expense': return <AddExpense />
     default: return <Home />
   }
 }

@@ -1,0 +1,49 @@
+/**
+ * What a sale comes to, worked out in whole kobo with BigInt (no floating point), line by line and
+ * rounded half up like the server (see lib/saleMath.ts for the web version of the same rules).
+ * The server works out the real figures when the sale is saved; this is what the cashier is shown
+ * and the amount taken as paid.
+ */
+const ZERO = BigInt(0)
+const TWO = BigInt(2)
+const TEN = BigInt(10)
+
+/** "12.5" -> units of 1/10^places. Anything that is not a plain number becomes 0. */
+export function scaled(value: string | number | null | undefined, places: number): bigint {
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(String(value ?? '').replace(/,/g, '').trim())
+  if (!m || (m[1] === '' && !m[2])) return ZERO
+  const frac = ((m[2] ?? '') + '0'.repeat(places)).slice(0, places)
+  return BigInt(m[1] || '0') * TEN ** BigInt(places) + BigInt(frac || '0')
+}
+
+function ratio(numer: bigint, denom: bigint): bigint {
+  return (TWO * numer + denom) / (TWO * denom)
+}
+
+export interface Line {
+  /** Quantity as typed, up to 2 decimal places. */
+  quantity: string
+  /** Unit price as the server sent it. */
+  unitPrice: string
+  /** VAT percent, "0" when none. */
+  vatRate: string
+  inclusive: boolean
+}
+
+/** Kobo for one line: price x quantity, then VAT on top unless the price already holds it. */
+export function lineKobo(l: Line): bigint {
+  const after = ratio(scaled(l.quantity, 2) * scaled(l.unitPrice, 4), TEN ** BigInt(4))
+  const rate = scaled(l.vatRate, 2)
+  if (rate === ZERO || l.inclusive) return after
+  return after + ratio(after * rate, BigInt(10000))
+}
+
+export function totalKobo(lines: Line[]): bigint {
+  return lines.reduce((sum, l) => sum + lineKobo(l), ZERO)
+}
+
+/** 215050n -> "2150.50" */
+export function koboText(kobo: bigint): string {
+  const whole = kobo / BigInt(100)
+  return `${whole}.${(kobo % BigInt(100)).toString().padStart(2, '0')}`
+}
