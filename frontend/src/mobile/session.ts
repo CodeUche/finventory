@@ -10,7 +10,11 @@
 import { useSyncExternalStore } from 'react'
 import type { Organisation, User } from '@/types'
 
-const BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '')
+// Only a full web address or a path starting with one slash is accepted; anything else
+// (for example a shell that rewrote "/api/v1" into a file path) falls back to the same-site path.
+const configured = import.meta.env.VITE_API_BASE_URL ?? ''
+const BASE = (/^https:\/\//.test(configured) || /^http:\/\//.test(configured) || /^\/(?!\/)/.test(configured)
+  ? configured : '/api/v1').replace(/\/+$/, '')
 
 /** What the screens may know about the signed-in person. */
 export interface SessionView {
@@ -21,6 +25,8 @@ export interface SessionView {
 
 let passes: { access: string; refresh: string } | null = null
 let view: SessionView | null = null
+/** The business every request is for. Sent as X-Organisation-ID, never as a query value. */
+let orgId: string | null = null
 /** Goes up on every sign-in and wipe, so a late answer can never revive an old session. */
 let generation = 0
 
@@ -93,7 +99,7 @@ async function send(path: string, opts: RequestOptions, anonymous = false): Prom
   if (opts.body) headers['Content-Type'] = 'application/json'
   if (!anonymous && passes) {
     headers.Authorization = `Bearer ${passes.access}`
-    if (view?.org) headers['X-Organisation-ID'] = view.org.id
+    if (orgId) headers['X-Organisation-ID'] = orgId
   }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
   const ctrl = new AbortController()
@@ -115,7 +121,14 @@ async function send(path: string, opts: RequestOptions, anonymous = false): Prom
 }
 
 async function answer<T>(res: Response): Promise<T> {
-  const body: unknown = await res.json().catch(() => null)
+  let text: string
+  try {
+    text = await res.text()
+  } catch {
+    throw new ApiError('No connection. Check your internet and try again.', 0)
+  }
+  let body: unknown = null
+  try { body = JSON.parse(text) } catch { body = null }
   if (!res.ok) throw readError(res.status, body)
   return body as T
 }
@@ -138,11 +151,21 @@ function renew(): Promise<boolean> {
   return renewing
 }
 
-export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+async function attempt<T>(path: string, opts: RequestOptions): Promise<T> {
   const mine = generation
   let res = await send(path, opts)
   if (res.status === 401 && mine === generation && (await renew())) res = await send(path, opts)
   return answer<T>(res)
+}
+
+export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  try {
+    return await attempt<T>(path, opts)
+  } catch (e) {
+    // A read can safely be asked again once if the connection dropped. A save is never repeated here.
+    if (e instanceof ApiError && e.status === 0 && (opts.method ?? 'GET') === 'GET') return attempt<T>(path, opts)
+    throw e
+  }
 }
 
 export interface Page<T> {
@@ -152,8 +175,10 @@ export interface Page<T> {
 
 /** Some list endpoints are paged and some are plain arrays. */
 export async function list<T>(path: string, params?: RequestOptions['params']): Promise<Page<T>> {
-  const data = await request<Page<T> | T[]>(path, { params })
-  return Array.isArray(data) ? { count: data.length, results: data } : data
+  const data = await request<Page<T> | T[] | null>(path, { params })
+  if (Array.isArray(data)) return { count: data.length, results: data }
+  if (!data || !Array.isArray(data.results)) throw new ApiError('The answer from the server was not readable. Please try again.', 0)
+  return data
 }
 
 // ── Sign in ─────────────────────────────────────────────────────────────────
@@ -182,16 +207,17 @@ async function open(data: LoginAnswer): Promise<void> {
   if (!access || !refresh) throw new ApiError('Sign in did not work. Please try again.', 0)
   generation += 1
   passes = { access, refresh }
-  let orgs = data.organisations ?? []
-  if (!orgs.length) {
-    try {
-      orgs = (await list<Organisation>('/tenancy/organisations/')).results
-    } catch (e) {
-      wipe()
-      throw e
-    }
+  // The sign-in answer can carry only the business id, so the full record is read before the app opens.
+  const first = data.organisations?.[0] ?? null
+  try {
+    orgId = first?.id ?? null
+    const full = (await list<Organisation>('/tenancy/organisations/')).results
+    const mine = full.find((o) => !first || o.id === first.id) ?? full[0] ?? first
+    publish({ user: data.user, org: mine, locked: false })
+  } catch (e) {
+    wipe()
+    throw e
   }
-  publish({ user: data.user, org: orgs[0] ?? null, locked: false })
 }
 
 /** 'code' means the account has 2-step and verifyCode() must follow. */
@@ -222,6 +248,7 @@ export function cancelCode(): void {
 function wipe(): void {
   generation += 1
   passes = null
+  orgId = null
   pendingCode = ''
   window.history.replaceState(null, '')
   publish(null)

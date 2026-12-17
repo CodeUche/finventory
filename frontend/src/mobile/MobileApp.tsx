@@ -8,7 +8,7 @@ import { DotsThreeOutline } from '@phosphor-icons/react/dist/csr/DotsThreeOutlin
 import { signOut, unlock, useSession } from './session'
 import { useAutoLock } from './guard'
 import { replace, useRoute, type Route, type Tab } from './nav'
-import { Toaster } from './ui'
+import { Guard, Toaster } from './ui'
 import SignIn from './screens/SignIn'
 import Home from './screens/Home'
 import { InvoiceView, SalesList } from './screens/Sales'
@@ -97,7 +97,7 @@ export default function MobileApp() {
   }
   return (
     <div className="app">
-      {body}
+      <Guard>{body}</Guard>
       <Toaster />
       {away && <div className="cover">AUDITY</div>}
     </div>

@@ -1,5 +1,5 @@
 /** Shared screen pieces. */
-import { useCallback, useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { ArrowLeft } from '@phosphor-icons/react/dist/csr/ArrowLeft'
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
 import { ApiError } from './session'
@@ -118,4 +118,22 @@ export function Toaster() {
     return () => clearTimeout(t)
   }, [msg])
   return msg ? <div className="toast" role="status">{msg}</div> : null
+}
+
+/** A screen that fails to draw shows this instead of a blank page. */
+export class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="auth">
+        <div className="card stack">
+          <h1>Something went wrong</h1>
+          <p>This screen could not be shown.</p>
+          <button className="btn primary" onClick={() => { this.setState({ failed: false }) }}>Try again</button>
+        </div>
+      </div>
+    )
+  }
 }
