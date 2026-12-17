@@ -2069,7 +2069,8 @@ class PartnerViewSet(viewsets.ViewSet):
         """
         from decimal import Decimal, InvalidOperation
         from django.db import transaction as _tx
-        from apps.subscriptions.models import Subscription
+        import uuid
+        from apps.subscriptions.models import PaymentHistory, Subscription
         from apps.subscriptions.services import SubscriptionService
         from .commission_service import CommissionService
         from .models import PartnerClientLink
@@ -2143,6 +2144,20 @@ class PartnerViewSet(viewsets.ViewSet):
                 # Path A — fully covered: activate subscription directly
                 if remainder == 0:
                     SubscriptionService.upgrade_plan(target_org, sub.plan)
+                    # Record that the credit paid for this period (amount 0: no
+                    # money moved), so it is not taken off a later checkout.
+                    with bound_to(target_org.id):
+                        PaymentHistory.objects.create(
+                            kind=PaymentHistory.Kind.SUBSCRIPTION,
+                            organisation=target_org,
+                            subscription=target_org.subscription,
+                            provider="commission_credit",
+                            provider_payment_id=f"CREDIT-PAID-{uuid.uuid4().hex[:16].upper()}",
+                            expected_amount=apply_amount,
+                            amount=Decimal("0"),
+                            status=PaymentHistory.Status.SUCCEEDED,
+                            description="Paid with commission credit",
+                        )
                     path = "A"
                 else:
                     path = "B"

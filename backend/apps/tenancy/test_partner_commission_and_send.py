@@ -93,6 +93,15 @@ class CommissionApplyRepeatAndCap(Base):
         self.assertEqual(res.status_code, 200, getattr(res, "data", None))
         self.assertEqual(res.data["path"], "A")
         self.assertEqual(self.spent(), Decimal("22500.00"))
+        # The credit is recorded as having paid for this period, so a later
+        # checkout is not discounted by it a second time.
+        from apps.subscriptions.models import PaymentHistory
+        from apps.core.tenant_context import bound_to
+        with bound_to(self.a.id):
+            row = PaymentHistory.objects.get(subscription_id=self.a.subscription_id, provider="commission_credit")
+        self.assertEqual(row.status, "succeeded")
+        self.assertEqual(row.amount, Decimal("0"))
+        self.assertEqual(row.expected_amount, Decimal("22500.00"))
 
     def test_asking_again_does_not_renew_for_free(self):
         self.assertEqual(self.apply("22500.00").status_code, 200)

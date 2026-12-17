@@ -99,8 +99,13 @@ def _checkout_data(payment: PaymentHistory, user_email: str) -> dict:
 def _unused_credit(sub: Subscription) -> Decimal:
     """
     Partner commission credit already deducted from the ledger for this
-    subscription but not yet used by a payment or a credit-only renewal. The
-    next checkout must charge the price less this amount.
+    subscription but not yet used. The next checkout must charge the price
+    less this amount.
+
+    Used up only by a successful payment row created after the credit was
+    applied (a discounted checkout, or the row a credit-only renewal writes).
+    Moving to the free plan, a staff grant, or an older full-price checkout
+    paid from a forgotten tab do not use it.
     """
     from apps.tenancy.models import CommissionLedger  # local import avoids a cycle
 
@@ -108,8 +113,6 @@ def _unused_credit(sub: Subscription) -> Decimal:
         applied_to_sub=sub, event_type=CommissionLedger.EventType.CREDIT_APPLIED,
     ).order_by("-created_at").first()
     if entry is None:
-        return Decimal("0")
-    if sub.current_period_start and sub.current_period_start >= entry.created_at:
         return Decimal("0")
     if PaymentHistory.objects.filter(
         subscription=sub, created_at__gte=entry.created_at,
@@ -344,9 +347,9 @@ class PaymentEngine:
         """
         Call INSIDE the caller's transaction.atomic(), after the target row is
         locked. `target` filters PaymentHistory to this purchase. Returns None
-        (nothing in flight), ("reuse", checkout_dict) or
-        ("stale", (payment, same_item)). May raise PaymentInProgress or
-        PaymentNeedsSupport.
+        (nothing in flight), ("reuse", checkout_dict),
+        ("stale", (payment, same_item)) or ("held", payment) for money taken
+        and not yet resolved. May raise PaymentInProgress.
         """
         held = PaymentHistory.objects.filter(
             **target, status=PaymentHistory.Status.FAILED, description__startswith=_NEEDS_SUPPORT,
@@ -354,7 +357,7 @@ class PaymentEngine:
         if held is not None and not PaymentHistory.objects.filter(
             **target, status=PaymentHistory.Status.SUCCEEDED, created_at__gt=held.created_at,
         ).exists():
-            raise _support_error(held.provider_payment_id)
+            return ("held", held)
 
         payment = PaymentHistory.objects.select_for_update().filter(
             **target, status=PaymentHistory.Status.PENDING,
@@ -377,10 +380,13 @@ class PaymentEngine:
     @staticmethod
     def _paystack_state(reference: str) -> str:
         """
-        One of "success", "dead" (failed/reversed/never existed), "abandoned"
-        (checkout not completed, still open to pay), "live" (Paystack is
-        processing it) or "unknown" (could not tell). Network call: callers
-        must not hold a DB lock.
+        One of "success", "dead" (failed/never existed), "reversed" (money
+        sent back), "abandoned" (checkout not completed, still open to pay),
+        "live" (Paystack is processing it) or "unknown" (could not tell).
+        Network call: callers must not hold a DB lock.
+
+        "ongoing" counts as abandoned: Paystack reports it from the moment the
+        form opens and keeps doing so long after the customer closes it.
         """
         try:
             resp = requests.get(
@@ -405,11 +411,13 @@ class PaymentEngine:
         if not data.get("status"):
             return "unknown"
         ps_status = (data.get("data") or {}).get("status")
-        if ps_status in ("success", "abandoned"):
+        if ps_status in ("success", "abandoned", "reversed"):
             return ps_status
-        if ps_status in ("failed", "reversed"):
+        if ps_status == "ongoing":
+            return "abandoned"
+        if ps_status == "failed":
             return "dead"
-        if ps_status in ("ongoing", "pending", "processing", "queued"):
+        if ps_status in ("pending", "processing", "queued"):
             return "live"
         return "unknown"
 
@@ -455,7 +463,7 @@ class PaymentEngine:
 
         age = timezone.now() - payment.created_at
         has_checkout = bool(payment.checkout_access_code or payment.checkout_url)
-        if same_item and has_checkout and state != "dead" and age < _REUSE_LIMIT:
+        if same_item and has_checkout and state not in ("dead", "reversed") and age < _REUSE_LIMIT:
             return _checkout_data(payment, user_email)
 
         if state in ("live", "unknown") and age < _LIVE_MAX_AGE:
@@ -472,8 +480,8 @@ class PaymentEngine:
     def _run_guarded(reserve, user_email: str) -> dict:
         """
         `reserve()` runs one locked transaction and returns one of
-        ("reuse", checkout_dict), ("stale", (payment, same_item)) or
-        ("new", (payment, payload, amount_kobo)).
+        ("reuse", checkout_dict), ("stale", (payment, same_item)),
+        ("held", payment) or ("new", (payment, payload, amount_kobo)).
         """
         for _ in range(_MAX_STALE_PASSES):
             outcome, value = reserve()
@@ -482,6 +490,12 @@ class PaymentEngine:
             if outcome == "new":
                 payment, payload, amount_kobo = value
                 return PaymentEngine._call_initialize(payment, payload, user_email, amount_kobo)
+            if outcome == "held":
+                # Outside the lock: a refund since then frees the purchase.
+                if PaymentEngine._paystack_state(value.provider_payment_id) != "reversed":
+                    raise _support_error(value.provider_payment_id)
+                PaymentEngine._release_hold(value.pk)
+                continue
             checkout = PaymentEngine._settle_stale(*value, user_email)
             if checkout is not None:
                 return checkout
@@ -772,6 +786,15 @@ class PaymentEngine:
             )
 
     @staticmethod
+    def _release_hold(payment_pk) -> None:
+        """The money went back to the customer: stop refusing new charges."""
+        with transaction.atomic():
+            row = PaymentHistory.objects.select_for_update().get(pk=payment_pk)
+            if row.status == PaymentHistory.Status.FAILED:
+                row.description = row.description.removeprefix(_NEEDS_SUPPORT)
+                row.save(update_fields=["description"])
+
+    @staticmethod
     def _reject_paid(payment: PaymentHistory, reason: str) -> None:
         """Paystack took the money but we cannot grant it: record that on the
         row (so no second charge is offered), alert, and tell the user."""
@@ -836,6 +859,8 @@ class PaymentEngine:
             # FAILED by this exact line before this fix.
             if ps_status in ("failed", "reversed"):
                 PaymentEngine._mark_failed(payment)
+                if ps_status == "reversed":
+                    PaymentEngine._release_hold(payment.pk)
             raise ValueError("Payment was not successful. Please try again or contact support.")
 
         tx = data["data"]

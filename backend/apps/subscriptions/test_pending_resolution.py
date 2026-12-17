@@ -460,12 +460,89 @@ class SubscriptionPendingTests(PendingResolutionMixin, TestCase):
 
     @patch(POST)
     def test_credit_that_already_renewed_the_plan_is_not_discounted_again(self, mock_post):
-        from apps.subscriptions.services import SubscriptionService
-
+        """A credit-only renewal records a payment row (see commission/apply)."""
         self._spend_credit(self.plan.price)
-        SubscriptionService.upgrade_plan(self.org, self.plan)
+        PaymentHistory.objects.create(
+            kind=PaymentHistory.Kind.SUBSCRIPTION, organisation=self.org,
+            subscription=self.org.subscription, provider="commission_credit",
+            provider_payment_id="CREDIT-PAID-TEST", expected_amount=self.plan.price,
+            amount=Decimal("0"), status=PaymentHistory.Status.SUCCEEDED,
+            description="Paid with commission credit",
+        )
         mock_post.return_value = _init_ok()
         self.assertEqual(self._initiate()["amount_kobo"], int(self.plan.price * 100))
+
+    @patch(GET)
+    @patch(POST)
+    def test_ongoing_after_closing_does_not_block_another_plan(self, mock_post, mock_get):
+        """Paystack says "ongoing" for a form that was opened and closed."""
+        other_plan = Plan.objects.exclude(pk=self.plan.pk).exclude(price=0).filter(is_active=True).first()
+        for credit in (None, Decimal("500")):
+            PaymentHistory.objects.all().delete()
+            if credit:
+                self._spend_credit(credit)
+            mock_post.return_value = _init_ok(f"first{credit}")
+            first = self._initiate()
+            mock_get.return_value = _verify("ongoing")
+            self.assertEqual(self._initiate()["reference"], first["reference"])
+            mock_post.return_value = _init_ok(f"other{credit}")
+            second = PaymentEngine.initiate(self.org, self.kind, other_plan, EMAIL)
+            self.assertNotEqual(second["reference"], first["reference"])
+            expected = other_plan.price - (credit or 0)
+            self.assertEqual(second["amount_kobo"], int(expected * 100))
+
+    @patch(GET)
+    @patch(POST)
+    def test_credit_survives_abandoned_checkout_and_free_downgrade(self, mock_post, mock_get):
+        from apps.subscriptions.services import SubscriptionService
+
+        credit = Decimal("1000")
+        self._spend_credit(credit)
+        mock_post.return_value = _init_ok("one")
+        self._initiate()
+        SubscriptionService.activate_free_plan(self.org)
+        self.org.refresh_from_db()
+        PaymentHistory.objects.all().delete()
+        self.assertEqual(self._initiate()["amount_kobo"], int((self.plan.price - credit) * 100))
+
+    @patch(GET)
+    @patch(POST)
+    def test_old_full_price_tab_does_not_use_up_the_credit(self, mock_post, mock_get):
+        mock_post.return_value = _init_ok("full")
+        full = self._initiate()
+        self._spend_credit(Decimal("1000"))
+        mock_get.return_value = _verify("success", full["amount_kobo"], self.org.id, plan_id=self.plan.id)
+        PaymentEngine.activate(full["reference"])
+        mock_post.return_value = _init_ok("next")
+        self.assertEqual(self._initiate()["amount_kobo"], int((self.plan.price - 1000) * 100))
+
+    @patch(GET)
+    @patch(POST)
+    def test_hold_is_released_when_paystack_says_reversed(self, mock_post, mock_get):
+        mock_post.return_value = _init_ok("one")
+        first = self._initiate()
+        mock_get.return_value = self._underpaid()
+        with self.assertRaises(PaymentNeedsSupport):
+            PaymentEngine.activate(first["reference"])
+        with self.assertRaises(PaymentNeedsSupport):
+            self._initiate()
+        mock_get.return_value = _verify("reversed")
+        mock_post.return_value = _init_ok("two")
+        self.assertNotEqual(self._initiate()["reference"], first["reference"])
+
+    @patch(GET)
+    @patch(POST)
+    def test_hold_is_released_when_a_reverify_sees_reversed(self, mock_post, mock_get):
+        mock_post.return_value = _init_ok("one")
+        first = self._initiate()
+        mock_get.return_value = self._underpaid()
+        with self.assertRaises(PaymentNeedsSupport):
+            PaymentEngine.activate(first["reference"])
+        mock_get.return_value = _verify("reversed")
+        with self.assertRaises(ValueError):
+            PaymentEngine.activate(first["reference"])
+        row = PaymentHistory.objects.get(provider_payment_id=first["reference"])
+        self.assertEqual(row.description, f"Pending payment for {self.plan.name} plan")
 
 
 class IntegrationPendingTests(PendingResolutionMixin, TestCase):
