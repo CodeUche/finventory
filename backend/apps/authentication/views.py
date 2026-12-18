@@ -1137,11 +1137,14 @@ class MFAVerifyView(APIView):
             cache.delete(attempts_key)
             from apps.core.models import AuditLog as _AL
             _audit_session_event(user, request, _AL.LOGIN)
-            return Response({
+            payload = {
                 "user": UserProfileSerializer(user).data,
                 "tokens": _issue_tokens(user),
                 "organisations": _get_user_organisations(user),
-            })
+            }
+            if user.is_sub_account:
+                payload["membership"] = _staff_membership_payload(user)
+            return Response(payload)
 
         # Try backup codes — locked transaction prevents two simultaneous requests
         # from consuming the same code (race condition / replay).
@@ -1156,13 +1159,16 @@ class MFAVerifyView(APIView):
                     user.save(update_fields=["mfa_backup_codes"])
                     cache.delete(attempts_key)
                     logger.info("MFA backup code used for: %s (%d remaining)", user.email, len(backup_codes))
-                    return Response({
+                    payload = {
                         "user": UserProfileSerializer(user).data,
                         "tokens": _issue_tokens(user),
                         "organisations": _get_user_organisations(user),
                         "backup_code_used": True,
                         "backup_codes_remaining": len(backup_codes),
-                    })
+                    }
+                    if user.is_sub_account:
+                        payload["membership"] = _staff_membership_payload(user)
+                    return Response(payload)
 
         cache.set(attempts_key, cache.get(attempts_key, 0) + 1, timeout=MFA_CHALLENGE_MAX_AGE)
         return Response(
@@ -1650,6 +1656,24 @@ class PasswordResetConfirmView(APIView):
         return Response({"message": "Password reset successfully. You can now log in."})
 
 
+def _staff_membership_payload(user):
+    """Role and module permissions for a staff (sub-account) sign-in response."""
+    from apps.tenancy.models import Membership, ModulePermission as _MP
+    membership = (
+        Membership.objects.filter(user=user, is_active=True)
+        .order_by("-created_at")
+        .first()
+    )
+    if membership is None:
+        return None
+    return {
+        "role": membership.role,
+        "module_permissions": list(
+            _MP.objects.filter(membership=membership).values("module", "access_level")
+        ),
+    }
+
+
 class SubAccountLoginView(APIView):
     """
     POST /api/v1/auth/staff-login/
@@ -1765,6 +1789,14 @@ class SubAccountLoginView(APIView):
         except Exception:
             pass  # No subscription record = unrestricted (free/legacy)
 
+        # 2-step sign-in: a staff member who turned it on must also give the
+        # code. Same short-lived challenge the owner login uses; tokens are
+        # only issued by /auth/mfa/verify/ once the code is right.
+        if user.mfa_enabled:
+            mfa_token = TimestampSigner(salt=MFA_CHALLENGE_SALT).sign(str(user.pk))
+            logger.info("MFA challenge issued for staff account: %s", email)
+            return Response({"mfa_required": True, "mfa_token": mfa_token})
+
         tokens = _issue_tokens(user)
         logger.info("Staff account authenticated: %s from %s", email, ip)
 
@@ -1785,20 +1817,10 @@ class SubAccountLoginView(APIView):
         # Include membership + module permissions so the frontend can set role
         # atomically at login — eliminates the memberRole=null loading window
         # that caused "Failed to load X" errors and optimistic sidebar display.
-        membership = memberships.first()
-        from apps.tenancy.models import ModulePermission as _MP
-        module_perms = list(
-            _MP.objects.filter(membership=membership)
-            .values("module", "access_level")
-        )
-
         return Response({
             "access": tokens["access"],
             "refresh": tokens["refresh"],
             "user": UserProfileSerializer(user).data,
             "organisations": _get_user_organisations(user),
-            "membership": {
-                "role": membership.role,
-                "module_permissions": module_perms,
-            },
+            "membership": _staff_membership_payload(user),
         })

@@ -182,6 +182,94 @@ _LOCMEM_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMe
 
 
 @override_settings(CACHES=_LOCMEM_CACHE)
+class StaffLoginTwoStepTests(TestCase):
+    """A staff member who turned on 2-step must not get tokens from the password alone."""
+
+    def setUp(self):
+        import pyotp
+
+        cache.clear()
+        self.client = APIClient()
+        self.url = reverse("auth-staff-login")
+        self.mfa_url = reverse("auth-mfa-verify")
+        owner = User.objects.create_user(
+            email="owner-2s@example.com", password="ValidPass123!", is_verified=True,
+        )
+        self.org = OrganisationService.create_organisation(
+            name="Staff 2step Org", owner=owner,
+            extra={"currency": "NGN", "country": "NG"},
+        )
+        self.secret = pyotp.random_base32()
+        self.staff = User.objects.create_user(
+            email=f"amaka@{self.org.slug}",
+            password="ValidPass123!",
+            is_verified=True,
+            is_sub_account=True,
+        )
+        Membership.objects.create(
+            user=self.staff, organisation=self.org, role="staff", is_active=True,
+        )
+
+    def _post(self, password="ValidPass123!"):
+        return self.client.post(self.url, {
+            "username": "amaka", "org_slug": self.org.slug, "password": password,
+        })
+
+    def _turn_on_2step(self):
+        self.staff.mfa_enabled = True
+        self.staff.mfa_secret = self.secret
+        self.staff.save(update_fields=["mfa_enabled", "mfa_secret"])
+
+    def test_without_2step_signs_in_as_before(self):
+        res = self._post()
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn("access", res.data)
+        self.assertEqual(res.data["membership"]["role"], "staff")
+
+    def test_with_2step_password_alone_gets_no_tokens(self):
+        self._turn_on_2step()
+        res = self._post()
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data.get("mfa_required"))
+        self.assertIn("mfa_token", res.data)
+        self.assertNotIn("access", res.data)
+        self.assertNotIn("refresh", res.data)
+        self.assertNotIn("tokens", res.data)
+
+    def test_wrong_password_still_denied_with_2step_on(self):
+        self._turn_on_2step()
+        res = self._post(password="WrongPass123!")
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn("mfa_token", res.data)
+
+    def test_correct_code_finishes_sign_in_with_role(self):
+        import pyotp
+        self._turn_on_2step()
+        mfa_token = self._post().data["mfa_token"]
+        res = self.client.post(self.mfa_url, {
+            "mfa_token": mfa_token, "code": pyotp.TOTP(self.secret).now(),
+        })
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn("access", res.data["tokens"])
+        self.assertEqual(res.data["membership"]["role"], "staff")
+        self.assertIn("module_permissions", res.data["membership"])
+
+    def test_wrong_code_gives_no_tokens(self):
+        self._turn_on_2step()
+        mfa_token = self._post().data["mfa_token"]
+        res = self.client.post(self.mfa_url, {"mfa_token": mfa_token, "code": "000000"})
+        self.assertEqual(res.status_code, 400)
+        self.assertNotIn("tokens", res.data)
+
+    def test_deactivated_staff_gets_no_challenge(self):
+        self._turn_on_2step()
+        Membership.objects.filter(user=self.staff).update(is_active=False)
+        res = self._post()
+        self.assertEqual(res.status_code, 403)
+        self.assertNotIn("mfa_token", res.data)
+
+
+@override_settings(CACHES=_LOCMEM_CACHE)
 class MFAVerifyAttemptCapTests(TestCase):
     """2-step codes must be capped per account, not only per IP.
 

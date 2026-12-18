@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, Loader2, Users, KeyRound } from 'lucide-react'
+import { Eye, EyeOff, Loader2, Users, KeyRound, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, authApi, bypassNextGets } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
@@ -23,6 +23,11 @@ export default function SubAccountLoginPage() {
   const [form, setForm] = useState({ username: '', org_slug: '', password: '' })
   const [showPw, setShowPw] = useState(false)
   const [loading, setLoading] = useState(false)
+
+  // 2-step sign-in state
+  const [mfaToken, setMfaToken] = useState<string | null>(null)
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaLoading, setMfaLoading] = useState(false)
 
   // Forced password change state
   const [showForceChange, setShowForceChange] = useState(false)
@@ -62,12 +67,9 @@ export default function SubAccountLoginPage() {
     }
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoading(true)
-    try {
-      const { data } = await authApi.staffLogin(form.username.trim().toLowerCase(), form.org_slug.trim().toLowerCase(), form.password)
-
+  // Everything that happens once the server has handed over tokens, whether
+  // straight after the password or after the 2-step code.
+  const completeSignIn = (data: any) => {
       // Guard: if tokens are missing (should never happen after auth-URL exclusion fix,
       // but defence-in-depth catches any future regression before it reaches setAuth).
       if (!data?.access || !data?.refresh || typeof data.access !== 'string' || !data.access.includes('.')) {
@@ -97,7 +99,9 @@ export default function SubAccountLoginPage() {
       }
       toast.success('Welcome back!')
       navigate('/dashboard')
-    } catch (err: any) {
+  }
+
+  const showSignInError = (err: any) => {
       if (!err.response) {
         toast.error('Cannot connect to server.')
       } else {
@@ -114,9 +118,95 @@ export default function SubAccountLoginPage() {
           toast.error(errMsg || 'Invalid username, workspace, or password.')
         }
       }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoading(true)
+    try {
+      const { data } = await authApi.staffLogin(form.username.trim().toLowerCase(), form.org_slug.trim().toLowerCase(), form.password)
+      // The person turned on 2-step: ask for the code before anything is saved.
+      if (data?.mfa_required) {
+        setMfaToken(data.mfa_token)
+        return
+      }
+      completeSignIn(data)
+    } catch (err: any) {
+      showSignInError(err)
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!mfaToken) return
+    setMfaLoading(true)
+    try {
+      const { data } = await authApi.mfaVerify(mfaToken, mfaCode)
+      completeSignIn({
+        access: data.tokens?.access,
+        refresh: data.tokens?.refresh,
+        user: data.user,
+        organisations: data.organisations,
+        membership: data.membership,
+      })
+    } catch (err: any) {
+      const apiErr = err.response?.data?.error
+      const msg = typeof apiErr === 'string'
+        ? apiErr
+        : (apiErr?.message ?? 'Invalid or expired code. Please try again.')
+      toast.error(msg)
+    } finally {
+      setMfaLoading(false)
+    }
+  }
+
+  // 2-step code screen
+  if (mfaToken) {
+    return (
+      <AuthShell>
+        <div className="au-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 22 }}>
+            <div className="au-badge"><ShieldCheck size={22} /></div>
+            <div>
+              <h2 className="au-title" style={{ fontSize: 22 }}>Two-factor authentication</h2>
+              <p className="au-sub" style={{ margin: '4px 0 0' }}>Enter the code from your authenticator app.</p>
+            </div>
+          </div>
+          <form onSubmit={handleMfaSubmit}>
+            <div className="au-field">
+              <label>6-digit code</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9a-fA-F]*"
+                maxLength={10}
+                className="au-input"
+                style={{ textAlign: 'center', fontSize: 24, letterSpacing: '.3em', fontVariantNumeric: 'tabular-nums' }}
+                placeholder="000000"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\s/g, ''))}
+                autoFocus
+                required
+              />
+              <p className="au-sub" style={{ fontSize: 12.5, margin: '8px 0 0' }}>
+                Can't access your app? Enter one of your backup codes instead.
+              </p>
+            </div>
+            <button type="submit" disabled={mfaLoading || mfaCode.length < 6} className="au-btn" style={{ marginTop: 18 }}>
+              {mfaLoading ? <Loader2 size={18} className="animate-spin" /> : null}
+              {mfaLoading ? 'Verifying…' : 'Verify'}
+            </button>
+            <p className="au-foot">
+              <button type="button" className="au-link" onClick={() => { setMfaToken(null); setMfaCode('') }}>
+                ← Back to sign in
+              </button>
+            </p>
+          </form>
+        </div>
+      </AuthShell>
+    )
   }
 
   return (
