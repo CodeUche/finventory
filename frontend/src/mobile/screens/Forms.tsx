@@ -29,9 +29,10 @@ export function AddCustomer() {
     e.preventDefault()
     if (!name.trim()) return saver.setError('Type the customer name.')
     if (limit && !isAmount(limit)) return saver.setError('Credit limit must be a number, for example 50000.')
-    const done = await saver.run('Add a customer', async () => {
+    const done = await saver.run('Add a customer', async (idempotencyKey) => {
       await request<Customer>('/customers/', {
         method: 'POST',
+        idempotencyKey,
         body: { name: name.trim(), phone: phone.trim(), email: email.trim(), address: address.trim(), ...(limit ? { credit_limit: limit.trim() } : {}) },
       })
     })
@@ -61,6 +62,8 @@ export function AddProduct() {
   const [onHand, setOnHand] = useState('')
   const [warn, setWarn] = useState('')
   const [code, setCode] = useState('')
+  // Made once, so a retry sends the same body and the server can recognise it as the same save.
+  const [autoCode] = useState(newCode)
   const saver = useSaver()
 
   async function submit(e: FormEvent) {
@@ -70,11 +73,12 @@ export function AddProduct() {
     if (cost && !isAmount(cost)) return saver.setError('Cost price must be a number.')
     if (onHand && !isAmount(onHand)) return saver.setError('Stock on hand must be a number.')
     if (warn && !/^\d{1,6}$/.test(warn.trim())) return saver.setError('Warn me at must be a whole number.')
-    const done = await saver.run('Add a product', async () => {
+    const done = await saver.run('Add a product', async (idempotencyKey) => {
       const product = await request<PhoneProduct>('/inventory/products/', {
         method: 'POST',
+        idempotencyKey,
         body: {
-          name: name.trim(), sku: code.trim() || newCode(), selling_price: price.trim(), cost_price: (cost || '0').trim(),
+          name: name.trim(), sku: code.trim() || autoCode, selling_price: price.trim(), cost_price: (cost || '0').trim(),
           reorder_level: Number(warn || '0'), unit_of_measure: 'unit',
         },
       })
@@ -84,7 +88,10 @@ export function AddProduct() {
         if (!store) throw new Error('no store')
         try {
           await request(`/inventory/products/${product.id}/set-opening-balance/`, {
-            method: 'POST', body: { warehouse_id: store.id, quantity: onHand.trim(), unit_cost: (cost || '0').trim() },
+            method: 'POST',
+            // Its own key, so a retry can never set the opening stock twice.
+            idempotencyKey: `${idempotencyKey}-stock`,
+            body: { warehouse_id: store.id, quantity: onHand.trim(), unit_cost: (cost || '0').trim() },
           })
         } catch {
           toast('Product saved, but the stock could not be set. Set it from the web app.')
@@ -126,9 +133,10 @@ export function AddExpense() {
     if (!isAmount(amount) || Number(amount) <= 0) return saver.setError('Type the amount, for example 3500.')
     const label = newCategory.trim()
     if (!category && !label) return saver.setError('Pick what the money was spent on, or type a new name.')
-    const done = await saver.run('Add an expense', async () => {
+    const done = await saver.run('Add an expense', async (idempotencyKey) => {
       await request('/expenses/', {
         method: 'POST',
+        idempotencyKey,
         body: {
           amount: amount.trim(), expense_date: todayIso(), payment_method: method, description: note.trim(),
           ...(label ? { category_label: label } : { category }),
