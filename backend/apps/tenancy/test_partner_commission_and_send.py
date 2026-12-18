@@ -103,6 +103,25 @@ class CommissionApplyRepeatAndCap(Base):
         self.assertEqual(row.amount, Decimal("0"))
         self.assertEqual(row.expected_amount, Decimal("22500.00"))
 
+    def test_credit_renewal_of_an_annual_plan_grants_a_full_year(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        annual = Plan.objects.create(
+            name="Audit Annual Plan", slug="audit-annual-plan", price=Decimal("247500.00"),
+            interval=Plan.Interval.ANNUAL,
+        )
+        Subscription.objects.filter(id=self.a.subscription_id).update(
+            plan=annual, status="active", current_period_end=timezone.now() - timedelta(days=1),
+        )
+        res = self.apply("1000000.00")
+        self.assertEqual(res.status_code, 200, getattr(res, "data", None))
+        self.assertEqual(res.data["path"], "A")
+        # The whole annual price is taken, no more, and the year is granted.
+        self.assertEqual(self.spent(), Decimal("247500.00"))
+        self.assertLess(
+            abs(self.period_end() - (timezone.now() + timedelta(days=365))), timedelta(minutes=5),
+        )
+
     def test_asking_again_does_not_renew_for_free(self):
         self.assertEqual(self.apply("22500.00").status_code, 200)
         renewed_until = self.period_end()

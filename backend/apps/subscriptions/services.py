@@ -32,6 +32,31 @@ def _get_sub(organisation):
         return None
 
 
+def period_days(plan) -> int:
+    """Days a paid purchase of this plan grants: a full year for annual plans."""
+    return 365 if getattr(plan, "interval", None) == Plan.Interval.ANNUAL else 30
+
+
+def paid_period(sub, plan, now=None):
+    """Return (start, end) for a paid period of `plan`.
+
+    A renewal of the same plan while the current paid period is still running
+    stacks on top of the current end, so early renewals lose no days. Any other
+    case (plan change, trial, lapsed or no subscription) starts from now.
+    """
+    now = now or timezone.now()
+    days = timedelta(days=period_days(plan))
+    if (
+        sub is not None
+        and sub.plan_id == plan.id
+        and sub.status == Subscription.Status.ACTIVE
+        and sub.current_period_end
+        and sub.current_period_end > now
+    ):
+        return sub.current_period_end, sub.current_period_end + days
+    return now, now + days
+
+
 class SubscriptionService:
 
     @staticmethod
@@ -56,10 +81,11 @@ class SubscriptionService:
         sub = _get_sub(organisation)
         if not sub:
             return SubscriptionService.create_trial(organisation, new_plan)
+        start, end = paid_period(sub, new_plan)
         sub.plan = new_plan
         sub.status = Subscription.Status.ACTIVE
-        sub.current_period_start = timezone.now()
-        sub.current_period_end = timezone.now() + timedelta(days=30)
+        sub.current_period_start = start
+        sub.current_period_end = end
         sub.save()
         logger.info("Org %s upgraded to plan %s", organisation.id, new_plan.name)
         return sub
@@ -327,21 +353,23 @@ class PaystackSubscriptionService:
         except Exception:
             sub = None
         if not sub:
+            start, end = paid_period(None, plan)
             sub = Subscription.objects.create(
                 plan=plan,
                 status=Subscription.Status.ACTIVE,
                 provider="paystack",
-                current_period_start=timezone.now(),
-                current_period_end=timezone.now() + timedelta(days=30),
+                current_period_start=start,
+                current_period_end=end,
             )
             organisation.subscription = sub
             organisation.save(update_fields=["subscription"])
         else:
+            start, end = paid_period(sub, plan)
             sub.plan = plan
             sub.status = Subscription.Status.ACTIVE
             sub.provider = "paystack"
-            sub.current_period_start = timezone.now()
-            sub.current_period_end = timezone.now() + timedelta(days=30)
+            sub.current_period_start = start
+            sub.current_period_end = end
             sub.save(update_fields=[
                 "plan", "status", "provider",
                 "current_period_start", "current_period_end", "updated_at",
