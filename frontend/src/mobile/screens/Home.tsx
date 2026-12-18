@@ -19,7 +19,7 @@ export default function Home() {
   const owed = useLoad('home-owed', () => request<ArAging>('/reports/ar-aging/'))
   const low = useLoad('home-low', () => list<StockItem>('/inventory/products/low-stock/'))
   const recent = useLoad('home-recent', () => list<PhoneInvoice>('/sales/invoices/', { page_size: 5, ordering: '-created_at' }))
-  const todayRow = sales.data?.find((r) => r.period === today)
+  const todayRow = Array.isArray(sales.data) ? sales.data.find((r) => r.period === today) : undefined
 
   return (
     <Screen title={session?.org?.name ?? 'Home'} sub={`Hello, ${session?.user.first_name || 'there'}`}>
