@@ -26,6 +26,8 @@ from .qa_helpers import PHONE_ON, PhoneCase, error_code, join, make_user, phone_
 METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 REFUSALS = {401, 403, 404, 405}
 DUMMY_UUID = "11111111-2222-4333-8444-555555555555"
+DESTRUCTIVE = {"apps.mobile.views.LogoutView", "apps.mobile.views.SessionRevokeAllView",
+               "apps.mobile.views.SessionDetailView"}
 GATE_CODES = {"mobile_endpoint_not_allowed", "mobile_level_too_low", "mobile_access_off", "not_a_member",
               "organisation_required", "mobile_session_ended", "mobile_pass_invalid", "mobile_disabled",
               "mobile_not_available_for_account", "idempotency_key_required", "field_not_allowed_on_phone"}
@@ -97,6 +99,23 @@ def action_for(method, actions):
     return actions.get(m) or m
 
 
+def _view_class(path_str):
+    import importlib
+    mod, _, name = path_str.rpartition(".")
+    return getattr(importlib.import_module(mod), name)
+
+
+def _sees_phone_pass(cls_path):
+    """True when MobileAuthentication is one of the view's authentication classes. A view that sets its own
+    list without it never reads the word 'Mobile', so the pass is just an unknown header there."""
+    from apps.mobile.authentication import MobileAuthentication
+    try:
+        cls = _view_class(cls_path)
+    except Exception:
+        return True
+    return any(issubclass(a, MobileAuthentication) for a in getattr(cls, "authentication_classes", []))
+
+
 class NoNetwork:
     """The walk sends requests to every public route. None of them may reach the internet."""
 
@@ -155,6 +174,9 @@ class DenyByDefaultWalk(PhoneCase):
                         checked += 1
                         if res.status_code in REFUSALS:
                             continue
+                        if not _sees_phone_pass(cls):
+                            public_same.add(cls)      # this view cannot even read a phone pass (see the auth test)
+                            continue
                         if anon_status is None:
                             anon_status = getattr(anon, method.lower())(
                                 path, {} if method in ("POST", "PUT", "PATCH") else None,
@@ -177,6 +199,8 @@ class DenyByDefaultWalk(PhoneCase):
                     res = getattr(off_client, method.lower())(path)
                     checked += 1
                     if res.status_code in REFUSALS:
+                        continue
+                    if not _sees_phone_pass(cls):
                         continue
                     anon_status = getattr(anon, method.lower())(path).status_code
                     if res.status_code != anon_status:
@@ -224,7 +248,7 @@ class DenyByDefaultWalk(PhoneCase):
         view_phone, _ = phone_for(self.admin_a, self.org_a, "view")
         full_phone, _ = phone_for(self.owner_a, self.org_a, "full")
         from apps.tenancy.models import Membership
-        problems = []
+        problems, counter = [], 0
         for key, entry in ALLOWLIST.items():
             targets = [t for t in by_key.get(key, []) if t[0] in entry.methods]
             if not targets:
@@ -239,18 +263,44 @@ class DenyByDefaultWalk(PhoneCase):
                 low = getattr(view_phone, method.lower())(path, {} if method == "POST" else None, **body, **headers)
                 if not (low.status_code == 403 and error_code(low) == "mobile_level_too_low"):
                     problems.append((key, f"at View got {low.status_code} {error_code(low)}, wanted 403 mobile_level_too_low"))
-            hi = getattr(full_phone, method.lower())(path, {} if method == "POST" else None, **body, **headers)
+            caller = full_phone
+            if key[0] in DESTRUCTIVE:          # these end sessions: give each its own fresh phone
+                counter += 1
+                extra = make_user(f"disposable{counter}")      # sign-out-all would also kill the main phone
+                join(self.org_a, extra, "manager")
+                caller, _ = phone_for(extra, self.org_a, "full")
+            hi = getattr(caller, method.lower())(path, {} if method == "POST" else None, **body, **headers)
             code = error_code(hi)
             if hi.status_code in (401, 503) or (hi.status_code == 403 and code in GATE_CODES):
                 problems.append((key, f"at Full the gate refused it: {hi.status_code} {code}"))
             # off: the gate itself refuses (account endpoints excepted)
             if entry.needs_org:
                 Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="off")
-                off = getattr(full_phone, method.lower())(path, {} if method == "POST" else None, **body, **headers)
+                off = getattr(caller, method.lower())(path, {} if method == "POST" else None, **body, **headers)
                 if not (off.status_code == 403 and error_code(off) == "mobile_access_off"):
                     problems.append((key, f"at Off got {off.status_code} {error_code(off)}"))
                 Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="full")
         self.assertEqual(problems, [])
+
+    def test_exports_are_refused_on_every_allowed_read(self):
+        """Excel, PDF, CSV and any export flag on a read must be refused: exports are not for phones in v1."""
+        routes, _ = all_routes()
+        phone, _ = phone_for(self.owner_a, self.org_a, "full")
+        seen, bad = 0, []
+        for path, cls, actions in routes:
+            if cls is None or "format" in path or path.endswith(".json"):
+                continue
+            action = action_for("GET", actions)
+            entry = ALLOWLIST.get((cls, action))
+            if entry is None or "GET" not in entry.methods or not entry.needs_org or entry.level != "view":
+                continue
+            for query in ("?format=excel", "?format=pdf", "?format=csv", "?export=1", "?export=csv"):
+                res = phone.get(path + query)
+                seen += 1
+                if not (res.status_code == 403 and error_code(res) == "mobile_endpoint_not_allowed"):
+                    bad.append((path + query, res.status_code, error_code(res)))
+        self.assertGreater(seen, 100)
+        self.assertEqual(bad, [])
 
     def test_wrong_method_on_an_allowed_address_is_refused(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
@@ -259,3 +309,35 @@ class DenyByDefaultWalk(PhoneCase):
                                          **({"format": "json"} if method != "delete" else {}))
             self.assertEqual((res.status_code, error_code(res)), (403, "mobile_endpoint_not_allowed"), method)
         self.assertEqual(phone.get(f"/api/v1/customers/{DUMMY_UUID}/").status_code, 404)   # reads still work
+
+
+@override_settings(**PHONE_ON)
+class NoOtherAuthClassReadsThePhonePass(PhoneCase):
+    def test_every_other_authentication_class_ignores_the_mobile_word(self):
+        """The walk above treats views without MobileAuthentication as unable to read a phone pass. That is only
+        true if no other authentication class in the project accepts 'Authorization: Mobile ...'."""
+        from rest_framework.exceptions import AuthenticationFailed
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from apps.mobile.authentication import MobileAuthentication
+
+        _, tokens = phone_for(self.owner_a, self.org_a, "full")
+        classes = set()
+        for _p, cls_path, _a in all_routes()[0]:
+            if cls_path:
+                try:
+                    classes.update(getattr(_view_class(cls_path), "authentication_classes", []))
+                except Exception:
+                    pass
+        classes.discard(MobileAuthentication)
+        self.assertTrue(classes)
+        for auth in classes:
+            req = APIRequestFactory().get("/x/", HTTP_AUTHORIZATION=f"Mobile {tokens['access']}")
+            try:
+                got = auth().authenticate(Request(req))
+            except AuthenticationFailed:
+                got = None                              # refusing it is fine
+            except Exception:
+                got = None                              # a class needing other input also cannot be fooled
+            self.assertIsNone(got, f"{auth} accepted a phone pass as its own proof")

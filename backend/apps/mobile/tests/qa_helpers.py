@@ -93,11 +93,10 @@ def refresh_call(refresh_secret):
 
 
 def turn_on_mfa(user, backup="qabackup01"):
-    from apps.authentication.views import _hash_code
     secret = pyotp.random_base32()
     user.mfa_enabled = True
     user.mfa_secret = secret
-    user.mfa_backup_codes = [_hash_code(backup)]
+    user.mfa_backup_codes = []
     user.save(update_fields=["mfa_enabled", "mfa_secret", "mfa_backup_codes"])
     return secret
 
@@ -127,3 +126,19 @@ class PhoneCase(TestCase):
 
 def _role_exists(role):
     return role in dict(Membership._meta.get_field("role").choices)
+
+
+def put_on_plan(org, slug):
+    """Put a business on the plan with this slug (making the plan row if the test database has none)."""
+    from apps.subscriptions.models import Plan, Subscription
+    plan, _ = Plan.objects.get_or_create(slug=slug, defaults={"name": f"QA {slug}", "price": 0})
+    org.refresh_from_db()
+    sub = org.subscription
+    if sub is None:
+        sub = Subscription.objects.create(plan=plan, status="active")
+        org.subscription = sub
+        org.save(update_fields=["subscription"])
+        return sub
+    sub.plan = plan
+    sub.save()
+    return sub
