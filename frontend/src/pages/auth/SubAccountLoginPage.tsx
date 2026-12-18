@@ -48,6 +48,16 @@ export default function SubAccountLoginPage() {
         form.org_slug.trim().toLowerCase(),
         newPassword,
       )
+      if (data?.mfa_required) {
+        // The password is changed. Signing in again needs a fresh 2-step code.
+        setShowForceChange(false)
+        setNewPassword('')
+        setConfirmPassword('')
+        setMfaCode('')
+        setMfaToken(data.mfa_token)
+        toast.success('Password updated. Enter a new code to finish signing in.')
+        return
+      }
       const orgs: any[] = data.organisations ?? []
       const firstOrg = orgs[0] ?? null
       initSession(data.user, { access: data.access, refresh: data.refresh }, firstOrg, orgs)
@@ -162,6 +172,50 @@ export default function SubAccountLoginPage() {
     }
   }
 
+  // Shown over both the sign-in form and the 2-step code screen.
+  const forceChangeModal = showForceChange ? (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'rgba(0,0,0,.7)', backdropFilter: 'blur(4px)' }}>
+          <div className="au-card" style={{ maxWidth: 420 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
+              <div className="au-badge" style={{ width: 40, height: 40, borderRadius: 11 }}><KeyRound size={20} /></div>
+              <div>
+                <h2 className="au-title" style={{ fontSize: 19 }}>Set your password</h2>
+                <p className="au-sub" style={{ fontSize: 12, margin: '3px 0 0' }}>Your administrator requires you to change your password before continuing.</p>
+              </div>
+            </div>
+            <div className="au-field">
+              <label>New password</label>
+              <input
+                type="password"
+                className="au-input"
+                placeholder="At least 10 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="au-field">
+              <label>Confirm password</label>
+              <input
+                type="password"
+                className="au-input"
+                placeholder="Repeat new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            <button
+              onClick={handleForcePasswordChange}
+              disabled={changingPw || !newPassword || !confirmPassword}
+              className="au-btn"
+              style={{ marginTop: 8 }}
+            >
+              {changingPw ? <Loader2 size={16} className="animate-spin" /> : 'Set password & continue'}
+            </button>
+          </div>
+        </div>
+  ) : null
+
   // 2-step code screen
   if (mfaToken) {
     return (
@@ -205,6 +259,7 @@ export default function SubAccountLoginPage() {
             </p>
           </form>
         </div>
+        {forceChangeModal}
       </AuthShell>
     )
   }
@@ -282,49 +337,7 @@ export default function SubAccountLoginPage() {
         </p>
       </div>
 
-      {/* Forced password change modal */}
-      {showForceChange && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'rgba(0,0,0,.7)', backdropFilter: 'blur(4px)' }}>
-          <div className="au-card" style={{ maxWidth: 420 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
-              <div className="au-badge" style={{ width: 40, height: 40, borderRadius: 11 }}><KeyRound size={20} /></div>
-              <div>
-                <h2 className="au-title" style={{ fontSize: 19 }}>Set your password</h2>
-                <p className="au-sub" style={{ fontSize: 12, margin: '3px 0 0' }}>Your administrator requires you to change your password before continuing.</p>
-              </div>
-            </div>
-            <div className="au-field">
-              <label>New password</label>
-              <input
-                type="password"
-                className="au-input"
-                placeholder="At least 10 characters"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="au-field">
-              <label>Confirm password</label>
-              <input
-                type="password"
-                className="au-input"
-                placeholder="Repeat new password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </div>
-            <button
-              onClick={handleForcePasswordChange}
-              disabled={changingPw || !newPassword || !confirmPassword}
-              className="au-btn"
-              style={{ marginTop: 8 }}
-            >
-              {changingPw ? <Loader2 size={16} className="animate-spin" /> : 'Set password & continue'}
-            </button>
-          </div>
-        </div>
-      )}
+      {forceChangeModal}
     </AuthShell>
   )
 }
