@@ -45,7 +45,7 @@ const RETURN_REASONS = [
   { value: 'other',           label: 'Other' },
 ]
 
-import { buildInvoicePDF, hexToRgb, stripStampBackground, type PdfPreview } from '@/lib/invoicePdf'
+import { blobToBase64, buildInvoicePDF, hexToRgb, stripStampBackground, type PdfPreview } from '@/lib/invoicePdf'
 interface ReturnLineItem { sale_item_id: string; quantity_returned: string; max_qty: number; already_returned: number; product_name: string; unit_price: string }
 
 // ── Delivery Note PDF builder ─────────────────────────────────────────────────
@@ -180,7 +180,8 @@ async function buildDeliveryNotePDF(
   // ── Footer (every page) ────────────────────────────────────────────────────
   addDocFooter(doc, { orgName, docTitle: 'DELIVERY NOTE', docRef: inv.invoice_number, BRAND, pdfFont })
 
-  return { url: URL.createObjectURL(doc.output('blob')), filename: `DeliveryNote-${inv.invoice_number}.pdf` }
+  const blob = doc.output('blob')
+  return { url: URL.createObjectURL(blob), blob, filename: `DeliveryNote-${inv.invoice_number}.pdf` }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -529,9 +530,11 @@ export default function SalesPage() {
 
   const saveToDevice = async () => {
     if (!pdfPreview) return
-    const res = await fetch(pdfPreview.url)
-    const blob = await res.blob()
-    await saveBlobFile(blob, pdfPreview.filename)
+    try {
+      await saveBlobFile(pdfPreview.blob, pdfPreview.filename)
+    } catch {
+      toast.error('Could not save the PDF to this device')
+    }
   }
 
   const shareViaWhatsApp = () => {
@@ -600,10 +603,10 @@ export default function SalesPage() {
       // Always generate the PDF as an attachment — use existing preview if available,
       // otherwise build it on-the-fly so the email always includes the PDF attachment.
       const inv = selected
-      const pdfUrl = pdfPreview?.url
+      let attachmentFailed = false
       try {
-        let blobUrl = pdfUrl
-        if (!blobUrl) {
+        let pdfBlob = pdfPreview?.blob
+        if (!pdfBlob) {
           const freshPreview = await buildInvoicePDF(
             inv,
             organisation?.name ?? 'Audity',
@@ -626,18 +629,18 @@ export default function SalesPage() {
             organisation?.invoice_template,
             stampDataUrl ?? organisation?.company_stamp,
           )
-          blobUrl = freshPreview.url
+          URL.revokeObjectURL(freshPreview.url)
+          pdfBlob = freshPreview.blob
         }
-        const resp = await fetch(blobUrl)
-        const buf = await resp.arrayBuffer()
-        const bytes = new Uint8Array(buf)
-        let binary = ''
-        bytes.forEach((b) => { binary += String.fromCharCode(b) })
-        pdf_base64 = btoa(binary)
-      } catch { /* send email without attachment if PDF generation fails */ }
+        pdf_base64 = await blobToBase64(pdfBlob)
+      } catch { attachmentFailed = true }
 
       await salesApi.sendEmail(selected.id, { to_email: emailTo || undefined, pdf_base64 })
-      toast.success('Invoice sent by email')
+      if (attachmentFailed) {
+        toast('Invoice sent by email, but the PDF could not be attached. Download the PDF and send it yourself.', { duration: 8000 })
+      } else {
+        toast.success('Invoice sent by email')
+      }
       setShowEmailModal(false)
     } catch (err: any) {
       const apiErr = err?.response?.data?.error

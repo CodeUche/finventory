@@ -4,7 +4,20 @@ import { formatDate } from '@/lib/utils'
 import { deliveryFigures, roundMoney } from '@/lib/saleMath'
 import { invoiceItemsToReceipt } from '@/lib/receipt'
 
-export interface PdfPreview { url: string; filename: string }
+/** `blob` is the PDF itself. Read it directly: the desktop app's security rules do not let the page
+ *  fetch() a blob: address, so never round-trip through `url` to get the bytes. */
+export interface PdfPreview { url: string; blob: Blob; filename: string }
+
+/** Base64 text of a Blob, for sending a PDF to the server inside JSON. */
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
 
 /** Split an invoice's goods VAT into the part added on top of the prices and the part already inside VAT-inclusive prices
  *  (same rule as the receipt). Delivery VAT has its own rows. */
@@ -352,6 +365,6 @@ export async function buildInvoicePDF(
   addDocFooter(doc, { orgName, docTitle: 'INVOICE', docRef: inv.invoice_number, BRAND, pdfFont })
 
   const blob = doc.output('blob')
-  return { url: URL.createObjectURL(blob), filename: `Invoice-${inv.invoice_number}.pdf` }
+  return { url: URL.createObjectURL(blob), blob, filename: `Invoice-${inv.invoice_number}.pdf` }
 }
 

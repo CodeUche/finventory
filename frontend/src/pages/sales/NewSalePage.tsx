@@ -24,7 +24,7 @@ import { useNotifications } from '@/contexts/NotificationsContext'
 import { useAuthStore } from '@/store/authStore'
 import { heldBasketsKey, slimCustomer, slimProduct } from '@/lib/localUserData'
 import { alertDialog, confirmDialog, promptDialog } from '@/lib/dialog'
-import { buildInvoicePDF } from '@/lib/invoicePdf'
+import { blobToBase64, buildInvoicePDF } from '@/lib/invoicePdf'
 import { saveBlobFile } from '@/lib/saveBlobFile'
 import type { Customer, Invoice, Product, TaxClass, TeamMember, Warehouse as WarehouseType } from '@/types'
 
@@ -641,8 +641,7 @@ export default function NewSalePage() {
     setExporting(true)
     try {
       const preview = await makePdf(await loadFull(created))
-      const blob = await (await fetch(preview.url)).blob()
-      await saveBlobFile(blob, preview.filename)
+      await saveBlobFile(preview.blob, preview.filename)
       URL.revokeObjectURL(preview.url)
     } catch { toast.error('Failed to generate PDF') }
     finally { setExporting(false) }
@@ -659,16 +658,18 @@ export default function NewSalePage() {
     setEmailing(true)
     try {
       let pdf_base64: string | undefined
+      let attachmentFailed = false
       try {
         const preview = await makePdf(await loadFull(created))
-        const bytes = new Uint8Array(await (await fetch(preview.url)).arrayBuffer())
-        let binary = ''
-        bytes.forEach((b) => { binary += String.fromCharCode(b) })
-        pdf_base64 = btoa(binary)
+        pdf_base64 = await blobToBase64(preview.blob)
         URL.revokeObjectURL(preview.url)
-      } catch { /* send without the attachment if the PDF cannot be made */ }
+      } catch { attachmentFailed = true }
       await salesApi.sendEmail(created.id, { to_email: to.trim() || undefined, pdf_base64 })
-      toast.success('Invoice sent by email')
+      if (attachmentFailed) {
+        toast('Invoice sent by email, but the PDF could not be attached. Use Export PDF and send it yourself.', { duration: 8000 })
+      } else {
+        toast.success('Invoice sent by email')
+      }
     } catch (err: unknown) {
       await alertDialog(errorMessage(err, 'Failed to send email'), { title: 'Email not sent' })
     } finally { setEmailing(false) }

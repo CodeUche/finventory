@@ -1,3 +1,4 @@
+import { blobToBase64 } from '@/lib/invoicePdf'
 import { useEffect, useRef, useState } from 'react'
 import { confirmDialog } from '@/lib/dialog'
 import { useDataRefresh } from '@/hooks/useDataRefresh'
@@ -17,7 +18,7 @@ import YearFilter, { yearToDateParams } from '@/components/YearFilter'
 import MonthFilter, { monthToDateParams, type ArchiveMonth } from '@/components/MonthFilter'
 import { FieldTooltip } from '@/components/FieldTooltip'
 
-interface PdfPreview { url: string; filename: string; quoteId: string }
+interface PdfPreview { url: string; blob: Blob; filename: string; quoteId: string }
 
 async function stripStampBackground(dataUrl: string): Promise<string> {
   return new Promise((resolve) => {
@@ -259,7 +260,8 @@ async function buildQuotePDF(
   // ── Footer (every page) ────────────────────────────────────────────────────
   addDocFooter(doc, { orgName, docTitle: 'QUOTATION', docRef: q.quote_number, BRAND, pdfFont })
 
-  return { url: URL.createObjectURL(doc.output('blob')), filename: `Quotation-${q.quote_number}.pdf`, quoteId: q.id }
+  const blob = doc.output('blob')
+  return { url: URL.createObjectURL(blob), blob, filename: `Quotation-${q.quote_number}.pdf`, quoteId: q.id }
 }
 
 type StatusFilter = 'all' | 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired' | 'converted'
@@ -514,9 +516,11 @@ export default function QuotesPage() {
 
   const saveToDevice = async () => {
     if (!pdfPreview) return
-    const res = await fetch(pdfPreview.url)
-    const blob = await res.blob()
-    await saveBlobFile(blob, pdfPreview.filename)
+    try {
+      await saveBlobFile(pdfPreview.blob, pdfPreview.filename)
+    } catch {
+      toast.error('Could not save the PDF to this device')
+    }
   }
 
   const shareViaWhatsApp = () => {
@@ -545,14 +549,7 @@ export default function QuotesPage() {
     setSendingEmail(true)
     try {
       // Build PDF and convert to base64 for attachment
-      const res = await fetch(pdfPreview.url)
-      const blob = await res.blob()
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader()
-        r.onloadend = () => resolve((r.result as string).split(',')[1])
-        r.onerror = reject
-        r.readAsDataURL(blob)
-      })
+      const base64 = await blobToBase64(pdfPreview.blob)
       await quoteApi.sendEmail(pdfPreview.quoteId, { to_email: emailTo.trim(), pdf_base64: base64 })
       toast.success(`Quotation sent to ${emailTo.trim()}`)
       setShowEmailModal(false)
