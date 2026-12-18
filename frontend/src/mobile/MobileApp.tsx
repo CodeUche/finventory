@@ -78,11 +78,11 @@ export default function MobileApp() {
     )
   }
   else if (session.user.has_partner_profile) {
-    body = <Blocked title="Not available for partner accounts" text="Partner and reseller accounts work on the web and desktop apps. The phone app is for business owners and their teams." />
+    body = <Blocked title="Not available for partner accounts" text="This phone app is for business owners and their teams. Partner and reseller accounts cannot use it." />
   } else if (session.user.must_change_password) {
-    body = <Blocked title="Set a new password first" text="Sign in to Audity on the web or desktop app, change your password there, then sign in here." />
+    body = <Blocked title="Set a new password first" text="This account must set a new password before it can be used here. Ask your Audity contact for help." />
   } else if (!session.org) {
-    body = <Blocked title="No business yet" text="This account has no business. Finish setting it up on the web or desktop app." />
+    body = <Blocked title="No business yet" text="This account has no business yet. Ask your Audity contact for help." />
   } else {
     const tab = TABS.find(([id]) => id === route.name)
     body = (

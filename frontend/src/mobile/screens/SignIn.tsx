@@ -73,7 +73,7 @@ export default function SignIn() {
           </button>
         )}
       </form>
-      <p className="cap" style={{ textAlign: 'center' }}>Test build. To reset a password or create an account, use Audity on the web.</p>
+      <p className="cap" style={{ textAlign: 'center' }}>Test build. Use the email and password you were given.</p>
     </div>
   )
 }

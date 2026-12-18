@@ -94,7 +94,7 @@ export function AddProduct() {
             body: { warehouse_id: store.id, quantity: onHand.trim(), unit_cost: (cost || '0').trim() },
           })
         } catch {
-          toast('Product saved, but the stock could not be set. Set it from the web app.')
+          toast('Product saved, but the stock could not be set. Set it from the product screen later.')
         }
       }
     })

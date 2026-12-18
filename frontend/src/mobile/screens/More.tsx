@@ -17,7 +17,7 @@ export default function More() {
         <KV label="Business" value={org?.name ?? ''} />
       </div>
       <div className="note">
-        Phone access levels (Off, View, Full) are not active yet. In this test build the phone lets you do what your account can already do on the web.
+        Phone access levels (Off, View, Full) are not active yet. In this test build the phone lets you do what your account is already allowed to do.
       </div>
       <button className="btn outline" onClick={lock}>Lock now</button>
       <p className="cap">Fingerprint and PIN are not built yet, so the lock does not check who you are. You sign in again each time you open the app.</p>

@@ -76,7 +76,7 @@ export default function NewSale() {
     if (entries.some((e) => scaled(e.quantity, 2) <= BigInt(0) || !/^\d{1,8}(\.\d{1,2})?$/.test(e.quantity))) {
       return saver.setError('Check the quantities. Each one must be more than zero.')
     }
-    if (!store) return saver.setError('No store found. Set one up on the web app first.')
+    if (!store) return saver.setError('No store found for this business. Ask your Audity contact for help.')
     if (method === 'credit' && !customer) return saver.setError('Pick a customer to sell on credit.')
     const due = new Date(Date.now() + 14 * 86_400_000)
     const dueText = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
