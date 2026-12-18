@@ -55,6 +55,9 @@ class SubscriptionSerializer(serializers.ModelSerializer):
 
 
 class PaymentHistorySerializer(serializers.ModelSerializer):
+    reference = serializers.CharField(source="provider_payment_id", read_only=True)
+
     class Meta:
         model = PaymentHistory
-        fields = ["id", "amount", "currency", "status", "description", "created_at"]
+        # `reference` lets the Billing page ask Paystack about an unfinished payment.
+        fields = ["id", "amount", "currency", "status", "description", "created_at", "reference"]

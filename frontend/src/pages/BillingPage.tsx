@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { subscriptionApi, orgApi, bypassNextGets, partnerApi, authApi } from '@/services/api'
 import { openExternal } from '@/lib/openExternal'
 import { loadPaystackScript, paymentConflictCode, preloadPaystackScript } from '@/lib/paystack'
+import { usePaymentCheck } from '@/hooks/usePaymentCheck'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 import { useAuthStore } from '@/store/authStore'
@@ -201,6 +202,35 @@ export default function BillingPage() {
     }
   }
 
+  // Same check the paywall Renew button uses: ask the server (and Paystack) about the payment.
+  const paymentCheck = usePaymentCheck(() => {
+    bypassNextGets()
+    setSubscriptionExpired(false)
+    window.dispatchEvent(new CustomEvent('audity:app-refresh'))
+    toast.success('Payment confirmed! Your subscription is now active.')
+    load()
+  })
+  const [refreshing, setRefreshing] = useState(false)
+
+  const handleRefreshStatus = async () => {
+    setRefreshing(true)
+    bypassNextGets()
+    try {
+      // The payment opened in this session, else the newest unfinished one on file.
+      const unfinished = payments.find((p) => p.status === 'pending' && p.reference)?.reference
+      let result = await paymentCheck.checkNow()
+      if (result === 'none' && unfinished) result = await paymentCheck.checkNow(unfinished)
+      if (result === 'pending') {
+        toast('Paystack has not confirmed this payment yet. If you have paid, wait a minute and try again.', { duration: 8000 })
+      } else if (result === 'error') {
+        toast.error('Could not check the payment. Check your connection and try again.')
+      }
+      if (result !== 'confirmed') await load()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
   const handleSubscribe = async (plan: Plan) => {
     if (plan.price === '0.00' || parseFloat(plan.price) === 0) return
     setSubscribing(plan.id)
@@ -218,7 +248,8 @@ export default function BillingPage() {
       // Open the hosted checkout page in the system browser instead.
       if (isTauri || plan.slug?.startsWith('partner-')) {
         await openExternal(authorization_url)
-        toast('Payment page opened in your browser. Return here and click "Refresh status" once done.', { duration: 8000 })
+        toast('Payment page opened in your browser. This page will update when it is paid, or click "Refresh status".', { duration: 8000 })
+        paymentCheck.watch(reference)
         return
       }
 
@@ -236,8 +267,11 @@ export default function BillingPage() {
         currency: 'NGN',
         onClose: () => {
           toast('Payment cancelled.', { icon: '🚫' })
+          // In case the window was closed after paying.
+          paymentCheck.watch(reference)
         },
         callback: (response) => {
+          paymentCheck.stop()
           handlePaymentSuccess(response.reference)
         },
       })
@@ -657,8 +691,8 @@ export default function BillingPage() {
         <div className="flex items-center gap-3">
           <RefreshCw size={16} className="text-slate-500" />
           <p className="text-sm text-slate-400 flex-1">Paid but plan not activated?</p>
-          <button onClick={() => { bypassNextGets(); load() }} className="btn-ghost text-xs text-brand-400">
-            <RefreshCw size={13} /> Refresh status
+          <button onClick={handleRefreshStatus} disabled={refreshing} className="btn-ghost text-xs text-brand-400">
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh status
           </button>
         </div>
       </div>

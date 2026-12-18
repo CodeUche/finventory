@@ -1854,9 +1854,10 @@ export interface SubscriptionPayment {
   id: string
   amount: string
   currency: string
-  status: 'succeeded' | 'failed' | 'refunded'
+  status: 'succeeded' | 'failed' | 'refunded' | 'pending'
   description: string
   created_at: string
+  reference?: string
 }
 
 export interface InitiatePaymentResult {
