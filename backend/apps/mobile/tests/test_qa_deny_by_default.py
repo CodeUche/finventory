@@ -239,7 +239,7 @@ class DenyByDefaultWalk(PhoneCase):
         routes, _ = all_routes()
         by_key = {}
         for path, cls, actions in routes:
-            if cls is None or "format" in path or path.endswith(".json"):
+            if cls is None or "format" in path or ".json" in path:
                 continue
             for method in METHODS[:5]:
                 if actions is not None and method.lower() not in actions:
@@ -282,25 +282,50 @@ class DenyByDefaultWalk(PhoneCase):
                 Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="full")
         self.assertEqual(problems, [])
 
-    def test_exports_are_refused_on_every_allowed_read(self):
-        """Excel, PDF, CSV and any export flag on a read must be refused: exports are not for phones in v1."""
+    def test_exports_and_unknown_query_keys_are_refused_on_every_allowed_read(self):
+        """Security review finding 1: the real export switch is ?dl=csv / ?dl=xlsx (ExportMixin). Try every known
+        export name AND an unknown key on every allowed read. Each must be refused, and no phone read may ever
+        come back as anything but JSON."""
         routes, _ = all_routes()
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        seen, bad = 0, []
+        phone, _ = phone_for(self.owner_a, self.org_a, "view")
+        seen, bad, not_json = 0, [], []
         for path, cls, actions in routes:
-            if cls is None or "format" in path or path.endswith(".json"):
+            if cls is None or "format" in path or ".json" in path:
                 continue
-            action = action_for("GET", actions)
-            entry = ALLOWLIST.get((cls, action))
+            entry = ALLOWLIST.get((cls, action_for("GET", actions)))
             if entry is None or "GET" not in entry.methods or not entry.needs_org or entry.level != "view":
                 continue
-            for query in ("?format=excel", "?format=pdf", "?format=csv", "?export=1", "?export=csv"):
+            for query in ("?dl=csv", "?dl=xlsx", "?dl=pdf", "?format=excel", "?format=csv", "?export=1",
+                          "?download=1", "?zzz_unknown=1"):
                 res = phone.get(path + query)
                 seen += 1
+                if "json" not in (res.headers.get("Content-Type", "") or "") and res.status_code < 400:
+                    not_json.append((path + query, res.headers.get("Content-Type")))
                 if not (res.status_code == 403 and error_code(res) == "mobile_endpoint_not_allowed"):
                     bad.append((path + query, res.status_code, error_code(res)))
+            # the ordinary screen parameters still work
+            ok = phone.get(path + "?page=1&page_size=5&search=a&ordering=-created_at")
+            if ok.status_code >= 400 and ok.status_code != 404:
+                bad.append((path + " (ordinary params)", ok.status_code, error_code(ok)))
         self.assertGreater(seen, 100)
+        self.assertEqual(not_json, [], "a phone read returned a file, not JSON")
         self.assertEqual(bad, [])
+
+    def test_the_three_lists_named_in_the_review_never_return_a_file(self):
+        """Direct, literal version of the reproduction: customers, expenses, invoices with dl=csv and dl=xlsx."""
+        from .qa_helpers import CUSTOMERS, EXPENSES, INVOICES
+        web = None
+        from .qa_helpers import web_client
+        web = web_client(self.owner_a, self.org_a)
+        web.post(CUSTOMERS, {"name": "Csv Target", "email": "c@example.com"}, format="json")
+        phone, _ = phone_for(self.owner_a, self.org_a, "view")
+        for path in (CUSTOMERS, EXPENSES, INVOICES):
+            for q in ("dl=csv", "dl=xlsx"):
+                res = phone.get(f"{path}?{q}")
+                self.assertEqual(res.status_code, 403, (path, q))
+                self.assertNotIn(b"Csv Target", res.content)
+                self.assertNotIn("csv", (res.headers.get("Content-Type") or "").lower())
+                self.assertNotIn("spreadsheet", (res.headers.get("Content-Type") or "").lower())
 
     def test_wrong_method_on_an_allowed_address_is_refused(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
