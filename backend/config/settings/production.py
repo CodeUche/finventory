@@ -31,6 +31,20 @@ _field_enc_key = _config("FIELD_ENCRYPTION_KEY", default="")
 
 _check_required("SECRET_KEY", _secret_key, min_length=40)
 
+# Phone app: with the switch ON the phone passes need their OWN key (never the web SECRET_KEY,
+# never a placeholder). With the switch off nothing is required, so deploying this code before
+# the key is provisioned cannot stop the server from starting.
+_mobile_on = _config("MOBILE_API_ENABLED", default=False, cast=bool)
+_mobile_key = _config("MOBILE_SIGNING_KEY", default="")
+if _mobile_on or _mobile_key:
+    _check_required("MOBILE_SIGNING_KEY", _mobile_key, min_length=40)
+    if _mobile_key == _secret_key:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            "[PRODUCTION] MOBILE_SIGNING_KEY must not be the same as SECRET_KEY. "
+            "Phone passes get their own key."
+        )
+
 # Without this, EncryptedCharField (apps/core/fields.py) silently falls back to
 # deriving the encryption key from SECRET_KEY instead — a weaker guarantee,
 # since that key already has a different job (session/JWT signing, CSRF) and

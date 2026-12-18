@@ -204,6 +204,15 @@ class AuditLog(models.Model):
             except Exception:
                 ip = request.META.get('REMOTE_ADDR')
             ua = request.META.get('HTTP_USER_AGENT', '')
+        # "Made on phone": stamped from the phone session the gate loaded (never from anything the
+        # client sent), on every entry written while a phone pass is in use. Session id and platform
+        # only: no free text goes into this add-only table. Any caller-supplied key of that name is
+        # dropped first, so only the gate can make the marker.
+        changes = dict(changes or {})
+        changes.pop('_made_on_phone', None)
+        phone = getattr(request, 'mobile_session', None) if request is not None else None
+        if phone is not None and getattr(phone, 'id', None) is not None:
+            changes['_made_on_phone'] = {'session': str(phone.id), 'platform': str(getattr(phone, 'platform', ''))}
         cls.objects.create(
             organisation_id=organisation.id if organisation else None,
             user_id=user.id if user else None,
@@ -212,7 +221,7 @@ class AuditLog(models.Model):
             model_name=model_name,
             object_id=str(object_id),
             object_repr=str(object_repr),
-            changes=changes or {},
+            changes=changes,
             ip_address=ip,
             user_agent=ua or '',
             is_owner_action=bool(is_owner_action) or (bool(getattr(user, 'is_superuser', False)) if user else False),

@@ -209,6 +209,7 @@ LOCAL_APPS = [
     "apps.integrations", # paid integrations marketplace: webhooks + Zapier (Track C) — hidden from nav in v1, kept alive for existing paying customers
     "apps.connectors",   # one-click OAuth connectors (Slack, Google Sheets) via Nango
     "apps.notifications",  # in-app bell + optional email via the org's own mailbox
+    "apps.mobile",       # phone app: sessions, passes, allow-list gate, level control (off unless MOBILE_API_ENABLED)
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -357,6 +358,9 @@ REST_FRAMEWORK = {
     "NUM_PROXIES": NUM_PROXIES,
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "apps.authentication.backends.VersionedJWTAuthentication",
+        # Phone app: "Authorization: Mobile <pass>". Deny-by-default allow-list lives inside
+        # this class (apps/mobile/authentication.py); it ignores every other header word.
+        "apps.mobile.authentication.MobileAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
@@ -364,7 +368,9 @@ REST_FRAMEWORK = {
         "apps.core.permissions.PlanMemberLimitActive",
     ],
     "DEFAULT_RENDERER_CLASSES": [
-        "rest_framework.renderers.JSONRenderer",
+        # Same as JSONRenderer for everyone, except replies to a phone pass, which are cut
+        # down to the fields the phone is allowed to see (apps/mobile/renderers.py).
+        "apps.mobile.renderers.MobileAwareJSONRenderer",
     ],
     # Disable DRF's ?format= query param interception — report views handle
     # ?format=excel/pdf internally via dispatch_export; DRF has no Excel/PDF
@@ -416,6 +422,12 @@ REST_FRAMEWORK = {
         "ping": "120/minute",          # PingRateThrottle — Tauri offline probe (15s interval)
         "ai_support": "20/minute",     # AISupportRateThrottle — public support chat widget
         "financial_write": "60/minute", # FinancialWriteThrottle — invoice/payment/expense writes
+        # ── Phone app (apps/mobile/throttles.py). Per-address limits are generous on purpose:
+        # many phones share one carrier address. The real brakes are per person, per 2-step
+        # challenge and per phone session (see views).
+        "mobile_login": "60/minute",
+        "mobile_mfa": "60/minute",
+        "mobile_refresh": "120/minute",
     },
 }
 
@@ -441,6 +453,28 @@ SIMPLE_JWT = {
     # Include tenant + role claims for single-request authorization
     "TOKEN_OBTAIN_SERIALIZER": "apps.authentication.serializers.CustomTokenObtainPairSerializer",
 }
+
+# ─── Phone app (apps/mobile) ──────────────────────────────────────────────────
+# Kill switch. Off by default in EVERY settings file: with it off, phone sign-in and every
+# phone pass are refused and nothing else changes. Turn on per environment only.
+MOBILE_API_ENABLED = config("MOBILE_API_ENABLED", default=False, cast=bool)
+# Expense create writes to the ledger, so a phone may not do it until the founder accepts it in
+# writing and the senior accountant signs off (server_design.md 5.3). Off by default everywhere.
+MOBILE_ALLOW_EXPENSE_CREATE = config("MOBILE_ALLOW_EXPENSE_CREATE", default=False, cast=bool)
+# Largest single expense a phone may create when the switch above is on (naira). Placeholder
+# taken from the plan's suggestion for decision N3; it is a founder decision.
+MOBILE_EXPENSE_MAX_AMOUNT = config("MOBILE_EXPENSE_MAX_AMOUNT", default="500000")
+# Own signing key for phone passes (never the web SECRET_KEY). Empty here on purpose: production
+# refuses to start with the switch on and no real key (config/settings/production.py); the test
+# settings derive one.
+MOBILE_SIGNING_KEY = config("MOBILE_SIGNING_KEY", default="")
+MOBILE_ACCESS_SECONDS = 10 * 60                 # access pass life
+MOBILE_REFRESH_IDLE_DAYS = 14                   # refresh pass dies after this long unused
+MOBILE_SESSION_MAX_DAYS = 30                    # hard limit from the full sign-in
+MOBILE_REFRESH_GRACE_SECONDS = 30               # one re-issue for a lost reply
+MOBILE_REFRESH_PER_SESSION_PER_HOUR = 20        # brake per phone session (a busy phone uses ~6)
+MOBILE_LEVEL_RAISE_PER_HOUR = 5                 # password-checked level raises per person per hour
+MOBILE_REVOKED_SESSION_KEEP_DAYS = 90           # revoked or expired sessions are deleted after this
 
 # ─── CORS ─────────────────────────────────────────────────────────────────────
 CORS_ALLOWED_ORIGINS: list[str] = config(
@@ -584,6 +618,11 @@ CELERY_BEAT_SCHEDULE = {
     "purge-expired-idempotency-records-daily": {
         "task": "core.purge_expired_idempotency_records",
         "schedule": crontab(hour=0, minute=40),
+    },
+    # Phone app retention: expired refresh passes and long-ended phone sessions, daily at 00:50
+    "cleanup-mobile-sessions-daily": {
+        "task": "mobile.cleanup_mobile_sessions",
+        "schedule": crontab(hour=0, minute=50),
     },
     # Generate recurring invoices daily at 00:10
     "generate-recurring-invoices-daily": {

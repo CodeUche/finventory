@@ -30,7 +30,11 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-PHONE_ON = dict(MOBILE_API_ENABLED=True, CACHES=LOCMEM)
+PHONE_ON = dict(
+    MOBILE_API_ENABLED=True,
+    CACHES=LOCMEM,
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher", "django.contrib.auth.hashers.PBKDF2PasswordHasher"],
+)
 PASSWORD = "TestPass123!"
 BASE = "/api/v1/mobile"
 

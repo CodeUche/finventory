@@ -23,6 +23,8 @@ api_v1_urlpatterns = [
     path("health/", HealthCheckView.as_view(), name="health-check"),
     # Authentication
     path("auth/", include("apps.authentication.urls")),
+    # Phone app (sign-in, passes, my phones, owner/admin level control)
+    path("mobile/", include("apps.mobile.urls")),
     # Tenancy / Organisations
     path("tenancy/", include("apps.tenancy.urls")),
     # Subscriptions
