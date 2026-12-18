@@ -269,6 +269,23 @@ class Membership(TimeStampedModel):
     # role value. Blank for ordinary (non-partner) memberships.
     granted_scope = models.CharField(max_length=20, blank=True, default="")
 
+    class MobileLevel(models.TextChoices):
+        OFF = "off", "Off"
+        VIEW = "view", "View only"
+        FULL = "full", "Full"
+
+    # How much of this business the person may use from the Audity phone app.
+    # A ceiling on top of role, plan and module ticks, never a grant. Set only
+    # by an owner or admin from web or desktop (apps/mobile/views.py), and read
+    # live on every phone request. db_default keeps inserts from older code
+    # (during a rolling deploy) valid: they get "off".
+    mobile_level = models.CharField(
+        max_length=10,
+        choices=MobileLevel.choices,
+        default=MobileLevel.OFF,
+        db_default=MobileLevel.OFF,
+    )
+
     class Meta:
         unique_together = [["user", "organisation"]]
         verbose_name = "Membership"
