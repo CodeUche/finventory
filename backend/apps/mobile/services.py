@@ -132,6 +132,30 @@ def _complete_login(request, user, device: dict) -> dict:
 
 # ── sign-in ───────────────────────────────────────────────────────────────────
 
+
+def _atomic_incr(key, timeout):
+    """Add one to a cache counter in a single step, so parallel wrong guesses are all counted."""
+    cache.add(key, 0, timeout=timeout)
+    try:
+        return cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, timeout=timeout)
+        return 1
+
+
+def record_failed_password(user):
+    """Count one wrong password with a database-side increment (parallel guesses cannot slip past),
+    and start the lock when the limit is reached. Same limits as the desktop sign-in."""
+    from django.db.models import F
+    from apps.authentication.views import LOCKOUT_MINUTES, MAX_LOGIN_ATTEMPTS
+
+    User.objects.filter(pk=user.pk).update(failed_login_attempts=F("failed_login_attempts") + 1)
+    user.refresh_from_db(fields=["failed_login_attempts"])
+    if user.failed_login_attempts >= MAX_LOGIN_ATTEMPTS:
+        User.objects.filter(pk=user.pk).update(locked_until=timezone.now() + timedelta(minutes=LOCKOUT_MINUTES))
+        user.refresh_from_db(fields=["locked_until"])
+
+
 def password_signin(request, email: str, password: str, device_raw) -> dict:
     from apps.authentication.views import LOCKOUT_MINUTES, MAX_LOGIN_ATTEMPTS
 
@@ -149,12 +173,7 @@ def password_signin(request, email: str, password: str, device_raw) -> dict:
     authed = authenticate(request=request, email=email, password=password)
     if authed is None:
         if user is not None:
-            user.failed_login_attempts += 1
-            fields = ["failed_login_attempts"]
-            if user.failed_login_attempts >= MAX_LOGIN_ATTEMPTS:
-                user.locked_until = timezone.now() + timedelta(minutes=LOCKOUT_MINUTES)
-                fields.append("locked_until")
-            user.save(update_fields=fields)
+            record_failed_password(user)
         raise Refusal(401, "invalid_credentials", "Invalid email or password.")
     user = authed
 
@@ -228,8 +247,8 @@ def mfa_signin(request, mfa_token: str, code: str, device_raw) -> dict:
 
     ok = check_second_factor(user, code)
     if not ok:
-        cache.set(wrong_key, cache.get(wrong_key, 0) + 1, timeout=MFA_CHALLENGE_MAX_AGE)
-        cache.set(user_key, cache.get(user_key, 0) + 1, timeout=MFA_CHALLENGE_MAX_AGE)
+        _atomic_incr(wrong_key, MFA_CHALLENGE_MAX_AGE)
+        _atomic_incr(user_key, MFA_CHALLENGE_MAX_AGE)
         raise Refusal(400, "invalid_code", "Invalid authenticator code.")
 
     # Single use: the first completion marks the challenge spent; a second one is refused.

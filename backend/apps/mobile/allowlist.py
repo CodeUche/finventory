@@ -13,7 +13,7 @@ Each entry says:
   methods      the HTTP methods the entry covers (HEAD rides with GET)
   needs_key    a create: the Idempotency-Key header is mandatory (400 without it)
   output       fields the phone may receive (see renderers.py). Fail closed: nothing else leaves.
-               PASS_THROUGH is a deliberate, named marker for report views (aggregate totals only)
+               PASS_THROUGH is a deliberate, named marker for the phone's own account views only
                and for the phone's own account endpoints, which build safe output themselves.
   input_fields for writes: the only body keys a phone may send (anything else is a 400)
   fk_inputs    for writes: body key -> "app_label.Model"; checked to belong to THIS business by
@@ -115,6 +115,29 @@ IN_EXPENSE = frozenset({
     "attachment",
 })
 
+OUT_REPORT_SALES = ("period", "total_revenue", "total_tax", "total_discount", "invoice_count")
+OUT_REPORT_TOP_PRODUCTS = ("product_id", "product_name", "product_sku", "units_sold", "revenue", "cogs",
+                           "gross_profit")
+OUT_REPORT_EXPENSES = ("category_name", "total", "count")
+OUT_REPORT_CASHFLOW = ("period_start", "period_end", "cash_inflows", "cash_outflows", "net_cash_flow")
+OUT_REPORT_VAT = ("period_start", "period_end", "output_vat", "input_vat", "net_vat_payable")
+OUT_REPORT_PNL = {
+    **{k: None for k in ("period_start", "period_end", "note", "basis", "cost_of_goods_sold", "gross_profit",
+                         "gross_margin_pct", "operating_expenses", "casualty_and_other_losses",
+                         "miscellaneous_income", "net_profit", "net_margin_pct")},
+    "revenue": ("gross_sales", "sales_excl_vat", "returns", "delivery_income", "tax_collected", "discounts"),
+    "cost_of_sales_breakdown": ("cost_of_goods_sold", "inventory_shrinkage_and_adjustments", "total_cost_of_sales"),
+    "operating_expenses_breakdown": ("logged_expenses", "supplier_bills", "depreciation", "other_postings"),
+}
+
+# Query-string keys a phone may send. Anything else is refused (this is what stops ?dl=csv and
+# ?dl=xlsx exports, and any future switch added to a view). "org" must match the header.
+ALLOWED_QUERY_KEYS = frozenset({
+    "page", "page_size", "search", "ordering", "org", "status", "customer", "category", "product",
+    "warehouse", "is_active", "is_taxable", "unread", "date_from", "date_to", "as_of", "period",
+    "limit", "group_by", "parent", "slim", "expiry_status", "payment_method", "is_income",
+})
+
 # Notification categories a phone never sees (payroll and HR are never on phones in v1).
 NOTIFICATION_EXCLUDED_CATEGORIES = ("payroll", "leave")
 
@@ -161,12 +184,15 @@ ALLOWLIST: dict = dict([
     _read(_E + "ExpenseViewSet", "list", OUT_EXPENSE),
     _read(_E + "ExpenseViewSet", "retrieve", OUT_EXPENSE),
     _read(_E + "ExpenseCategoryViewSet", "list", OUT_EXPENSE_CATEGORY),
-    # reports: aggregate totals only (no personal records), so the whole reply is allowed
-    *[_read(_R + name, "get", PASS_THROUGH) for name in (
-        "SalesSummaryView", "TopProductsView", "TopCustomersView", "ProfitAndLossView",
-        "ExpenseBreakdownView", "InventoryValuationView", "CashFlowView", "ARAgingView",
-        "APAgingView", "VATSummaryView", "SalesByCustomerView", "SalesByProductView",
-    )],
+    # reports: totals only, each with its own output whitelist. Reports that name customers,
+    # suppliers or balances per person (AR and AP aging, top customers, sales by customer,
+    # sales by product, inventory valuation) are NOT on the list until the founder decides.
+    ((_R + "SalesSummaryView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_SALES)),
+    ((_R + "TopProductsView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_TOP_PRODUCTS)),
+    ((_R + "ProfitAndLossView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_PNL)),
+    ((_R + "ExpenseBreakdownView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_EXPENSES)),
+    ((_R + "CashFlowView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_CASHFLOW)),
+    ((_R + "VATSummaryView", "get"), Entry(level="view", methods=GET, output=OUT_REPORT_VAT)),
     # the bell (payroll and leave are filtered out in the view)
     _read(_N + "NotificationViewSet", "list", OUT_NOTIFICATION),
     _read(_N + "NotificationViewSet", "retrieve", OUT_NOTIFICATION),
@@ -207,7 +233,7 @@ def validate_allowlist() -> list[str]:
         if entry.level == "full" and not entry.input_fields:
             problems.append(f"{path}.{action}: a write needs an input whitelist")
         if entry.output is PASS_THROUGH or entry.output == PASS_THROUGH:
-            ok = path.startswith(_R) or path.startswith(_M)
+            ok = path.startswith(_M)
             if not ok:
-                problems.append(f"{path}.{action}: PASS_THROUGH is only for reports and phone account views")
+                problems.append(f"{path}.{action}: PASS_THROUGH is only for phone account views")
     return problems

@@ -22,7 +22,7 @@ from rest_framework.exceptions import APIException
 from apps.core.middleware import SENTINEL, _set_org, _set_user
 
 from . import tokens
-from .allowlist import ALLOWLIST
+from .allowlist import ALLOWED_QUERY_KEYS, ALLOWLIST
 from .eligibility import Refusal, check_account, membership_refusal
 from .models import MobileSession
 
@@ -183,11 +183,11 @@ class MobileAuthentication(BaseAuthentication):
         if _LEVEL_RANK[level] < _LEVEL_RANK[entry.level]:
             raise _bad("mobile_level_too_low", "Your phone access level does not allow this.", 403)
 
-        # 11. no exports from phones
-        if entry.level in ("view",) and request.method in ("GET", "HEAD"):
-            query = request._request.GET
-            if "format" in query or "export" in query:
-                raise _bad("mobile_endpoint_not_allowed", "Exports are not available in the phone app.", 403)
+        # 11. no exports from phones: only query keys on the allowed list get through, so
+        # ?dl=csv, ?dl=xlsx, ?format=, ?export= and any key added to a view later are refused.
+        for key in request._request.GET.keys():
+            if key not in ALLOWED_QUERY_KEYS:
+                raise _bad("mobile_endpoint_not_allowed", "That option is not available in the phone app.", 403)
 
     def _write_checks(self, request, entry):
         if entry.input_fields is None and not entry.needs_key:

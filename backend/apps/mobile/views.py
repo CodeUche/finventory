@@ -11,6 +11,7 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -60,6 +61,8 @@ class LoginView(APIView):
     throttle_classes = [MobileLoginThrottle]
 
     def post(self, request):
+        if not isinstance(request.data, dict) and not hasattr(request.data, "keys"):
+            return _error(Refusal(400, "invalid_body", "The request body must be an object."))
         try:
             result = services.password_signin(
                 request, request.data.get("email", ""), request.data.get("password", ""),
@@ -79,6 +82,8 @@ class MfaVerifyView(APIView):
     throttle_classes = [MobileMfaThrottle]
 
     def post(self, request):
+        if not hasattr(request.data, "keys"):
+            return _error(Refusal(400, "invalid_body", "The request body must be an object."))
         try:
             result = services.mfa_signin(
                 request, request.data.get("mfa_token", ""), request.data.get("code", ""),
@@ -106,6 +111,8 @@ class RefreshView(APIView):
     throttle_classes = [MobileRefreshThrottle]
 
     def post(self, request):
+        if not hasattr(request.data, "keys"):
+            return _error(Refusal(400, "invalid_body", "The request body must be an object."))
         try:
             tokens_ = services.refresh(request, request.data.get("refresh", ""))
         except Refusal as exc:
@@ -192,6 +199,9 @@ class IsOrgOwnerOrAdminMember(BasePermission):
         from apps.tenancy.models import Membership
         if not request.user or not request.user.is_authenticated:
             return False
+        # No guessing: the business must be named in the header, never "the first one".
+        if not request.META.get("HTTP_X_ORGANISATION_ID"):
+            raise ValidationError({"error": "The X-Organisation-ID header is required."})
         org = _get_or_resolve_org(request)
         if org is None:
             return False
@@ -235,6 +245,8 @@ class AccessDetailView(_AccessBase):
         from apps.authentication.views import LOCKOUT_MINUTES, MAX_LOGIN_ATTEMPTS
         from apps.tenancy.models import Membership
 
+        if not hasattr(request.data, "keys"):
+            return _error(Refusal(400, "invalid_body", "The request body must be an object."))
         org = request.organisation
         actor = request._mobile_actor_membership
         target = (Membership.objects.filter(pk=pk, organisation=org, is_active=True)
@@ -289,12 +301,7 @@ class AccessDetailView(_AccessBase):
             return Refusal(429, "account_locked", f"Too many failed attempts. Try again in {lockout_minutes} minutes.")
         password = str(request.data.get("password", ""))
         if not password or not user.check_password(password):
-            user.failed_login_attempts += 1
-            fields = ["failed_login_attempts"]
-            if user.failed_login_attempts >= max_attempts:
-                user.locked_until = timezone.now() + timezone.timedelta(minutes=lockout_minutes)
-                fields.append("locked_until")
-            user.save(update_fields=fields)
+            services.record_failed_password(user)
             return Refusal(400, "wrong_password", "Your password is required to raise phone access.")
         if user.mfa_enabled and not services.check_second_factor(user, request.data.get("mfa_code", "")):
             return Refusal(400, "invalid_code", "A valid authenticator code is required.")

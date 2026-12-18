@@ -220,6 +220,8 @@ MIDDLEWARE = [
     # the whole stack (see PrometheusAfterMiddleware at the bottom of this list).
     "django_prometheus.middleware.PrometheusBeforeMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    # Phone replies must be JSON (no file can leave through a phone pass). Wraps the whole stack below it.
+    "apps.mobile.middleware.MobileResponseGuardMiddleware",
     "apps.core.security_middleware.SecurityHeadersMiddleware",  # security headers on every response
     "corsheaders.middleware.CorsMiddleware",          # must be before CommonMiddleware
     "django.contrib.sessions.middleware.SessionMiddleware",
