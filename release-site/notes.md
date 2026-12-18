@@ -11,5 +11,4 @@ Editing this file before a release is the difference between a user seeing
 "fix(bills): partial payment allocation + N+1 on dashboard tiles".
 
 ---
-
-Closing the payment window no longer blocks you from trying again, and checkout opens faster. A paid plan can now only be activated by paying for it.
+Annual plans now give a full year, and paying for a partner plan now activates it properly.
