@@ -14,6 +14,7 @@ import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store/authStore'
 import { offlineCache } from '@/lib/offlineCache'
+import { isLiveStatusUrl } from '@/lib/liveGets'
 import { syncEngine, isActionEndpoint, buildListUrl, _extractEntityType, _extractRecordId } from '@/lib/syncEngine'
 import { localStore } from '@/lib/localStore'
 import { getGeneration } from '@/lib/localDataGuard'
@@ -818,7 +819,7 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   // 1. If cached data is < 5 min old → serve instantly, skip network entirely.
   // 2. If the same URL is already in-flight → share the existing promise.
   // Both save bandwidth on slow/intermittent connections.
-  const isBypassCache = (config.headers as Record<string, string>)?.['X-Bypass-Cache'] === '1'
+  const isBypassCache = (config.headers as Record<string, string>)?.['X-Bypass-Cache'] === '1' || isLiveStatusUrl(config.url)
   type ExtConfig = InternalAxiosRequestConfig & { _fromCache?: boolean; _dedupeKey?: string }
   if (!isMutation && !isBypassCache) {
     const cacheUrl = (config.url ?? '') + (config.params ? '?' + new URLSearchParams(config.params as Record<string, string>).toString() : '')
