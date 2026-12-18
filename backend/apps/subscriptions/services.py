@@ -467,19 +467,22 @@ class PaystackSubscriptionService:
         when they subscribe to a partner-tier plan.
 
         Commission rates by tier:
-          partner-starter  → 5 %
-          partner-pro      → 7.5 %
-          partner-agency   → 10 %
+          partner-starter  → 5 %   (and partner-starter-annual)
+          partner-pro      → 7.5 % (and partner-pro-annual)
+          partner-agency   → 10 %  (and partner-agency-annual)
         """
         from apps.tenancy.models import PartnerProfile
 
+        # Monthly and annual plans of one tier share the tier, client limit
+        # and commission rate.
+        base_slug = plan.slug.removesuffix("-annual")
         TIER_MAP = {
             "partner-starter": ("starter",  10,     Decimal("5.00")),
             "partner-pro":     ("pro",       30,     Decimal("7.50")),
             "partner-agency":  ("agency",    999999, Decimal("10.00")),
         }
         tier, max_clients, commission_rate = TIER_MAP.get(
-            plan.slug, ("starter", 10, Decimal("5.00"))
+            base_slug, ("starter", 10, Decimal("5.00"))
         )
         features = plan.features or {}
 

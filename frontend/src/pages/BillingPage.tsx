@@ -719,7 +719,17 @@ const PARTNER_COLOR: Record<string, { border: string; badge: string; icon: strin
   'partner-agency':  { border: 'border-purple-500/40 ring-1 ring-purple-500/20', badge: 'bg-[#110099] text-always-white', icon: 'text-purple-400' },
 }
 
-function PartnerChannelSection({
+// The plan to show and buy for one partner tier. Annual picks the "-annual"
+// twin from the API; it is never silently swapped for the monthly plan.
+export function partnerPlanFor(plans: Plan[], tierSlug: string, interval: 'monthly' | 'annual'): Plan | undefined {
+  return plans.find((p) => p.slug === (interval === 'annual' ? `${tierSlug}-annual` : tierSlug))
+}
+
+export function partnerAnnualAvailable(plans: Plan[]): boolean {
+  return PARTNER_TIERS.some((t) => !!partnerPlanFor(plans, t.slug, 'annual'))
+}
+
+export function PartnerChannelSection({
   plans,
   currentPlanSlug,
   onSubscribe,
@@ -735,9 +745,10 @@ function PartnerChannelSection({
   trialUsed: boolean
 }) {
   const [open, setOpen] = useState(true)
-  const [partnerInterval, setPartnerInterval] = useState<'monthly' | 'annual'>('monthly')
-
-  const partnerPlanBySlug = (slug: string) => plans.find((p) => p.slug === slug)
+  const [chosenInterval, setPartnerInterval] = useState<'monthly' | 'annual'>('monthly')
+  // Without any partner annual plan from the API there is nothing to switch to.
+  const annualAvailable = partnerAnnualAvailable(plans)
+  const partnerInterval = annualAvailable ? chosenInterval : 'monthly'
 
   return (
     <div className="space-y-4">
@@ -762,7 +773,8 @@ function PartnerChannelSection({
 
       {open && (
         <div className="space-y-6">
-          {/* Monthly / Annual toggle */}
+          {/* Monthly / Annual toggle: only when annual partner plans exist */}
+          {annualAvailable && (
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-xs text-slate-400">Billing interval:</span>
             <div className="flex items-center gap-1 bg-surface-800 border border-surface-700 rounded-xl p-1">
@@ -777,22 +789,21 @@ function PartnerChannelSection({
                 className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${partnerInterval === 'annual' ? 'bg-brand-500 text-white' : 'text-slate-400 hover:text-white'}`}
               >
                 Annual
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${partnerInterval === 'annual' ? 'bg-white/20 text-white' : 'bg-green-500/20 text-green-400'}`}>
-                  1 month free
-                </span>
               </button>
             </div>
           </div>
+          )}
 
           {/* Tier cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {PARTNER_TIERS.map((tier) => {
-              const plan = partnerPlanBySlug(tier.slug)
-              const isCurrent = tier.slug === currentPlanSlug
+              const isAnnual = partnerInterval === 'annual'
+              const plan = partnerPlanFor(plans, tier.slug, partnerInterval)
+              const isCurrent = !!plan && plan.slug === currentPlanSlug
               const colors = PARTNER_COLOR[tier.slug]
               const isSubscribing = plan && subscribing === plan.id
-              const displayPrice = partnerInterval === 'annual' ? tier.price * 11 : tier.price
-              const isAnnual = partnerInterval === 'annual'
+              // The real price from the API (yearly = 12 x monthly, no discount).
+              const displayPrice = plan ? Number(plan.price) : tier.price
               const hasTrial = plan && plan.trial_days > 0 && !isCurrent && !trialUsed
 
               return (
@@ -822,9 +833,7 @@ function PartnerChannelSection({
                     <span className="text-3xl font-bold text-white">₦{displayPrice.toLocaleString()}</span>
                     <span className="text-slate-400 text-sm">/{isAnnual ? 'year' : 'month'}</span>
                     {isAnnual && (
-                      <p className="text-xs text-green-400 mt-0.5">
-                        ₦{Math.round(displayPrice / 12).toLocaleString()}/mo · save ₦{tier.price.toLocaleString()}
-                      </p>
+                      <p className="text-xs text-slate-400 mt-0.5">Billed once a year</p>
                     )}
                   </div>
 
@@ -871,6 +880,8 @@ function PartnerChannelSection({
                       <Loader2 size={14} className="animate-spin" />
                     ) : isCurrent ? (
                       <><CheckCircle size={14} /> Current plan</>
+                    ) : !plan ? (
+                      <>Not available yet</>
                     ) : hasTrial ? (
                       <><Zap size={14} /> Start 30-day free trial</>
                     ) : (
