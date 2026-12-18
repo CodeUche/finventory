@@ -400,7 +400,7 @@ class PaystackSubscriptionService:
 
         # Provision / sync PartnerProfile when a partner plan is activated
         if plan.slug.startswith("partner-"):
-            SubscriptionService._provision_partner_profile(organisation, plan)
+            PaystackSubscriptionService._provision_partner_profile(organisation, plan)
 
         # Credit commission to any referring partner (only on real payments)
         if amount_ngn > 0:

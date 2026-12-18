@@ -187,3 +187,53 @@ class EnginePaymentPeriodTests(TestCase):
         second = self._initiate(self.pro_annual, "an4")
         self._activate(second, self.pro_annual)
         self.assertEqual(self._sub().current_period_end, end_one + timedelta(days=365))
+
+
+class PartnerPlanPaymentTests(TestCase):
+    """Paying for a partner plan activates it and provisions the partner profile."""
+
+    def setUp(self):
+        self.org = _org()
+
+    def _pay(self, plan, code):
+        with patch(POST) as post, patch(GET):
+            post.return_value = _init_ok(code)
+            init = PaymentEngine.initiate(self.org, "subscription", plan, EMAIL)
+        with patch(GET) as get:
+            get.return_value = _verify("success", init["amount_kobo"], self.org.id, plan_id=plan.id)
+            PaymentEngine.activate(init["reference"])
+            # Verify and webhook can both arrive for the same payment.
+            PaymentEngine.activate(init["reference"])
+        PaymentHistory.objects.filter(provider_payment_id=init["reference"]).update(
+            created_at=timezone.now() - timedelta(minutes=30),
+        )
+
+    def test_each_partner_plan_activates_and_provisions_once(self):
+        from decimal import Decimal
+
+        from apps.tenancy.models import PartnerProfile
+
+        expected = {
+            "partner-starter": ("starter", Decimal("5.00")),
+            "partner-pro": ("pro", Decimal("7.50")),
+            "partner-agency": ("agency", Decimal("10.00")),
+        }
+        for n, (slug, (tier, rate)) in enumerate(expected.items()):
+            plan = Plan.objects.get(slug=slug)
+            self._pay(plan, f"pp{n}")
+            self.org.refresh_from_db()
+            sub = self.org.subscription
+            sub.refresh_from_db()
+            self.assertEqual(sub.plan_id, plan.id, slug)
+            self.assertEqual(sub.status, Subscription.Status.ACTIVE, slug)
+            profiles = PartnerProfile.objects.filter(user=self.org.owner)
+            self.assertEqual(profiles.count(), 1, slug)
+            self.assertEqual(profiles.get().tier, tier, slug)
+            self.assertEqual(profiles.get().commission_rate, rate, slug)
+            self.assertTrue(profiles.get().is_active, slug)
+            self.assertEqual(
+                PaymentHistory.objects.filter(
+                    organisation=self.org, status=PaymentHistory.Status.SUCCEEDED,
+                    description__contains=plan.name,
+                ).count(), 1, slug,
+            )
