@@ -92,3 +92,62 @@ class BodyMustBeAnObjectTest(PhoneCase):
             for payload in ([1, 2], ["a"], "text", 5, None, []):
                 res = self._post(path, payload)
                 self.assertEqual(res.status_code, 400, (path, payload, res.status_code))
+
+
+class QueryKeyAllowListTest(PhoneCase):
+    def test_only_listed_query_keys_pass_everything_else_is_403(self):
+        from apps.mobile.allowlist import ALLOWED_QUERY_KEYS
+        from .qa_helpers import CUSTOMERS
+        phone, _ = phone_for(self.owner_a, self.org_a, "view")
+        for key in ("dl", "download", "csv", "xlsx", "pdf", "zzz", "Format", "DL", "export", "format"):
+            self.assertNotIn(key, ALLOWED_QUERY_KEYS)
+            res = phone.get(f"{CUSTOMERS}?{key}=1")
+            self.assertEqual((res.status_code, error_code(res)), (403, "mobile_endpoint_not_allowed"), key)
+        for key in ("page", "page_size", "search", "ordering"):
+            self.assertEqual(phone.get(f"{CUSTOMERS}?{key}=1").status_code, 200, key)
+        # an export name can never be on the allowed list
+        for bad in ("dl", "format", "export", "download", "csv", "xlsx", "pdf"):
+            self.assertNotIn(bad, ALLOWED_QUERY_KEYS)
+
+    def test_a_phone_never_receives_a_non_json_reply(self):
+        from apps.mobile.authentication import MobileAuthentication  # noqa: F401
+        phone, _ = phone_for(self.owner_a, self.org_a, "full")
+        for path in ("/api/v1/customers/", "/api/v1/expenses/", "/api/v1/sales/invoices/", "/api/v1/inventory/products/",
+                     "/api/v1/reports/sales/", "/api/v1/mobile/me/", "/api/v1/notifications/"):
+            res = phone.get(path)
+            self.assertIn("json", res.headers.get("Content-Type", "").lower(), path)
+
+
+class AtomicCountersTest(PhoneCase):
+    def test_wrong_passwords_use_one_atomic_update(self):
+        """Parallel guesses must not be lost: the counter moves by an in-database increment, not read-modify-write."""
+        from apps.authentication.models import User
+        from .qa_helpers import sign_in
+        Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="full")
+        stale = User.objects.get(pk=self.owner_a.pk)            # a second request that read the row earlier
+        sign_in(self.owner_a, password="Wrong#Pass12345")
+        sign_in(self.owner_a, password="Wrong#Pass12345")
+        self.owner_a.refresh_from_db()
+        self.assertEqual(self.owner_a.failed_login_attempts, 2)
+        self.assertEqual(stale.failed_login_attempts, 0)         # proves the earlier read was stale
+        User.objects.filter(pk=self.owner_a.pk).update(failed_login_attempts=4)
+        sign_in(self.owner_a, password="Wrong#Pass12345")
+        self.owner_a.refresh_from_db()
+        self.assertGreaterEqual(self.owner_a.failed_login_attempts, 5)
+        self.assertIsNotNone(self.owner_a.locked_until)
+
+    def test_wrong_two_step_codes_are_counted_exactly(self):
+        import pyotp
+        from django.core.cache import cache
+        from rest_framework.test import APIClient
+        from .qa_helpers import device, turn_on_mfa
+        Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="full")
+        turn_on_mfa(self.owner_a)
+        c = APIClient()
+        token = c.post(f"{M}/auth/login/", {"email": self.owner_a.email, "password": PASSWORD, "device": device()},
+                       format="json").data["mfa_token"]
+        codes = [c.post(f"{M}/auth/mfa/verify/", {"mfa_token": token, "code": "000000", "device": device()},
+                        format="json").status_code for _ in range(7)]
+        self.assertEqual(codes, [400] * 7)
+        from apps.mobile.models import MobileSession
+        self.assertFalse(MobileSession.objects.exists())

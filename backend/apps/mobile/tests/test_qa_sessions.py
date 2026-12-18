@@ -281,7 +281,7 @@ class RefusedAccountsTest(PhoneCase):
         phone, _ = self._signed_in()
         self.assertEqual(phone.get(CUSTOMERS).status_code, 200)
         put_on_plan(self.org_a, "partner-agency")
-        for path in (CUSTOMERS, "/api/v1/notifications/", "/api/v1/reports/top-customers/"):
+        for path in (CUSTOMERS, "/api/v1/notifications/", "/api/v1/reports/sales/"):
             res = phone.get(path)
             self.assertEqual((res.status_code, error_code(res)), (403, "mobile_not_available_for_account"), path)
         # a partner-plan business is not a way in, and sign-in at a partner-only account says the same
