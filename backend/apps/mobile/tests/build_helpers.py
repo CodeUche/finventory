@@ -18,10 +18,16 @@ def make_org(name, owner):
     )
 
 
-def add_member(org, user, role, level="off"):
-    return Membership.objects.create(
+def add_member(org, user, role, level="off", modules="edit"):
+    """A team member. Non-owner roles get the desktop module rights too (the phone never widens them)."""
+    from apps.tenancy.models import ModulePermission
+    m = Membership.objects.create(
         organisation=org, user=user, role=role, is_active=True, mobile_level=level,
     )
+    if modules and role not in ("owner", "admin"):
+        for module, _label in ModulePermission.MODULE_CHOICES:
+            ModulePermission.objects.create(membership=m, module=module, access_level=modules)
+    return m
 
 
 import pyotp
