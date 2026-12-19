@@ -130,6 +130,11 @@ OUT_REPORT_PNL = {
     "operating_expenses_breakdown": ("logged_expenses", "supplier_bills", "depreciation", "other_postings"),
 }
 
+IN_SALE = frozenset({"customer_id", "warehouse_id", "payment_method", "items", "amount_paid", "notes"})
+IN_PAYMENT = frozenset({"amount", "method", "reference"})
+OUT_PAYMENT = ("id", "amount", "method", "reference", "received_at",
+               "invoice_amount_paid", "invoice_amount_due", "invoice_status")
+
 # Query-string keys a phone may send. Anything else is refused (this is what stops ?dl=csv and
 # ?dl=xlsx exports, and any future switch added to a view). "org" must match the header.
 ALLOWED_QUERY_KEYS = frozenset({
@@ -207,6 +212,15 @@ ALLOWLIST: dict = dict([
     ((_I + "ProductViewSet", "create"), Entry(
         level="full", methods=POST, needs_key=True, output=OUT_PRODUCT, input_fields=IN_PRODUCT,
         fk_inputs={"category": "inventory.Category"})),
+    # the two money writes (phone_sale_payment_rules.md): same service code as the desktop,
+    # narrowed input, extra rules in apps/mobile/money.py. No edit, cancel or delete exists.
+    ((_S + "InvoiceViewSet", "create"), Entry(
+        level="full", methods=POST, needs_key=True, output=OUT_INVOICE, input_fields=IN_SALE,
+        fk_inputs={"warehouse_id": "inventory.Warehouse", "customer_id": "customers.Customer"},
+        rule="sale_create")),
+    ((_S + "InvoiceViewSet", "pay"), Entry(
+        level="full", methods=POST, needs_key=True, output=OUT_PAYMENT, input_fields=IN_PAYMENT,
+        rule="payment_create")),
     ((_E + "ExpenseViewSet", "create"), Entry(
         level="full", methods=POST, needs_key=True, output=OUT_EXPENSE, input_fields=IN_EXPENSE,
         flag="MOBILE_ALLOW_EXPENSE_CREATE", rule="expense_create")),

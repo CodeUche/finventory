@@ -20,6 +20,7 @@ _BASE_ENV = {
     "ADMIN_URL": "a1b2c3d4e5f6a1b2/",
     "DEBUG": "False",
     "FIELD_ENCRYPTION_KEY": "f" * 40,
+    "TIME_ZONE": "Africa/Lagos",
 }
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 

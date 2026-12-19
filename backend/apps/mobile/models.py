@@ -92,3 +92,20 @@ class MobileRefreshToken(models.Model):
                 name="mobile_one_active_refresh_per_session",
             ),
         ]
+
+
+class MobileDailyTotal(models.Model):
+    """What one person has sold or collected on a phone in one business on one Lagos day.
+    Written inside the same transaction as the sale or payment, so a refused or rolled-back
+    write never counts, and read under a row lock so two phones cannot both slip under the cap."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    organisation = models.ForeignKey("tenancy.Organisation", on_delete=models.CASCADE, related_name="+")
+    day = models.DateField()
+    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    entries = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "organisation", "day"],
+                                               name="mobile_one_daily_total_per_person_business_day")]

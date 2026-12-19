@@ -171,6 +171,7 @@ class MobileAuthentication(BaseAuthentication):
         except Organisation.DoesNotExist:
             raise _bad("not_a_member", "This business is not available.", 403)
 
+        request._request._mobile_org = membership.organisation
         # 9. role and plan
         refusal = membership_refusal(membership)
         if refusal is not None:
@@ -220,6 +221,13 @@ class MobileAuthentication(BaseAuthentication):
                     raise _bad("invalid_reference", f"{name}: not found in this business.")
         if entry.rule == "expense_create":
             self._expense_rule(request.data)
+        elif entry.rule == "sale_create":
+            from . import money
+            money.sale_pre(request, request._request._mobile_org)
+        elif entry.rule == "payment_create":
+            from . import money
+            kwargs = (request.parser_context or {}).get("kwargs", {})
+            money.payment_pre(request, request._request._mobile_org, kwargs.get("pk"))
 
     @staticmethod
     def _expense_rule(data):

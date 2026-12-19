@@ -36,6 +36,13 @@ _check_required("SECRET_KEY", _secret_key, min_length=40)
 # the key is provisioned cannot stop the server from starting.
 _mobile_on = _config("MOBILE_API_ENABLED", default=False, cast=bool)
 _mobile_key = _config("MOBILE_SIGNING_KEY", default="")
+if _mobile_on and _config("TIME_ZONE", default="UTC") != "Africa/Lagos":
+    # A phone sale is dated by the server clock. On UTC a sale at 00:30 Lagos time would be dated
+    # the day before and could land in a closed month.
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(
+        "[PRODUCTION] The phone app needs TIME_ZONE=Africa/Lagos (phone sales are dated by the server)."
+    )
 if _mobile_on or _mobile_key:
     _check_required("MOBILE_SIGNING_KEY", _mobile_key, min_length=40)
     if _mobile_key == _secret_key:
