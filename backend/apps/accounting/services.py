@@ -2427,10 +2427,27 @@ class AccountingService:
         )
         if not moves:
             return []
+        # A purchase return takes stock out as an adjustment_out move but posts its own
+        # journal (source_type 'purchase_return'), so it is never "missing" here, and
+        # posting it again as a stock adjustment would count the same goods twice.
+        moves = [m for m in moves if m.id not in AccountingService._purchase_return_move_ids(organisation, moves)]
+        if not moves:
+            return []
         posted = set(JournalEntry.objects.filter(
             organisation=organisation, source_type='stock_adjustment',
             source_ref__in=[str(m.id) for m in moves]).values_list('source_ref', flat=True))
         return [m for m in moves if str(m.id) not in posted]
+
+    @staticmethod
+    def _purchase_return_move_ids(organisation, moves):
+        """Ids of these stock moves that were made by a purchase return."""
+        from apps.purchases.models import PurchaseReturn
+        refs = {m.reference for m in moves if m.reference}
+        if not refs:
+            return set()
+        numbers = set(PurchaseReturn.objects.filter(
+            organisation=organisation, return_number__in=refs).values_list('return_number', flat=True))
+        return {m.id for m in moves if m.reference in numbers}
 
     @staticmethod
     def default_receiving_warehouse(organisation):
@@ -3615,6 +3632,9 @@ class AccountingService:
         elif model_name == 'stock_adjustment':
             from apps.inventory.models import StockMovement
             movement = StockMovement.objects.get(id=object_id, organisation=organisation)
+            if AccountingService._purchase_return_move_ids(organisation, [movement]):
+                return False, ("This stock movement came from a purchase return, which posts its own "
+                               "journal. Posting it again would count the goods twice.")
             success, err = safe_post_gl(
                 AccountingService.post_stock_adjustment_journal, organisation, movement, user)
         elif model_name == 'till':

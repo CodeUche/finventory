@@ -1030,6 +1030,53 @@ class StockAdjustmentGLTests(TestCase):
         self.assertEqual(res.status_code, 201, res.content[:300])
         self.assertEqual(bal(self.org, "5100"), D("100"))
 
+    def _purchase_return(self):
+        from apps.purchases.models import PurchaseOrder, PurchaseOrderItem
+        from apps.purchases.services import PurchaseReturnService, PurchaseService
+        from apps.suppliers.models import Supplier
+        today = timezone.now().date()
+        po = PurchaseOrder.objects.create(
+            organisation=self.org, supplier=Supplier.objects.filter(organisation=self.org).first(),
+            warehouse=self.wh, po_number="PO-PR-1", order_date=today,
+            status=PurchaseOrder.Status.SENT, subtotal=D("500"), total_amount=D("500"), created_by=self.user)
+        item = PurchaseOrderItem.objects.create(
+            organisation=self.org, purchase_order=po, product=self.product,
+            quantity_ordered=D("5"), unit_cost=D("100"), line_total=D("500"))
+        PurchaseService.receive_purchase_order(
+            po, [{"item_id": str(item.id), "quantity_received": D("5")}], self.user)
+        pret = PurchaseReturnService.process_return(
+            self.org, po, [{"product_id": str(self.product.id), "quantity": "1"}], created_by=self.user)
+        from apps.inventory.models import StockMovement
+        move = StockMovement.objects.get(organisation=self.org, reference=pret.return_number)
+        return pret, move
+
+    def test_purchase_returns_are_not_listed_as_missing_from_the_ledger(self):
+        pret, move = self._purchase_return()
+        self.assertEqual(move.movement_type, "adjustment_out")
+        # The return posted its own journal.
+        self.assertTrue(JournalEntry.objects.filter(
+            organisation=self.org, source_type="purchase_return", source_ref=str(pret.id)).exists())
+        self.assertNotIn(move.id, [m.id for m in AccountingService.unposted_stock_adjustments(self.org)])
+        health = AccountingService.get_gl_health(self.org)
+        self.assertFalse(any(f["model"] == "stock_adjustment" and f["id"] == str(move.id)
+                             for f in health["failures"]))
+
+    def test_retrying_a_purchase_return_move_as_an_adjustment_is_refused(self):
+        pret, move = self._purchase_return()
+        before = JournalEntry.objects.filter(organisation=self.org).count()
+        ok, err = AccountingService.retry_gl_post(self.org, "stock_adjustment", str(move.id), self.user)
+        self.assertFalse(ok)
+        self.assertIn("purchase return", err)
+        self.assertEqual(JournalEntry.objects.filter(organisation=self.org).count(), before)
+
+    def test_a_real_unposted_adjustment_is_still_listed_next_to_a_purchase_return(self):
+        pret, move = self._purchase_return()
+        with patch.object(AccountingService, "post_stock_adjustment_journal"):
+            real = self._adjust("-1")
+        ids = [m.id for m in AccountingService.unposted_stock_adjustments(self.org)]
+        self.assertIn(real.id, ids)
+        self.assertNotIn(move.id, ids)
+
     def test_another_organisations_adjustments_never_appear(self):
         other_user, other = _setup("sa2_owner@example.com", "SA Org 2")
         self._adjust("-1")
