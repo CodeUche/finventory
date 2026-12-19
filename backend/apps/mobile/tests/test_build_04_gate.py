@@ -63,11 +63,13 @@ class GateTest(TestCase):
         r = client.get(CUSTOMERS)
         self.assertEqual((r.status_code, code(r)), (403, "mobile_access_off"))         # felt on the very next request
         Membership.objects.filter(user=self.owner).update(mobile_level="view")
-        r = client.post(CUSTOMERS, {"name": "X"}, format="json", HTTP_IDEMPOTENCY_KEY="k1")
+        sale = "/api/v1/sales/invoices/"
+        r = client.post(sale, {}, format="json", HTTP_IDEMPOTENCY_KEY="k1")
         self.assertEqual((r.status_code, code(r)), (403, "mobile_level_too_low"))
         Membership.objects.filter(user=self.owner).update(mobile_level="full")
-        r = client.post(CUSTOMERS, {"name": "X"}, format="json", HTTP_IDEMPOTENCY_KEY="k1")
-        self.assertEqual(r.status_code, 201, r.content)
+        r = client.post(sale, {}, format="json", HTTP_IDEMPOTENCY_KEY="k1")
+        self.assertNotEqual(code(r), "mobile_level_too_low")          # past the level check (the body is empty)
+        self.assertEqual(r.status_code, 400)
 
     def test_mark_read_is_the_one_write_allowed_at_view(self):
         client, _ = phone_for(self.owner, self.org, "view")

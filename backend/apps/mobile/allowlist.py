@@ -207,11 +207,6 @@ ALLOWLIST: dict = dict([
     _read(_N + "NotificationViewSet", "mark_all_read", ("marked",), methods=POST),
 
     # ── writes (Full only, Idempotency-Key mandatory) ──
-    ((_C + "CustomerViewSet", "create"), Entry(
-        level="full", methods=POST, needs_key=True, output=OUT_CUSTOMER, input_fields=IN_CUSTOMER)),
-    ((_I + "ProductViewSet", "create"), Entry(
-        level="full", methods=POST, needs_key=True, output=OUT_PRODUCT, input_fields=IN_PRODUCT,
-        fk_inputs={"category": "inventory.Category"})),
     # the two money writes (phone_sale_payment_rules.md): same service code as the desktop,
     # narrowed input, extra rules in apps/mobile/money.py. No edit, cancel or delete exists.
     ((_S + "InvoiceViewSet", "create"), Entry(
@@ -221,9 +216,6 @@ ALLOWLIST: dict = dict([
     ((_S + "InvoiceViewSet", "pay"), Entry(
         level="full", methods=POST, needs_key=True, output=OUT_PAYMENT, input_fields=IN_PAYMENT,
         rule="payment_create")),
-    ((_E + "ExpenseViewSet", "create"), Entry(
-        level="full", methods=POST, needs_key=True, output=OUT_EXPENSE, input_fields=IN_EXPENSE,
-        flag="MOBILE_ALLOW_EXPENSE_CREATE", rule="expense_create")),
 ])
 
 
