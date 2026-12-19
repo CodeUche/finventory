@@ -55,6 +55,13 @@ class PaidPlanRequiresPaymentTests(TestCase):
             self.assertEqual(response.status_code, 402, plan.slug)
         self.assertEqual(self._sub().plan.slug, before)
 
+    def test_a_plan_id_that_is_not_a_uuid_is_a_bad_request_not_a_server_error(self):
+        for url in (UPGRADE, TRIAL, "/api/v1/subscriptions/initiate-payment/"):
+            for bad in ("not-a-uuid", "12345", "", None):
+                response = self.api.post(url, {"plan_id": bad}, format="json",
+                                         HTTP_X_ORGANISATION_ID=str(self.org.id))
+                self.assertEqual(response.status_code, 400, (url, bad, getattr(response, "data", None)))
+
     def test_owner_can_still_move_to_the_free_plan(self):
         SubscriptionService.upgrade_plan(self.org, self.business)
         response = self._post(UPGRADE, Plan.objects.get(slug="free"))

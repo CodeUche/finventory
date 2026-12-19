@@ -5,6 +5,7 @@ import logging
 
 import requests as http_requests
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -250,7 +251,8 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
         plan_id = request.data.get("plan_id")
         try:
             plan = Plan.objects.get(id=plan_id, is_active=True)
-        except Plan.DoesNotExist:
+        except (Plan.DoesNotExist, DjangoValidationError, ValueError, TypeError):
+            # A missing, malformed or non-UUID plan_id is a bad request, not a server error.
             return Response({"error": "Plan not found."}, status=400)
 
         if plan.price == 0:
@@ -316,7 +318,8 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
 
         try:
             plan = Plan.objects.get(id=plan_id, is_active=True)
-        except Plan.DoesNotExist:
+        except (Plan.DoesNotExist, DjangoValidationError, ValueError, TypeError):
+            # A missing, malformed or non-UUID plan_id is a bad request, not a server error.
             return Response({"error": "Plan not found."}, status=400)
 
         if plan.price == 0:
@@ -540,7 +543,8 @@ class SubscriptionViewSet(viewsets.GenericViewSet):
 
         try:
             plan = Plan.objects.get(id=plan_id, is_active=True)
-        except Plan.DoesNotExist:
+        except (Plan.DoesNotExist, DjangoValidationError, ValueError, TypeError):
+            # A missing, malformed or non-UUID plan_id is a bad request, not a server error.
             return Response({"error": "Plan not found."}, status=400)
 
         # Free plan (price=0): activate with no expiry instead of starting a trial
