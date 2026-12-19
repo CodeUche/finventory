@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.4.14"
+version = "0.4.15"
 description = "Audity — Business Management App"
 authors = ["Audity"]
 license = ""

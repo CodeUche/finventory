@@ -11,4 +11,4 @@ Editing this file before a release is the difference between a user seeing
 "fix(bills): partial payment allocation + N+1 on dashboard tiles".
 
 ---
-Annual plans now give a full year, and paying for a partner plan now activates it properly.
+Partners can now pay yearly: the Annual choice on the partner plans shows the real yearly price and charges it. Saving or emailing an invoice PDF now works on the desktop app, and the payment pages notice your payment faster.
