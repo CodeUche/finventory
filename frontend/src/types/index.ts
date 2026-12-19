@@ -2102,3 +2102,18 @@ export interface StockReasonOption {
   label: string
   casualty: boolean
 }
+
+// ─── Mobile access (phone app levels) ─────────────────────────────────────────
+// Mirrors apps/mobile/views.py::_access_json (GET /mobile/access/ and PATCH /mobile/access/<id>/).
+export type MobileLevel = 'off' | 'view' | 'full'
+
+export interface MobileAccessMember {
+  membership_id: string
+  user_id: string
+  name: string
+  email: string
+  role: string
+  mobile_level: MobileLevel
+  /** False for roles that can never use the phone (employee, partner contact). */
+  can_use_phone: boolean
+}

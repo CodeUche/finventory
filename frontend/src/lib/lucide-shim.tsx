@@ -87,6 +87,7 @@ import {
   Package as _Package,
   PaperPlaneTilt as _PaperPlaneTilt,
   PencilSimple as _PencilSimple,
+  DeviceMobile as _DeviceMobile,
   Phone as _Phone,
   Play as _Play,
   Plus as _Plus,
@@ -244,6 +245,7 @@ export const Package = mk(_Package)
 export const PackageCheck = mk(_Package)
 export const Pencil = mk(_PencilSimple)
 export const Phone = mk(_Phone)
+export const Smartphone = mk(_DeviceMobile)
 export const PieChart = mk(_ChartPie)
 export const Play = mk(_Play)
 export const Plus = mk(_Plus)

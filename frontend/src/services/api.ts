@@ -2452,3 +2452,11 @@ export const cashApi = {
   adjustStockWithReport: (fields: Record<string, string>, file: File) =>
     _multipartPost('/inventory/movements/adjust/', file, 'attachment', fields),
 }
+
+// Owner/admin control of each person's phone level (apps/mobile). Desktop sign-in only; the
+// server refuses phone passes on these two addresses.
+export const mobileAccessApi = {
+  list: () => api.get<{ results: import('@/types').MobileAccessMember[] }>('/mobile/access/'),
+  setLevel: (membershipId: string, data: { mobile_level: string; password?: string; mfa_code?: string }) =>
+    api.patch<import('@/types').MobileAccessMember>(`/mobile/access/${membershipId}/`, data),
+}

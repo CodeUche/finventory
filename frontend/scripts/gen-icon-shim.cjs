@@ -29,7 +29,7 @@ const MAP = {
   Landmark:'Bank', LandmarkIcon:'Bank', Layers:'StackSimple', Layout:'Layout', LayoutDashboard:'SquaresFour',
   LayoutGrid:'GridFour', Loader2:'CircleNotch', Lock:'Lock', LogOut:'SignOut', Mail:'Envelope', MapPin:'MapPin',
   Maximize2:'ArrowsOut', Menu:'List', MessageCircle:'ChatCircle', MessageSquare:'ChatText', Minimize2:'ArrowsIn',
-  Minus:'Minus', MinusCircle:'MinusCircle', Moon:'Moon', Package:'Package', PackageCheck:'Package', Pencil:'PencilSimple', Phone:'Phone',
+  Minus:'Minus', MinusCircle:'MinusCircle', Moon:'Moon', Package:'Package', PackageCheck:'Package', Pencil:'PencilSimple', Phone:'Phone', Smartphone:'DeviceMobile',
   PieChart:'ChartPie', Play:'Play', Plus:'Plus', Printer:'Printer', Receipt:'Receipt',
   Heart:'Heart', Share2:'ShareNetwork', ShoppingBag:'ShoppingBag', Store:'Storefront',
   RefreshCw:'ArrowsClockwise',
