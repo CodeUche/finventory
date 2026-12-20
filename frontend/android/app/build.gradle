@@ -4,7 +4,7 @@ android {
     namespace "com.finventory.app"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.finventory.app"
+        applicationId "com.auditytechnologies.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
@@ -23,6 +23,22 @@ android {
         }
     }
 }
+
+// A release APK must hold only the phone bundle and must never point at a dev server.
+// Run `npm run build:phone && npx cap sync android` (without CAP_DEV_URL) before releasing.
+tasks.register('checkReleaseBundle') {
+    doLast {
+        def assets = file('src/main/assets')
+        if (new File(assets, 'capacitor.config.json').text.contains('"url"')) {
+            throw new GradleException('Release build refused: capacitor.config.json points at a dev server.')
+        }
+        def index = new File(assets, 'public/index.html')
+        if (!index.exists() || !index.text.contains('audity-phone-app')) {
+            throw new GradleException('Release build refused: assets/public is not the phone bundle.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'checkReleaseBundle' }
 
 repositories {
     flatDir{
