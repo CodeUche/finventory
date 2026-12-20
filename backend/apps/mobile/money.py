@@ -223,10 +223,14 @@ def payment_pre(request, org, pk, user=None):
 # ── inside the view's transaction ─────────────────────────────────────────────
 
 def _check_ceilings(user, org, amount, one_limit, what):
+    from apps.core.middleware import _set_org
     from .models import MobileDailyTotal
 
     if amount > Decimal(str(one_limit)):
         raise MoneyRefused(_limit_text(one_limit, what))
+    # The daily-total table is under row-level security: name the business before touching it
+    # (the same business the request already runs for, so this never widens anything).
+    _set_org(str(org.id))
     row, _ = MobileDailyTotal.objects.select_for_update().get_or_create(
         user=user, organisation=org, day=_today(), defaults={"total": Decimal("0"), "entries": 0},
     )
