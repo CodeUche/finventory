@@ -5,7 +5,11 @@ import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { Users } from '@phosphor-icons/react/dist/csr/Users'
 import { Package } from '@phosphor-icons/react/dist/csr/Package'
 import { DotsThreeOutline } from '@phosphor-icons/react/dist/csr/DotsThreeOutline'
-import { chooseBusiness, signOut, unlock, useSession, type Business } from './session'
+import { chooseBusiness, signOut, useSession, type Business } from './session'
+import { hasPin, usePinVersion } from './pin'
+import { LockScreen, PinSetup } from './screens/Lock'
+import Phones from './screens/Phones'
+import DeleteAccount from './screens/DeleteAccount'
 import { FEATURES, OFF_TEXT } from './config'
 import { useAutoLock } from './guard'
 import { replace, useRoute, type Route, type Tab } from './nav'
@@ -43,6 +47,8 @@ function screenFor(route: Route): ReactNode {
     case 'new-sale': return <NewSale />
     case 'record-payment': return <RecordPayment id={route.id} />
     case 'waiting': return <Waiting />
+    case 'phones': return <Phones />
+    case 'delete-account': return <DeleteAccount />
     case 'add-customer': return FEATURES.addRecords ? <AddCustomer /> : <Home />
     case 'add-product': return FEATURES.addRecords ? <AddProduct /> : <Home />
     case 'add-expense': return FEATURES.addRecords ? <AddExpense /> : <Home />
@@ -87,6 +93,7 @@ function Blocked({ title, text }: { title: string; text: string }) {
 export default function MobileApp() {
   const session = useSession()
   const route = useRoute()
+  usePinVersion()
   const away = useAutoLock(!!session && !session.locked)
   const orgKey = session?.org?.id
   useEffect(() => {
@@ -100,20 +107,8 @@ export default function MobileApp() {
 
   let body: ReactNode
   if (!session) body = <SignIn />
-  else if (session.locked) {
-    body = (
-      <div className="auth">
-        <div className="brand">AUDITY</div>
-        <div className="card stack">
-          <h1>Locked</h1>
-          <p>Audity locked itself because you were away.</p>
-          <div className="note">Test build: fingerprint and PIN are not built yet, so Unlock does not check who you are.</div>
-          <button className="btn primary" onClick={unlock}>Unlock</button>
-          <button className="btn text" onClick={() => void signOut()}>Sign out</button>
-        </div>
-      </div>
-    )
-  }
+  else if (!hasPin(session.user.id)) body = <PinSetup userId={session.user.id} />
+  else if (session.locked) body = <LockScreen userId={session.user.id} />
   else if (!session.org) {
     body = <PickBusiness businesses={session.businesses} />
   } else if (session.level === 'off') {

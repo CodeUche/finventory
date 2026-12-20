@@ -163,6 +163,7 @@ export default function NewSale() {
       </div>
       {estimate && <div className="note" role="status">Total shown is an estimate. The final total, with VAT, comes from the server when you save.</div>}
       {!estimate && <p className="cap">The server checks the final amount when you save.</p>}
+      <p className="cap">You cannot cancel a saved sale on the phone. Cancelling is done in the Audity desktop app.</p>
       {saver.error && <div className="err" role="alert">{saver.error}</div>}
       <button className="btn primary" disabled={saver.busy || !entries.length} onClick={() => void save()}>
         {saver.busy && <span className="spin" />}Save sale

@@ -426,8 +426,8 @@ export async function signOutEverywhere(): Promise<void> {
 }
 
 /** After the server closed the account: nothing left to ask it. */
-export function forgetEverything(): void {
-  wipe()
+export function forgetEverything(why = ''): void {
+  wipe(why)
 }
 
 /** After 5 wrong PIN tries or a lost PIN: the phone signs out and says why. */
