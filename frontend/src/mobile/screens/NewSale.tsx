@@ -12,7 +12,7 @@ import { Chips, Screen, Search, toast, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, usePaged } from '../bits'
 import { useSaver } from '../save'
 import { money, qty } from '../format'
-import { bumpQuantity, koboText, quantityProblem, scaled, totalKobo, type Line } from '../saleTotal'
+import { bumpQuantity, koboText, quantityProblem, totalRangeKobo, scaled, totalKobo, type Line } from '../saleTotal'
 import { FEATURES } from '../config'
 
 type Method = 'cash' | 'bank_transfer' | 'pos' | 'credit'
@@ -72,6 +72,8 @@ export default function NewSale() {
   const store = stores.data?.results.find((w) => w.is_default) ?? stores.data?.results[0]
   const total = totalKobo(entries.map(toLine))
   const estimate = entries.some(taxUnknown)
+  const range = totalRangeKobo(entries.map((e) => ({ ...toLine(e), taxUnknown: taxUnknown(e) })))
+  const totalWords = range.low === range.high ? money(koboText(total)) : `${money(koboText(range.low))} to ${money(koboText(range.high))}`
 
   function add(p: PhoneProduct) {
     setEntries((list0) => list0.some((e) => e.product.id === p.id)
@@ -107,7 +109,7 @@ export default function NewSale() {
           // the due date of a credit sale itself, so the phone sends neither.
         },
         title: 'New sale',
-        detail: `${customer ? customer.name.replace(/[\r\n]+/g, ' ').slice(0, 40) : 'Walk-in customer'}${estimate ? ', about ' : ', '}${money(koboText(total))}`,
+        detail: `${customer ? customer.name.replace(/[\r\n]+/g, ' ').slice(0, 40) : 'Walk-in customer'}${estimate ? ', about ' : ', '}${totalWords}`,
       })
       if (result.state === 'sent') { id = result.data.id; totalText = result.data.total_amount } else waiting = true
     })
@@ -159,9 +161,9 @@ export default function NewSale() {
       <div className="fld"><label>Note (optional)<input className="inp" style={{ display: 'block', marginTop: 6 }} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" /></label></div>
 
       <div className="card">
-        <KV label={method === 'credit' ? 'Total to pay later' : 'Total to collect'} value={money(koboText(total))} total />
+        <KV label={method === 'credit' ? 'Total to pay later' : 'Total to collect'} value={totalWords} total />
       </div>
-      {estimate && <div className="note" role="status">Total shown is an estimate. The final total, with VAT, comes from the server when you save.</div>}
+      {estimate && <div className="note" role="status">Total shown is an estimate, because VAT may or may not already be in the price. The final total comes from the server when you save.</div>}
       {!estimate && <p className="cap">The server checks the final amount when you save.</p>}
       <p className="cap">You cannot cancel a saved sale on the phone. Cancelling is done in the Audity desktop app.</p>
       {saver.error && <div className="err" role="alert">{saver.error}</div>}

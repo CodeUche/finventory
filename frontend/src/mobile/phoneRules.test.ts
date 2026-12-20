@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bumpQuantity, quantityProblem } from './saleTotal'
+import { bumpQuantity, koboText, netKobo, quantityProblem, totalRangeKobo } from './saleTotal'
 import { paymentProblem } from './screens/RecordPayment'
 import { receiptText, shareReceipt, type Sharer } from './receipt'
 import type { PhoneInvoice } from '@/types/phone'
@@ -52,5 +52,24 @@ describe('receipt', () => {
     expect(await shareReceipt('t', 'x', [make('a', false, 'shared'), make('b', true, 'shared')])).toBe('shared')
     expect(await shareReceipt('t', 'x', [make('a', true, 'show'), make('b', true, 'shared')])).toBe('shared')
     expect(await shareReceipt('t', 'x', [make('a', false, 'shared')])).toBe('show')
+  })
+})
+
+describe('total before saving when the tax type is unknown', () => {
+  const line = { quantity: '2', unitPrice: '1000', vatRate: '7.5', inclusive: false }
+  it('shows both ends: price already holds VAT, or VAT on top', () => {
+    const r = totalRangeKobo([{ ...line, unitPrice: '1075', taxUnknown: true }])
+    expect(koboText(r.low)).toBe('2150.00')
+    expect(koboText(r.high)).toBe('2311.25')
+  })
+  it('is one exact figure when the tax type is known or there is no VAT', () => {
+    const known = totalRangeKobo([{ ...line, inclusive: true, unitPrice: '1075', taxUnknown: false }])
+    expect(known.low).toBe(known.high)
+    const none = totalRangeKobo([{ ...line, vatRate: '0', taxUnknown: false }])
+    expect(koboText(none.low)).toBe('2000.00')
+  })
+  it('works out "before tax" as total less VAT', () => {
+    expect(koboText(netKobo('2150.00', '150.00'))).toBe('2000.00')
+    expect(koboText(netKobo('3225.00', '225.00'))).toBe('3000.00')
   })
 })

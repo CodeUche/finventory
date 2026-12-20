@@ -66,3 +66,18 @@ export function bumpQuantity(quantity: string, by: number): string {
   const hundredths = (next % BigInt(100)).toString().padStart(2, '0').replace(/0+$/, '')
   return hundredths ? `${whole}.${hundredths}` : `${whole}`
 }
+
+/**
+ * What a sale can come to when the product's tax type is unknown: the lowest figure (price already holds the VAT)
+ * and the highest (VAT added on top). The server decides which one is right when the sale is saved.
+ */
+export function totalRangeKobo(lines: Array<Line & { taxUnknown: boolean }>): { low: bigint; high: bigint } {
+  const as = (inclusiveForUnknown: boolean) =>
+    totalKobo(lines.map((l) => (l.taxUnknown ? { ...l, inclusive: inclusiveForUnknown } : l)))
+  return { low: as(true), high: as(false) }
+}
+
+/** The amount before VAT, from the server's figures: total less VAT (an inclusive price makes "subtotal" a gross figure). */
+export function netKobo(total: string, tax: string): bigint {
+  return scaled(total, 2) - scaled(tax, 2)
+}

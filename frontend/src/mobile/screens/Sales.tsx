@@ -4,6 +4,7 @@ import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import type { PhoneInvoice } from '@/types/phone'
 import { request, useLevel, useSession } from '../session'
 import { toKobo } from '@/lib/decimalMoney'
+import { koboText, netKobo } from '../saleTotal'
 import { receiptText, shareReceipt } from '../receipt'
 import { PAYABLE } from './RecordPayment'
 import { go } from '../nav'
@@ -73,7 +74,7 @@ export function InvoiceView({ id }: { id: string }) {
             ))}
           </div>
           <div className="card">
-            <KV label="Before tax" value={money(inv.subtotal)} />
+            <KV label="Before tax" value={money(koboText(netKobo(inv.total_amount, inv.tax_amount)))} />
             <KV label="VAT" value={money(inv.tax_amount)} />
             <KV label="Total" value={money(inv.total_amount)} total />
             <KV label="Paid" value={money(inv.amount_paid)} />

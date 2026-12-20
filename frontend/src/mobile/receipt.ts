@@ -12,6 +12,7 @@ import { Capacitor } from '@capacitor/core'
 import type { PhoneInvoice } from '@/types/phone'
 import { toKobo } from '@/lib/decimalMoney'
 import { day, money, qty } from './format'
+import { koboText, netKobo } from './saleTotal'
 
 const TAX_LINE: Record<string, string> = {
   submitted: 'Sent to the tax authority, waiting for approval.',
@@ -30,7 +31,7 @@ export function receiptText(inv: PhoneInvoice, business: string): string {
     lines.push(`${qty(item.quantity)} x ${oneLine(item.product_name)} @ ${money(item.unit_price)} = ${money(item.line_total)}`)
   }
   lines.push('')
-  lines.push(`Before tax: ${money(inv.subtotal)}`)
+  lines.push(`Before tax: ${money(koboText(netKobo(inv.total_amount, inv.tax_amount)))}`)
   // Only a business that charged VAT shows a VAT line (a business that does not charge it must not look like it did).
   if (toKobo(inv.tax_amount) > BigInt(0)) lines.push(`VAT: ${money(inv.tax_amount)}`)
   lines.push(`Total: ${money(inv.total_amount)}`)

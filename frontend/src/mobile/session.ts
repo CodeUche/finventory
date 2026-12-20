@@ -223,6 +223,8 @@ function noteFailure(e: ApiError): void {
   if (!view || !view.org) return
   if (e.code === 'mobile_access_off') setLevel('off')
   else if (e.code === 'mobile_level_too_low' && view.level === 'full') setLevel('view')
+  // Whatever the owner changed, ask the server for the real level now (not on the call that is failing).
+  if (e.code === 'mobile_access_off' || e.code === 'mobile_level_too_low') setTimeout(() => void refreshAccess(), 0)
 }
 
 async function attempt<T>(path: string, opts: RequestOptions): Promise<T> {

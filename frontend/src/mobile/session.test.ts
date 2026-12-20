@@ -197,3 +197,39 @@ describe('lists on a dropped connection', () => {
     await expect(session.list('/inventory/products/', { slim: '2' })).rejects.toMatchObject({ status: 0 })
   })
 })
+
+describe('owner changes the level while the phone is open', () => {
+  it('follows the server down to View and back up from Off', async () => {
+    let level = 'full'
+    fakeFetch((c) => {
+      if (c.url === '/mobile/auth/login/') return reply(200, signedIn())
+      if (c.url === '/mobile/me/') return reply(200, { user: signedIn().user, businesses: [{ ...BIZ, mobile_level: level }] })
+      return reply(200, {})
+    })
+    await session.signIn('a@b.co', 'x'.repeat(10))
+    expect(session.__peek()).toBe('full')
+    level = 'view'
+    await session.refreshAccess()
+    expect(session.__peek()).toBe('view')
+    level = 'off'
+    await session.refreshAccess()
+    expect(session.__peek()).toBe('off')
+    level = 'full'
+    await session.refreshAccess()
+    expect(session.__peek()).toBe('full')
+  })
+
+  it('looks again straight after a level refusal', async () => {
+    let level = 'full'
+    const calls = fakeFetch((c) => {
+      if (c.url === '/mobile/auth/login/') return reply(200, signedIn())
+      if (c.url === '/mobile/me/') return reply(200, { user: signedIn().user, businesses: [{ ...BIZ, mobile_level: level }] })
+      return reply(403, { error: { code: 'mobile_level_too_low', message: 'no' } })
+    })
+    await session.signIn('a@b.co', 'x'.repeat(10))
+    level = 'view'
+    await expect(session.request('/sales/invoices/', { method: 'POST', body: {} })).rejects.toBeTruthy()
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/mobile/me/')).toBe(true))
+    expect(session.__peek()).toBe('view')
+  })
+})
