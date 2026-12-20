@@ -20,6 +20,12 @@ describe('payment status checks are never served from the 5 minute cache', () =>
     expect(isLiveStatusUrl(undefined)).toBe(false)
   })
 
+  it('never keeps the list of a person\'s signed-in phones', () => {
+    expect(isLiveStatusUrl('/mobile/access/3f2a-1/sessions/')).toBe(true)
+    expect(isLiveStatusUrl('/mobile/access/')).toBe(false)
+    expect(isLiveStatusUrl('/mobile/access/3f2a-1/')).toBe(false)
+  })
+
   it('goes to the server even when a fresh "pending" answer is saved', async () => {
     let reachedServer = 0
     const res = await api.get('/subscriptions/check-payment/', {

@@ -4,11 +4,12 @@ import { confirmDialog, promptDialog } from '@/lib/dialog'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ensureDocumentFonts } from '@/lib/documentFonts'
 import { brandColorToSave } from '@/lib/brandColor'
-import { User, Building2, Shield, Loader2, Camera, CreditCard, CheckCircle, Mail, Lock, Unlock, LandmarkIcon, UsersRound, UserPlus, X, ChevronDown, ChevronUp, ChevronRight, Bot, Layout, Copy, Trash2, ShieldCheck, Key, Clock, XCircle, Send, Globe, AlertTriangle, Wifi, WifiOff, RefreshCw, Activity, FileText, GitBranch, Upload, GraduationCap, Bell } from 'lucide-react'
+import { User, Building2, Shield, Loader2, Camera, CreditCard, CheckCircle, Mail, Lock, Unlock, LandmarkIcon, UsersRound, UserPlus, X, ChevronDown, ChevronUp, ChevronRight, Bot, Layout, Copy, Trash2, ShieldCheck, Key, Clock, XCircle, Send, Globe, AlertTriangle, Wifi, WifiOff, RefreshCw, Activity, FileText, GitBranch, Upload, GraduationCap, Bell, Smartphone } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { authApi, orgApi, paymentGatewayApi, accountingApi, teamApi, urlToDataUrl, partnerApi, einvoicingApi, notificationApi } from '@/services/api'
 import { SUPPORTED_CURRENCIES, apiErrorMessage } from '@/lib/utils'
 import ImportPage from '@/pages/ImportPage'
+import MobileAccessPanel from '@/components/settings/MobileAccessPanel'
 import type { FirsConfig, FirsStats, FirsSubmission, SandboxProgress, GoLiveChecklist } from '@/types'
 import type { AxiosError } from 'axios'
 import { useAuthStore } from '@/store/authStore'
@@ -88,7 +89,7 @@ const TIMEOUT_OPTIONS: { value: TimeoutOption; label: string }[] = [
   { value: '4h', label: '4 hours (recommended)' },
 ]
 
-type Tab = 'profile' | 'security' | 'payments' | 'email' | 'periods' | 'team' | 'invoice_templates' | 'ai' | 'access' | 'whitelabel' | 'firs' | 'gl_mapping' | 'import' | 'bank' | 'notifications'
+type Tab = 'profile' | 'security' | 'payments' | 'email' | 'periods' | 'team' | 'invoice_templates' | 'ai' | 'access' | 'whitelabel' | 'firs' | 'gl_mapping' | 'import' | 'bank' | 'notifications' | 'mobile'
 
 // Tender types offered at POS checkout / invoice collection. Matches the
 // backend's PAYMENT_TYPE_CHOICES (apps/tenancy/models.py) — kept in sync
@@ -1282,6 +1283,7 @@ export default function SettingsPage() {
     { id: 'profile',           label: 'Profile',            icon: User },
     { id: 'invoice_templates', label: 'Templates',          icon: Layout,     ownerOnly: true },
     { id: 'team',              label: 'Team',               icon: UsersRound, ownerOnly: true, partnerRestricted: true },
+    { id: 'mobile',            label: 'Mobile access',      icon: Smartphone, ownerOnly: true, partnerRestricted: true },
     { id: 'security',          label: 'Security',           icon: Shield,     partnerRestricted: true },
     { id: 'notifications',     label: 'Notifications',      icon: Bell },
     { id: 'email',             label: 'Email',              icon: Mail,       ownerOnly: true },
@@ -1301,6 +1303,7 @@ export default function SettingsPage() {
   const tabs = allTabs.filter((t) => {
     if (t.partnerRestricted && isPartnerAccountant) return false
     if (t.ownerOnly && !isOwner) return false
+    if (t.id === 'mobile' && memberRole !== 'owner' && memberRole !== 'admin') return false
     if (t.requiresSettings && !hasSettingsPerm) return false
     if (t.requiresPlan && planModules !== null && !planModules.includes(t.requiresPlan) && !user?.is_superuser) return false
     return true
@@ -1955,6 +1958,9 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
+
+      {/* ── Mobile access (phone app levels) ── */}
+      {activeTab === 'mobile' && <MobileAccessPanel />}
 
       {/* ── Team Members ── */}
       {activeTab === 'team' && (

@@ -2452,3 +2452,22 @@ export const cashApi = {
   adjustStockWithReport: (fields: Record<string, string>, file: File) =>
     _multipartPost('/inventory/movements/adjust/', file, 'attachment', fields),
 }
+
+// Owner/admin control of each person's phone level (apps/mobile). Desktop sign-in only; the
+// server refuses phone passes on these two addresses.
+export const mobileAccessApi = {
+  list: () => api.get<{ results: import('@/types').MobileAccessMember[] }>('/mobile/access/'),
+  setLevel: (membershipId: string, data: { mobile_level: string; password?: string; mfa_code?: string }) =>
+    api.patch<import('@/types').MobileAccessMember>(`/mobile/access/${membershipId}/`, data),
+}
+
+// Owner/admin view of one person's signed-in phones. ASSUMED addresses (see lib/mobileAccess.ts):
+// GET list, DELETE one, POST revoke-all, all under the person's membership id.
+export const mobileSessionsApi = {
+  list: (membershipId: string) =>
+    api.get<{ results: import('@/types').MobilePhoneSession[] }>(`/mobile/access/${membershipId}/sessions/`),
+  revoke: (membershipId: string, sessionId: string) =>
+    api.delete<{ signed_out: boolean }>(`/mobile/access/${membershipId}/sessions/${sessionId}/`),
+  revokeAll: (membershipId: string) =>
+    api.post<{ signed_out: number }>(`/mobile/access/${membershipId}/sessions/revoke-all/`),
+}

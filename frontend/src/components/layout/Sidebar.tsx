@@ -9,7 +9,7 @@ import {
   MapPin, ClipboardCheck, GraduationCap, ShoppingCart,
   User, Layout, Mail, Lock, Bot, Globe, Upload, GitBranch,
   ChevronLeft, LayoutGrid, Zap, Wallet, Store,
-  CalendarDays, Bell, RotateCcw,
+  CalendarDays, Bell, RotateCcw, Smartphone,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { authApi } from '@/services/api'
@@ -263,6 +263,7 @@ export default function Sidebar({ open, onClose, billingOnly = false }: SidebarP
     { id: 'invoice_templates', label: 'Templates',         icon: Layout,     group: 'WORKSPACE',     ownerOnly: true },
     { id: 'team',              label: 'Team',              icon: UsersRound, group: 'WORKSPACE',     ownerOnly: true, partnerRestricted: true },
     { id: 'access',            label: 'Accountant Access', icon: ShieldCheck,group: 'WORKSPACE',     ownerOnly: true, partnerRestricted: true },
+    { id: 'mobile',            label: 'Mobile access',     icon: Smartphone, group: 'WORKSPACE',     ownerOnly: true, partnerRestricted: true },
     { id: 'email',             label: 'Email',             icon: Mail,       group: 'COMMUNICATIONS',ownerOnly: true },
     { id: 'bank',              label: 'Banking',           icon: Landmark,   group: 'FINANCE',       ownerOnly: true },
     // Where a merchant enters their OWN gateway keys. Without this entry the
@@ -280,6 +281,7 @@ export default function Sidebar({ open, onClose, billingOnly = false }: SidebarP
   const visibleSettingsTabs = settingsTabs.filter((t) => {
     if (t.partnerRestricted && isPartnerAccountant) return false
     if (t.ownerOnly && !isOwnerOrAdmin) return false
+    if (t.id === 'mobile' && memberRole !== 'owner' && memberRole !== 'admin') return false
     if (t.requiresSettings && !hasSettingsPerm) return false
     if (t.requiresPlan && planModules !== null && !planModules.includes(t.requiresPlan) && !user?.is_superuser) return false
     return true
