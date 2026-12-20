@@ -133,3 +133,36 @@ export function mobileAccessErrorMessage(err: unknown, fallback = 'Something wen
   if (status && status >= 500) return 'Audity had a problem on the server. Please try again in a moment.'
   return message && message.length < 200 ? message : fallback
 }
+
+// ── Phone sessions (owner/admin view of one person's signed-in phones) ──
+
+export function platformLabel(p: string): string {
+  return p === 'ios' ? 'iPhone' : p === 'android' ? 'Android' : 'Phone'
+}
+
+/** "Samsung Galaxy A15" or, when the phone gave no name, "Android phone". */
+export function deviceLabel(s: { device_name: string; platform: string }): string {
+  return s.device_name?.trim() || `${platformLabel(s.platform)} phone`
+}
+
+/** Plain "last used" text. Never signed-in-and-used gives "Not used yet". */
+export function lastUsedText(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return 'Not used yet'
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return 'Not used yet'
+  const minutes = Math.floor((now - t) / 60_000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`
+  const days = Math.floor(hours / 24)
+  return `${days} day${days === 1 ? '' : 's'} ago`
+}
+
+export function revokeOneConfirmText(who: string, s: { device_name: string; platform: string }): string {
+  return `Sign ${who} out of ${deviceLabel(s)}?\n\nThat phone will be signed out within seconds and must sign in again with a password. Their phone access level stays the same.`
+}
+
+export function revokeAllConfirmText(who: string, count: number): string {
+  return `Sign ${who} out of ${count === 1 ? 'their 1 phone' : `all ${count} phones`}?\n\nEvery phone will be signed out within seconds and must sign in again. Their phone access level stays the same. To stop them using the phone app, set their access to Off.`
+}

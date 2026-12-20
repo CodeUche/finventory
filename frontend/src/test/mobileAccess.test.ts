@@ -108,3 +108,31 @@ describe('mobileAccessErrorMessage', () => {
     expect(isLockedOut(apiError(400, 'wrong_password'))).toBe(false)
   })
 })
+
+import { platformLabel, deviceLabel, lastUsedText, revokeOneConfirmText, revokeAllConfirmText } from '@/lib/mobileAccess'
+
+describe('phone sessions text', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z')
+  it('names the device, or falls back to the platform', () => {
+    expect(deviceLabel({ device_name: ' Samsung A15 ', platform: 'android' })).toBe('Samsung A15')
+    expect(deviceLabel({ device_name: '', platform: 'android' })).toBe('Android phone')
+    expect(deviceLabel({ device_name: '', platform: 'ios' })).toBe('iPhone phone')
+    expect(platformLabel('x')).toBe('Phone')
+  })
+  it('says when a phone was last used in plain words', () => {
+    expect(lastUsedText(null, now)).toBe('Not used yet')
+    expect(lastUsedText('nonsense', now)).toBe('Not used yet')
+    expect(lastUsedText('2026-12-20T11:59:30Z', now)).toBe('Just now')
+    expect(lastUsedText('2026-12-20T11:59:00Z', now)).toBe('1 minute ago')
+    expect(lastUsedText('2026-12-20T09:00:00Z', now)).toBe('3 hours ago')
+    expect(lastUsedText('2026-12-18T12:00:00Z', now)).toBe('2 days ago')
+  })
+  it('writes confirm text without dashes and with the person name', () => {
+    const one = revokeOneConfirmText('Tunde', { device_name: 'Tecno', platform: 'android' })
+    expect(one).toContain('Tunde')
+    expect(one).toContain('Tecno')
+    expect(revokeAllConfirmText('Tunde', 1)).toContain('their 1 phone')
+    expect(revokeAllConfirmText('Tunde', 3)).toContain('all 3 phones')
+    expect(one + revokeAllConfirmText('T', 2)).not.toMatch(/[\u2013\u2014]/)
+  })
+})

@@ -2460,3 +2460,14 @@ export const mobileAccessApi = {
   setLevel: (membershipId: string, data: { mobile_level: string; password?: string; mfa_code?: string }) =>
     api.patch<import('@/types').MobileAccessMember>(`/mobile/access/${membershipId}/`, data),
 }
+
+// Owner/admin view of one person's signed-in phones. ASSUMED addresses (see lib/mobileAccess.ts):
+// GET list, DELETE one, POST revoke-all, all under the person's membership id.
+export const mobileSessionsApi = {
+  list: (membershipId: string) =>
+    api.get<{ results: import('@/types').MobilePhoneSession[] }>(`/mobile/access/${membershipId}/sessions/`),
+  revoke: (membershipId: string, sessionId: string) =>
+    api.delete<{ signed_out: boolean }>(`/mobile/access/${membershipId}/sessions/${sessionId}/`),
+  revokeAll: (membershipId: string) =>
+    api.post<{ signed_out: number }>(`/mobile/access/${membershipId}/sessions/revoke-all/`),
+}
