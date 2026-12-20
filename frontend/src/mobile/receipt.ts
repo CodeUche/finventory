@@ -20,12 +20,14 @@ const TAX_LINE: Record<string, string> = {
   bypassed: 'Will be reported to the tax authority in the daily batch.',
 }
 
+const oneLine = (v: string | null | undefined) => (v ?? '').replace(/[\r\n]+/g, ' ').trim()
+
 export function receiptText(inv: PhoneInvoice, business: string): string {
-  const lines: string[] = [business, `Receipt ${inv.invoice_number}`, day(inv.issue_date)]
-  if (inv.customer_name) lines.push(`Customer: ${inv.customer_name}`)
+  const lines: string[] = [oneLine(business), `Receipt ${inv.invoice_number}`, day(inv.issue_date)]
+  if (inv.customer_name) lines.push(`Customer: ${oneLine(inv.customer_name)}`)
   lines.push('')
   for (const item of inv.items) {
-    lines.push(`${qty(item.quantity)} x ${item.product_name} @ ${money(item.unit_price)} = ${money(item.line_total)}`)
+    lines.push(`${qty(item.quantity)} x ${oneLine(item.product_name)} @ ${money(item.unit_price)} = ${money(item.line_total)}`)
   }
   lines.push('')
   lines.push(`Before tax: ${money(inv.subtotal)}`)
@@ -52,6 +54,23 @@ export interface Sharer {
 interface SharePlugin { share: (o: { title: string; text: string; dialogTitle?: string }) => Promise<unknown> }
 
 const isCancel = (e: unknown) => e instanceof DOMException && e.name === 'AbortError'
+
+export const CLIPBOARD_MS = 60_000
+
+/** About a minute after copying, wipe the receipt from the clipboard unless the person has copied something else. */
+export function clearClipboardLater(text: string, ms = CLIPBOARD_MS): void {
+  setTimeout(() => {
+    void (async () => {
+      try {
+        let current: string | null = null
+        try { current = await navigator.clipboard.readText() } catch { current = null }   // not readable: clear anyway
+        if (current === null || current === text) await navigator.clipboard.writeText('')
+      } catch {
+        // Nothing more can be done.
+      }
+    })()
+  }, ms)
+}
 
 export const SHARERS: Sharer[] = [
   {
@@ -87,6 +106,7 @@ export const SHARERS: Sharer[] = [
     share: async (_title, text) => {
       try {
         await navigator.clipboard.writeText(text)
+        clearClipboardLater(text)
         return 'copied'
       } catch {
         return 'show'

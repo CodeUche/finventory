@@ -110,6 +110,15 @@ tasks.register('checkReleaseBundle') {
         if (!index.exists() || !index.text.contains('audity-phone-app')) {
             throw new GradleException('Release build refused: assets/public is not the phone bundle.')
         }
+        // The phone bundle must talk to the live server over https. If the host is missing, the bundle was
+        // built without the production address (or with a local one) and must not be released.
+        def host = 'https://api.auditytechnologies.com'
+        def found = false
+        new File(assets, 'public/assets').eachFileMatch(~/.*\.js/) { f -> if (f.text.contains(host)) found = true }
+        if (!found) {
+            throw new GradleException("Release build refused: the phone bundle does not contain ${host}. " +
+                'Run `npm run build:phone` (it needs VITE_API_BASE_URL=https://... from .env.cloud) and `npx cap sync android`.')
+        }
     }
 }
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'checkReleaseBundle' }

@@ -52,7 +52,7 @@ export function InvoiceView({ id }: { id: string }) {
   async function share(sale: PhoneInvoice) {
     const body = receiptText(sale, session?.org?.name ?? '')
     const result = await shareReceipt(`Receipt ${sale.invoice_number}`, body)
-    if (result === 'copied') toast('Receipt copied. Paste it into WhatsApp or a message.')
+    if (result === 'copied') toast('Receipt copied. Paste it into WhatsApp or a message. It clears from the clipboard in about a minute.')
     else if (result === 'show') setText(body)
   }
 

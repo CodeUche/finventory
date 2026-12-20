@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { readJson, removeText, writeJson } from './storage'
-import { signOutBecause } from './session'
+import { registerWipe, signOutBecause } from './session'
 
 const KEY = 'audity.phone.pin.v1'
 const ROUNDS = 150_000
@@ -19,6 +19,10 @@ export const PIN_PATTERN = /^\d{6}$/
 interface PinRecord { v: 1; userId: string; salt: string; hash: string; rounds: number }
 
 let wrong = 0
+/** When the PIN was last typed correctly. Money actions ask again after 60 seconds. */
+let lastEntry = 0
+export const REENTER_MS = 60_000
+export const pinEnteredRecently = (): boolean => Date.now() - lastEntry <= REENTER_MS
 let version = 0
 const listeners = new Set<() => void>()
 const bump = () => { version += 1; listeners.forEach((fn) => fn()) }
@@ -60,6 +64,7 @@ export async function setPin(userId: string, pin: string): Promise<void> {
   const rec: PinRecord = { v: 1, userId, salt: toHex(salt), hash: await derive(pin, salt, ROUNDS), rounds: ROUNDS }
   writeJson(KEY, rec)
   wrong = 0
+  lastEntry = Date.now()
   bump()
 }
 
@@ -71,6 +76,7 @@ export async function checkPin(userId: string, pin: string): Promise<PinResult> 
   const good = (await derive(pin, fromHex(rec.salt), rec.rounds)) === rec.hash
   if (good) {
     wrong = 0
+    lastEntry = Date.now()
     return { ok: true }
   }
   wrong += 1
@@ -87,6 +93,7 @@ export async function checkPin(userId: string, pin: string): Promise<PinResult> 
 export function clearPin(): void {
   removeText(KEY)
   wrong = 0
+  lastEntry = 0
   bump()
 }
 
@@ -112,3 +119,6 @@ export const biometric = {
     }
   },
 }
+
+// Signing out for good forgets the PIN too (a lock without a sign-in has nothing to protect).
+registerWipe(clearPin)

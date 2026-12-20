@@ -15,11 +15,12 @@ import { Capacitor } from '@capacitor/core'
 import { APP_VERSION } from './config'
 import { readText, writeText } from './storage'
 
-// Only a full web address or a path starting with one slash is accepted; anything else
-// (for example a shell that rewrote "/api/v1" into a file path) falls back to the same-site path.
+// A release bundle only ever talks to an https address (the build refuses anything else). In tests and in the
+// local test bundle a path starting with one slash is also fine, for the same-site proxy.
 const configured = import.meta.env.VITE_API_BASE_URL ?? ''
-const BASE = (/^https:\/\//.test(configured) || /^http:\/\//.test(configured) || /^\/(?!\/)/.test(configured)
-  ? configured : '/api/v1').replace(/\/+$/, '')
+const release = typeof __PHONE_RELEASE__ !== 'undefined' && __PHONE_RELEASE__
+const BASE = (/^https:\/\//.test(configured) || (!release && (/^http:\/\//.test(configured) || /^\/(?!\/)/.test(configured)))
+  ? configured : release ? 'https://invalid.invalid' : '/api/v1').replace(/\/+$/, '')
 
 /** What the owner chose for this person on this phone: Off, View (read only) or Full. */
 export type Level = 'off' | 'view' | 'full'
@@ -83,6 +84,7 @@ export function clearNotice(): void {
 export function currentScope(): { userId: string; orgId: string } | null {
   return view && orgId ? { userId: view.user.id, orgId } : null
 }
+export const currentUserId = (): string | null => view?.user.id ?? null
 export const isSignedIn = (): boolean => passes !== null
 
 export class ApiError extends Error {
@@ -137,6 +139,8 @@ export interface RequestOptions {
   params?: Record<string, string | number | undefined>
   /** One key per save attempt, the same key again on a retry. */
   idempotencyKey?: string
+  /** Extra headers for this call only (for example when a waiting item was first saved). */
+  headers?: Record<string, string>
 }
 
 async function send(path: string, opts: RequestOptions, anonymous = false): Promise<Response> {
@@ -151,6 +155,7 @@ async function send(path: string, opts: RequestOptions, anonymous = false): Prom
     if (orgId) headers['X-Organisation-ID'] = orgId
   }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
+  Object.assign(headers, opts.headers)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30_000)
   try {
@@ -396,8 +401,13 @@ export async function refreshAccess(): Promise<void> {
 }
 
 // ── Sign out and lock ───────────────────────────────────────────────────────
-/** The one wipe: passes, the person, and the screen history. */
+/** Things that must go when this phone signs out for good (the waiting list and the PIN). Set by queue.ts and pin.ts. */
+const onWipe = new Set<() => void>()
+export function registerWipe(fn: () => void): void { onWipe.add(fn) }
+
+/** The one wipe: passes, the person, the waiting list, the PIN and the screen history. */
 function wipe(why = ''): void {
+  onWipe.forEach((fn) => { try { fn() } catch { /* a failed cleanup must not stop the sign-out */ } })
   generation += 1
   passes = null
   orgId = null

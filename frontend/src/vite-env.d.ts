@@ -16,3 +16,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+/** Set by the phone build only: true for a release bundle (https server only). */
+declare const __PHONE_RELEASE__: boolean | undefined

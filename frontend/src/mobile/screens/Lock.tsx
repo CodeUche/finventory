@@ -1,7 +1,9 @@
 /** The PIN screens: choose a PIN after signing in, and unlock after the app locked itself. */
 import { useEffect, useState, type FormEvent } from 'react'
-import { biometric, checkPin, clearPin, MAX_TRIES, PIN_PATTERN, pinProblem, setPin } from '../pin'
-import { signOut, unlock } from '../session'
+import { biometric, checkPin, MAX_TRIES, PIN_PATTERN, pinProblem, setPin } from '../pin'
+import { currentUserId, unlock } from '../session'
+import { finishPinAsk, usePinAsk } from '../guard'
+import { SignOutButton } from './SignOutButton'
 import { Field } from '../ui'
 
 export function PinSetup({ userId }: { userId: string }) {
@@ -36,7 +38,43 @@ export function PinSetup({ userId }: { userId: string }) {
         <Field label="Type the PIN again" type="password" inputMode="numeric" maxLength={6} autoComplete="off" value={again} onChange={(e) => setAgain(e.target.value.replace(/\D/g, ''))} />
         {error && <div className="err" role="alert">{error}</div>}
         <button className="btn primary" disabled={busy}>{busy && <span className="spin" />}Save PIN</button>
-        <button type="button" className="btn text" onClick={() => void signOut()}>Sign out</button>
+        <SignOutButton className="btn text" />
+      </form>
+    </div>
+  )
+}
+
+/** The PIN box that comes up before a sale, a payment, a removal or "sign out everywhere" when the PIN was typed over a minute ago. */
+export function PinPrompt() {
+  const ask = usePinAsk()
+  const [pin, setPinText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!ask) return null
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    const user = currentUserId()
+    if (!user || !PIN_PATTERN.test(pin)) return setError('Type your 6-digit PIN.')
+    setBusy(true)
+    try {
+      const r = await checkPin(user, pin)
+      setPinText('')
+      if (r.ok) { setError(''); finishPinAsk(true) }
+      else if ('signedOut' in r) { setError(''); finishPinAsk(false) }
+      else setError(`That PIN is not right. ${r.left} ${r.left === 1 ? 'try' : 'tries'} left before Audity signs you out.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="cover" style={{ zIndex: 90, alignItems: 'center', background: 'rgba(17,17,17,.55)' }} role="dialog" aria-modal="true" aria-label="Type your PIN">
+      <form className="card stack" style={{ width: 'calc(100% - 32px)', maxWidth: 380, padding: 20, letterSpacing: 0, fontSize: 16, fontWeight: 400 }} onSubmit={(e) => void submit(e)}>
+        <h1 style={{ fontSize: 20 }}>Type your PIN</h1>
+        <p className="muted">To {ask.action.toLowerCase()}, please type your PIN again.</p>
+        <Field label="PIN" type="password" inputMode="numeric" maxLength={6} autoComplete="off" autoFocus value={pin} onChange={(e) => setPinText(e.target.value.replace(/\D/g, ''))} />
+        {error && <div className="err" role="alert">{error}</div>}
+        <button className="btn primary" disabled={busy}>{busy && <span className="spin" />}Continue</button>
+        <button type="button" className="btn text" onClick={() => { setError(''); finishPinAsk(false) }}>Cancel</button>
       </form>
     </div>
   )
@@ -77,7 +115,7 @@ export function LockScreen({ userId }: { userId: string }) {
         {error && <div className="err" role="alert">{error}</div>}
         <button className="btn primary" disabled={busy}>{busy && <span className="spin" />}Unlock</button>
         {finger && <button type="button" className="btn outline" onClick={() => void biometric.verify().then((ok) => { if (ok) unlock() })}>Use fingerprint</button>}
-        <button type="button" className="btn text" onClick={() => { clearPin(); void signOut() }}>Forgot your PIN? Sign out</button>
+        <SignOutButton className="btn text" label="Forgot your PIN? Sign out" />
       </form>
     </div>
   )

@@ -1,6 +1,7 @@
 /** The honest list of sales and payments saved on this phone that have not reached the server yet. */
 import { useState } from 'react'
 import { flushQueue, removeItem, retryItem, useQueue, type QueueItem } from '../queue'
+import { confirmItsYou } from '../guard'
 import { Screen, toast } from '../ui'
 import { day } from '../format'
 
@@ -31,12 +32,12 @@ function ItemRow({ item }: { item: QueueItem }) {
         <span className={item.state === 'failed' ? 'pill r' : 'pill y'}>{item.state === 'failed' ? 'Not sent' : 'Waiting to send'}</span>
       </span>
       <div style={{ width: '100%', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {item.state === 'failed' && <button className="btn outline" style={{ flex: 1 }} disabled={busy} onClick={() => void again()}>Try again</button>}
+        {item.state === 'failed' && !item.expired && <button className="btn outline" style={{ flex: 1 }} disabled={busy} onClick={() => void again()}>Try again</button>}
         {!asking && <button className="btn text" style={{ flex: 1 }} onClick={() => setAsking(true)}>Remove</button>}
         {asking && (
           <>
             <span className="cap" style={{ width: '100%' }}>This will not be sent and it will be gone from this phone. Remove it?</span>
-            <button className="btn primary" style={{ flex: 1 }} onClick={() => removeItem(item.id)}>Yes, remove</button>
+            <button className="btn primary" style={{ flex: 1 }} onClick={() => void confirmItsYou('Remove this item').then((ok) => { if (ok) removeItem(item.id) })}>Yes, remove</button>
             <button className="btn outline" style={{ flex: 1 }} onClick={() => setAsking(false)}>Keep it</button>
           </>
         )}

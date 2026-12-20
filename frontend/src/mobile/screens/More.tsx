@@ -1,7 +1,9 @@
 /** Account, phone access, plan, waiting items, lock and sign out. */
 import { useState } from 'react'
 import { go } from '../nav'
-import { leaveBusiness, lock, loadPlan, signOut, signOutEverywhere, useSession } from '../session'
+import { leaveBusiness, lock, loadPlan, signOutEverywhere, useSession } from '../session'
+import { confirmItsYou } from '../guard'
+import { SignOutButton } from './SignOutButton'
 import { VIEW_TEXT, APP_VERSION } from '../config'
 import { planLine } from '../plan'
 import { useQueue } from '../queue'
@@ -21,6 +23,7 @@ export default function More() {
 
   async function everywhere() {
     setError('')
+    if (!(await confirmItsYou('Sign out everywhere'))) return
     setLeaving(true)
     try {
       await signOutEverywhere()
@@ -50,9 +53,7 @@ export default function More() {
       <button className="btn outline" onClick={() => go({ name: 'phones' })}>Your phones</button>
       <button className="btn outline" onClick={lock}>Lock now</button>
       <p className="cap">Audity locks itself after 5 minutes without a touch. Your 6-digit PIN opens it again.</p>
-      <button className="btn primary" disabled={leaving} onClick={() => { setLeaving(true); void signOut() }}>
-        {leaving && <span className="spin" />}Sign out
-      </button>
+      <SignOutButton />
       {waiting.length > 0 && <p className="cap">Items waiting to send stay on this phone and go out after you sign in again.</p>}
       {!asking ? (
         <button className="btn outline" onClick={() => setAsking(true)}>Sign out everywhere</button>
