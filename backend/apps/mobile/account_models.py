@@ -34,3 +34,18 @@ class AccountDeletionRequest(models.Model):
             models.UniqueConstraint(fields=["user"], condition=Q(state="pending"),
                                     name="mobile_one_pending_deletion_per_user"),
         ]
+
+
+class AccountDeletionCode(models.Model):
+    """The emailed 6-digit code that confirms a deletion when the person has no 2-step.
+    Single use, 15 minutes, 5 wrong guesses. Only a keyed hash is stored."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="deletion_codes")
+    code_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(default=timezone.now)
+    used = models.BooleanField(default=False)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
