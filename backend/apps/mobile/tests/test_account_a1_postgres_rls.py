@@ -43,7 +43,7 @@ class AccountUnderRlsTest(TestCase):
         with as_app_role():
             api = APIClient()
             self.assertEqual(api.post(f"{BASE}/auth/password-reset/", {"email": self.user.email}, format="json").status_code, 200)
-            c = re.search(r"strong[^>]*>(\d{6})<", mail.outbox[-1].alternatives[0][0]).group(1)
+            c = re.search(r"is: (\d{6})", mail.outbox[-1].body).group(1)
             r = api.post(f"{BASE}/auth/password-reset/confirm/", {"email": self.user.email, "code": c,
                          "new_password": "BrandNewPass123", "confirm_password": "BrandNewPass123"}, format="json")
             self.assertEqual(r.status_code, 200, r.content)
@@ -54,10 +54,20 @@ class AccountUnderRlsTest(TestCase):
             g = ph.get(f"{BASE}/account/delete/")
             self.assertEqual((g.status_code, json.loads(g.content)["sole_owner_of"]), (200, []))
             r = ph.post(f"{BASE}/account/delete/", {"password": "BrandNewPass123"}, format="json")
+            self.assertEqual((r.status_code, json.loads(r.content)), (202, {"code_sent": True, "code_minutes": 15}))
+            c2 = re.search(r"is: (\d{6})", mail.outbox[-1].body).group(1)
+            r = ph.post(f"{BASE}/account/delete/", {"password": "BrandNewPass123", "email_code": c2}, format="json")
             self.assertEqual(r.status_code, 200, r.content)
             self.assertEqual(ph.get(f"{BASE}/me/").status_code, 401)
             done = account.finalize_due_deletions(now=timezone.now() + timedelta(days=31))
             self.assertEqual(done, 1)
+            # the membership change must have really happened under row-level security (not 0 rows silently)
+            from django.db import connection as _c
+            from apps.core.middleware import _set_org, _set_user
+            _set_user(str(self.user.pk))
+            _set_org(str(self.org.id))
+            from apps.tenancy.models import Membership as _M
+            self.assertFalse(_M.objects.get(user=self.user, organisation=self.org).is_active)
         self.user.refresh_from_db()
         self.assertEqual(self.user.first_name, "Deleted")
         self.assertEqual(AccountDeletionRequest.objects.get(user=self.user).state, "done")

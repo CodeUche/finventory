@@ -361,6 +361,9 @@ class NoMoneyEditsTest(PhoneCase):
         self.assertEqual(e.amount, Decimal("1500.00"))
 
 
+DELETE_ACCOUNT_VIEW = "apps.mobile.views_account.DeleteAccountView"
+
+
 @override_settings(**PHONE_ON)
 class NoPasswordResetOrAccountDeletionTest(PhoneCase):
     def _routes(self):
@@ -382,9 +385,20 @@ class NoPasswordResetOrAccountDeletionTest(PhoneCase):
         self.assertIn("apps.authentication.views.PasswordResetRequestView", names)
         self.assertIn("apps.authentication.views.PasswordResetConfirmView", names)
         self.assertIn("apps.authentication.views.ChangePasswordView", names)
+        on_list = set()
         for path, cls, actions in found:
             for method in ("get", "post", "put", "patch", "delete"):
-                self.assertNotIn((cls, action_for(method, actions)), ALLOWLIST, (path, method))
+                if (cls, action_for(method, actions)) in ALLOWLIST:
+                    on_list.add((cls, action_for(method, actions)))
+        # 2026-12-20: the phone's own delete-my-account screen is the one allowed exception.
+        self.assertEqual(on_list, {(DELETE_ACCOUNT_VIEW, "get"), (DELETE_ACCOUNT_VIEW, "post")})
+
+    def test_the_new_account_entries_are_exactly_these_three(self):
+        mine = {k for k in ALLOWLIST if k[0].startswith("apps.mobile.views_account.")}
+        self.assertEqual(mine, {(DELETE_ACCOUNT_VIEW, "get"), (DELETE_ACCOUNT_VIEW, "post"),
+                                ("apps.mobile.views_account.PlanStatusView", "get")})
+        self.assertEqual(ALLOWLIST[(DELETE_ACCOUNT_VIEW, "post")].level, "any")
+        self.assertEqual(ALLOWLIST[("apps.mobile.views_account.PlanStatusView", "get")].level, "view")
 
     def test_a_phone_pass_cannot_use_the_signed_in_ones(self):
         """Change-password and any deletion route need a signed-in person: the phone pass is refused."""
@@ -399,6 +413,8 @@ class NoPasswordResetOrAccountDeletionTest(PhoneCase):
         for path, cls, actions in self._routes():
             if cls == "apps.authentication.views.PasswordResetRequestView" or cls == "apps.authentication.views.PasswordResetConfirmView":
                 continue          # public by design: they never use the pass (checked in the next test)
+            if cls == DELETE_ACCOUNT_VIEW:
+                continue          # the phone's own delete-my-account screen (own tests in test_account_a1.py)
             for method in ("post", "delete"):
                 r = getattr(phone, method)(path, {} if method == "post" else None, **({"format": "json"} if method == "post" else {}))
                 self.assertIn(r.status_code, (400, 401, 403, 404, 405, 429) if _public(cls) else (401, 403, 404, 405), (method, path))
