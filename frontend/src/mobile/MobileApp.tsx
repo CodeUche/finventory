@@ -5,7 +5,8 @@ import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { Users } from '@phosphor-icons/react/dist/csr/Users'
 import { Package } from '@phosphor-icons/react/dist/csr/Package'
 import { DotsThreeOutline } from '@phosphor-icons/react/dist/csr/DotsThreeOutline'
-import { signOut, unlock, useSession } from './session'
+import { chooseBusiness, signOut, unlock, useSession, type Business } from './session'
+import { FEATURES, OFF_TEXT } from './config'
 import { useAutoLock } from './guard'
 import { replace, useRoute, type Route, type Tab } from './nav'
 import { Guard, Toaster } from './ui'
@@ -36,11 +37,32 @@ function screenFor(route: Route): ReactNode {
     case 'customer': return <CustomerView id={route.id} />
     case 'more': return <More />
     case 'new-sale': return <NewSale />
-    case 'add-customer': return <AddCustomer />
-    case 'add-product': return <AddProduct />
-    case 'add-expense': return <AddExpense />
+    case 'add-customer': return FEATURES.addRecords ? <AddCustomer /> : <Home />
+    case 'add-product': return FEATURES.addRecords ? <AddProduct /> : <Home />
+    case 'add-expense': return FEATURES.addRecords ? <AddExpense /> : <Home />
     default: return <Home />
   }
+}
+
+function PickBusiness({ businesses }: { businesses: Business[] }) {
+  return (
+    <div className="auth">
+      <div className="brand">AUDITY</div>
+      <div className="card stack">
+        <h1>Pick a business</h1>
+        <p className="muted">Which business do you want to work in?</p>
+        {businesses.map((b) => {
+          const ok = !b.blocked && b.mobile_level !== 'off'
+          return (
+            <button key={b.id} className="btn outline" disabled={!ok} onClick={() => chooseBusiness(b.id)}>
+              {b.name}{ok ? '' : ' (phone access is off)'}
+            </button>
+          )
+        })}
+        <button className="btn text" onClick={() => void signOut()}>Sign out</button>
+      </div>
+    </div>
+  )
 }
 
 function Blocked({ title, text }: { title: string; text: string }) {
@@ -77,12 +99,10 @@ export default function MobileApp() {
       </div>
     )
   }
-  else if (session.user.has_partner_profile) {
-    body = <Blocked title="Not available for partner accounts" text="This phone app is for business owners and their teams. Partner and reseller accounts cannot use it." />
-  } else if (session.user.must_change_password) {
-    body = <Blocked title="Set a new password first" text="This account must set a new password before it can be used here. Ask your Audity contact for help." />
-  } else if (!session.org) {
-    body = <Blocked title="No business yet" text="This account has no business yet. Ask your Audity contact for help." />
+  else if (!session.org) {
+    body = <PickBusiness businesses={session.businesses} />
+  } else if (session.level === 'off') {
+    body = <Blocked title="Phone access is off" text={OFF_TEXT} />
   } else {
     const tab = TABS.find(([id]) => id === route.name)
     body = (

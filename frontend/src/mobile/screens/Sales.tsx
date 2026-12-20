@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import type { PhoneInvoice } from '@/types/phone'
-import { request } from '../session'
+import { request, useLevel } from '../session'
 import { go } from '../nav'
 import { Busy, Chips, Failed, Screen, Search, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, StatusPill, usePaged } from '../bits'
@@ -13,6 +13,7 @@ type Filter = '' | 'paid' | 'overdue'
 export function SalesList() {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<Filter>('')
+  const full = useLevel() === 'full'
   const paged = usePaged<PhoneInvoice>('/sales/invoices/', { search: useDebounced(search), status, ordering: '-created_at' })
   return (
     <Screen title="Sales">
@@ -23,7 +24,7 @@ export function SalesList() {
           end={<><span className="amt">{money(inv.total_amount)}</span><StatusPill status={inv.status} /></>}
           onClick={() => go({ name: 'invoice', id: inv.id })} />
       )} />
-      <button className="fab" onClick={() => go({ name: 'new-sale' })}><Plus size={22} />New sale</button>
+      {full && <button className="fab" onClick={() => go({ name: 'new-sale' })}><Plus size={22} />New sale</button>}
     </Screen>
   )
 }

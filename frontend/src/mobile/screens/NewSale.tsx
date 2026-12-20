@@ -11,10 +11,19 @@ import { Chips, Screen, Search, toast, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, usePaged } from '../bits'
 import { useSaver } from '../save'
 import { money, qty } from '../format'
-import { koboText, scaled, totalKobo, type Line } from '../saleTotal'
+import { koboText, quantityProblem, scaled, totalKobo, type Line } from '../saleTotal'
+import { FEATURES } from '../config'
 
 type Method = 'cash' | 'bank_transfer' | 'pos' | 'credit'
+const METHODS: [Method, string][] = [
+  ['cash', 'Cash'], ['bank_transfer', 'Transfer'], ['pos', 'Card'],
+  ...(FEATURES.creditSale ? [['credit', 'Pay later'] as [Method, string]] : []),
+]
+
 interface Entry { product: PhoneProduct; quantity: string }
+
+/** The server does not send the product's tax type to the phone, so a taxed line can only be estimated. */
+const taxUnknown = (e: Entry) => scaled(e.product.vat_rate ?? '0', 2) > BigInt(0) && e.product.tax_type === undefined
 
 const toLine = (e: Entry): Line => ({
   quantity: e.quantity,
@@ -61,6 +70,7 @@ export default function NewSale() {
   const saver = useSaver()
   const store = stores.data?.results.find((w) => w.is_default) ?? stores.data?.results[0]
   const total = totalKobo(entries.map(toLine))
+  const estimate = entries.some(taxUnknown)
 
   function add(p: PhoneProduct) {
     setEntries((list0) => list0.some((e) => e.product.id === p.id)
@@ -73,14 +83,14 @@ export default function NewSale() {
 
   async function save() {
     if (!entries.length) return saver.setError('Add at least one item.')
-    if (entries.some((e) => scaled(e.quantity, 2) <= BigInt(0) || !/^\d{1,8}(\.\d{1,2})?$/.test(e.quantity))) {
-      return saver.setError('Check the quantities. Each one must be more than zero.')
+    for (const e of entries) {
+      const problem = quantityProblem(e.quantity)
+      if (problem) return saver.setError(`${e.product.name}: ${problem}`)
     }
     if (!store) return saver.setError('No store found for this business. Ask your Audity contact for help.')
     if (method === 'credit' && !customer) return saver.setError('Pick a customer to sell on credit.')
-    const due = new Date(Date.now() + 14 * 86_400_000)
-    const dueText = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
     let id = ''
+    let totalText = ''
     const done = await saver.run('Save a sale', async (idempotencyKey) => {
       const inv = await request<Invoice>('/sales/invoices/', {
         method: 'POST',
@@ -91,13 +101,14 @@ export default function NewSale() {
           ...(customer ? { customer_id: customer.id } : {}),
           items: entries.map((e) => ({ product_id: e.product.id, quantity: e.quantity })),
           notes: note.trim(),
-          // Paid in full at the till. A credit sale leaves the whole amount to pay later.
-          ...(method === 'credit' ? { due_date: dueText } : { amount_paid: koboText(total) }),
+          // No amount_paid: the server takes a phone sale as paid in full (or on credit), and works out
+          // the due date of a credit sale itself, so the phone sends neither.
         },
       })
       id = inv.id
+      totalText = inv.total_amount
     })
-    if (done) { toast('Sale saved'); replace({ name: 'invoice', id }) }
+    if (done) { toast(`Sale saved. Total ${money(totalText)}`); replace({ name: 'invoice', id }) }
   }
 
   if (picker === 'item') return <ProductPicker onPick={add} onClose={() => setPicker(null)} />
@@ -132,15 +143,16 @@ export default function NewSale() {
       </button>
 
       <div className="sec-h"><h2>How did they pay?</h2></div>
-      <Chips<Method> options={[['cash', 'Cash'], ['bank_transfer', 'Transfer'], ['pos', 'Card'], ['credit', 'Pay later']]} value={method} onChange={setMethod} />
+      <Chips<Method> options={METHODS} value={method} onChange={setMethod} />
       {method === 'credit' && !customer && <div className="note">Pick a customer to sell on credit.</div>}
 
-      <div className="fld"><label>Note (optional)<input className="inp" style={{ display: 'block', marginTop: 6 }} value={note} onChange={(e) => setNote(e.target.value)} autoComplete="off" /></label></div>
+      <div className="fld"><label>Note (optional)<input className="inp" style={{ display: 'block', marginTop: 6 }} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" /></label></div>
 
       <div className="card">
         <KV label={method === 'credit' ? 'Total to pay later' : 'Total to collect'} value={money(koboText(total))} total />
       </div>
-      <p className="cap">Includes VAT where the product charges it. The server checks the final amount when you save.</p>
+      {estimate && <div className="note" role="status">Total shown is an estimate. The final total, with VAT, comes from the server when you save.</div>}
+      {!estimate && <p className="cap">The server checks the final amount when you save.</p>}
       {saver.error && <div className="err" role="alert">{saver.error}</div>}
       <button className="btn primary" disabled={saver.busy || !entries.length} onClick={() => void save()}>
         {saver.busy && <span className="spin" />}Save sale

@@ -1,6 +1,7 @@
 /** Account, phone access notice and sign out. */
 import { useState } from 'react'
 import { lock, signOut, useSession } from '../session'
+import { VIEW_TEXT } from '../config'
 import { Screen } from '../ui'
 import { KV } from '../bits'
 
@@ -16,15 +17,16 @@ export default function More() {
         <KV label="Signed in as" value={user.email} />
         <KV label="Business" value={org?.name ?? ''} />
       </div>
-      <div className="note">
-        Phone access levels (Off, View, Full) are not active yet. In this test build the phone lets you do what your account is already allowed to do.
+      <div className="card">
+        <KV label="Phone access" value={session.level === 'full' ? 'Full' : session.level === 'view' ? 'View only' : 'Off'} />
       </div>
+      {session.level === 'view' && <div className="note">{VIEW_TEXT}</div>}
       <button className="btn outline" onClick={lock}>Lock now</button>
       <p className="cap">Fingerprint and PIN are not built yet, so the lock does not check who you are. You sign in again each time you open the app.</p>
       <button className="btn primary" disabled={leaving} onClick={() => { setLeaving(true); void signOut() }}>
         {leaving && <span className="spin" />}Sign out
       </button>
-      <p className="cap" style={{ textAlign: 'center' }}>Audity phone app, test build</p>
+      <p className="cap" style={{ textAlign: 'center' }}>Audity phone app</p>
     </Screen>
   )
 }

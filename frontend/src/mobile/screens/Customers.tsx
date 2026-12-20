@@ -2,7 +2,8 @@
 import { useState } from 'react'
 import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import type { Customer } from '@/types'
-import { request } from '../session'
+import { request, useLevel } from '../session'
+import { FEATURES } from '../config'
 import { go } from '../nav'
 import { Busy, Failed, Screen, Search, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, usePaged } from '../bits'
@@ -13,6 +14,7 @@ const owes = (c: Customer) => toKobo(c.outstanding_balance) > 0n
 
 export function CustomerList() {
   const [search, setSearch] = useState('')
+  const full = useLevel() === 'full'
   const paged = usePaged<Customer>('/customers/', { search: useDebounced(search) })
   return (
     <Screen title="Customers">
@@ -22,12 +24,13 @@ export function CustomerList() {
           end={owes(c) ? <><span className="amt bad">{money(c.outstanding_balance)}</span><span className="cap">owes you</span></> : undefined}
           onClick={() => go({ name: 'customer', id: c.id })} />
       )} />
-      <button className="fab" onClick={() => go({ name: 'add-customer' })}><Plus size={22} />Add customer</button>
+      {FEATURES.addRecords && full && <button className="fab" onClick={() => go({ name: 'add-customer' })}><Plus size={22} />Add customer</button>}
     </Screen>
   )
 }
 
 export function CustomerView({ id }: { id: string }) {
+  const full = useLevel() === 'full'
   const { data: c, error, reload } = useLoad(`customer-${id}`, () => request<Customer>(`/customers/${id}/`))
   return (
     <Screen title="Customer" backButton noTabs>
@@ -45,7 +48,7 @@ export function CustomerView({ id }: { id: string }) {
             <KV label="Credit limit" value={money(c.credit_limit)} />
             <KV label="Store credit" value={money(c.store_credit)} />
           </div>
-          <button className="btn primary" onClick={() => go({ name: 'new-sale' })}>New sale</button>
+          {full && <button className="btn primary" onClick={() => go({ name: 'new-sale' })}>New sale</button>}
         </>
       )}
     </Screen>

@@ -8,8 +8,8 @@ export type Tab = 'home' | 'sales' | 'customers' | 'stock' | 'more'
 
 export type Route =
   | { name: Tab }
-  | { name: 'invoice' | 'product' | 'customer'; id: string }
-  | { name: 'new-sale' | 'add-customer' | 'add-product' | 'add-expense' }
+  | { name: 'invoice' | 'product' | 'customer' | 'record-payment'; id: string }
+  | { name: 'new-sale' | 'add-customer' | 'add-product' | 'add-expense' | 'waiting' | 'phones' | 'delete-account' }
 
 const HOME: Route = { name: 'home' }
 const read = (): Route => (window.history.state as { route?: Route } | null)?.route ?? HOME

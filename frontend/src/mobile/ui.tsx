@@ -54,6 +54,9 @@ export function useLoad<T>(key: string, load: () => Promise<T>): Loaded<T> {
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.code === 'mobile_level_too_low') return 'Your phone access does not allow this. Ask the business owner to give you Full phone access in the Audity desktop app.'
+    if (e.code === 'mobile_endpoint_not_allowed') return 'This is not available in the phone app. Use the Audity desktop app for this.'
+    if (e.code) return e.message
     return e.status === 403 ? 'Your account is not allowed to see or do this. Ask the business owner.' : e.message
   }
   return 'Something went wrong. Please try again.'

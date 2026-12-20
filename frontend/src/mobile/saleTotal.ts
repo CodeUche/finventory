@@ -47,3 +47,14 @@ export function koboText(kobo: bigint): string {
   const whole = kobo / BigInt(100)
   return `${whole}.${(kobo % BigInt(100)).toString().padStart(2, '0')}`
 }
+
+/** null when the quantity is fine, otherwise the words to show. */
+export function quantityProblem(quantity: string): string | null {
+  const q = quantity.trim()
+  if (!/^\d+(\.\d*)?$/.test(q)) return 'Type a quantity as a number, for example 2 or 1.5.'
+  if (/\.\d{3,}/.test(q)) return 'A quantity can have at most 2 decimal places, for example 1.25.'
+  if (scaled(q, 2) <= BigInt(0)) return 'Each quantity must be more than zero.'
+  if (scaled(q, 2) > BigInt(1000000)) return 'A quantity cannot be more than 10,000.'
+  return null
+}
+

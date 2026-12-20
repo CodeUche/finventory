@@ -2,11 +2,13 @@
 import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { UserPlus } from '@phosphor-icons/react/dist/csr/UserPlus'
+import { Users } from '@phosphor-icons/react/dist/csr/Users'
 import { Package } from '@phosphor-icons/react/dist/csr/Package'
 import { Wallet } from '@phosphor-icons/react/dist/csr/Wallet'
 import type { StockItem } from '@/types'
-import type { ArAging, PhoneInvoice, SalesPeriodRow } from '@/types/phone'
+import type { PhoneInvoice, SalesPeriodRow } from '@/types/phone'
 import { list, request, useSession } from '../session'
+import { FEATURES, VIEW_TEXT } from '../config'
 import { go, replace } from '../nav'
 import { Busy, Failed, Screen, useLoad } from '../ui'
 import { Row, StatusPill } from '../bits'
@@ -15,8 +17,8 @@ import { day, money, todayIso } from '../format'
 export default function Home() {
   const session = useSession()
   const today = todayIso()
+  const full = session?.level === 'full'
   const sales = useLoad('home-sales', () => request<SalesPeriodRow[]>('/reports/sales/', { params: { date_from: today, date_to: today } }))
-  const owed = useLoad('home-owed', () => request<ArAging>('/reports/ar-aging/'))
   const low = useLoad('home-low', () => list<StockItem>('/inventory/products/low-stock/'))
   const recent = useLoad('home-recent', () => list<PhoneInvoice>('/sales/invoices/', { page_size: 5, ordering: '-created_at' }))
   const todayRow = Array.isArray(sales.data) ? sales.data.find((r) => r.period === today) : undefined
@@ -29,20 +31,23 @@ export default function Home() {
         <div className="cap">{sales.data ? `${todayRow?.invoice_count ?? 0} sale${todayRow?.invoice_count === 1 ? '' : 's'}` : sales.error}</div>
       </section>
       <div className="tiles">
-        <section className="card tile">
-          <span className="cap">Customers owe you</span>
-          <span className="v amt">{owed.data ? money(String(owed.data.total_outstanding)) : owed.loading ? '...' : 'Not shown'}</span>
-        </section>
+        <button type="button" className="card tile" onClick={() => replace({ name: 'customers' })}>
+          <span className="cap">Your customers</span>
+          <span className="v">See the list</span>
+        </button>
         <button type="button" className="card tile" onClick={() => replace({ name: 'stock' })}>
           <span className="cap">Items low in stock</span>
           <span className="v">{low.data ? low.data.count : low.loading ? '...' : 'Not shown'}</span>
         </button>
       </div>
+      {session?.level === 'view' && <div className="note">{VIEW_TEXT}</div>}
       <div className="quick">
-        <button onClick={() => go({ name: 'new-sale' })}><span className="q"><Receipt size={26} /></span>New sale</button>
-        <button onClick={() => go({ name: 'add-customer' })}><span className="q"><UserPlus size={26} /></span>Add customer</button>
-        <button onClick={() => go({ name: 'add-product' })}><span className="q"><Package size={26} /></span>Add product</button>
-        <button onClick={() => go({ name: 'add-expense' })}><span className="q"><Wallet size={26} /></span>Add expense</button>
+        {full && <button onClick={() => go({ name: 'new-sale' })}><span className="q"><Receipt size={26} /></span>New sale</button>}
+        {!full && <button onClick={() => replace({ name: 'sales' })}><span className="q"><Receipt size={26} /></span>Sales</button>}
+        <button onClick={() => replace({ name: 'customers' })}><span className="q"><Users size={26} /></span>Customers</button>
+        <button onClick={() => replace({ name: 'stock' })}><span className="q"><Package size={26} /></span>Stock</button>
+        {FEATURES.addRecords && full && <button onClick={() => go({ name: 'add-customer' })}><span className="q"><UserPlus size={26} /></span>Add customer</button>}
+        {FEATURES.addRecords && full && <button onClick={() => go({ name: 'add-expense' })}><span className="q"><Wallet size={26} /></span>Add expense</button>}
       </div>
       <div className="sec-h">
         <h2>Recent sales</h2>
@@ -59,7 +64,7 @@ export default function Home() {
           ))}
         </div>
       )}
-      <button className="fab" onClick={() => go({ name: 'new-sale' })}><Plus size={22} />New sale</button>
+      {full && <button className="fab" onClick={() => go({ name: 'new-sale' })}><Plus size={22} />New sale</button>}
     </Screen>
   )
 }

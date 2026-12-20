@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import type { StockItem } from '@/types'
 import type { PhoneProduct } from '@/types/phone'
-import { list, request } from '../session'
+import { list, request, useLevel } from '../session'
+import { FEATURES } from '../config'
 import { go } from '../nav'
 import { Busy, Failed, Screen, Search, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, usePaged } from '../bits'
@@ -17,6 +18,7 @@ function StockPill({ product }: { product: PhoneProduct }) {
 
 export function StockList() {
   const [search, setSearch] = useState('')
+  const full = useLevel() === 'full'
   const paged = usePaged<PhoneProduct>('/inventory/products/', { slim: '1', search: useDebounced(search) })
   return (
     <Screen title="Stock">
@@ -26,7 +28,7 @@ export function StockList() {
           end={<><span className="amt">{money(p.selling_price)}</span><StockPill product={p} /></>}
           onClick={() => go({ name: 'product', id: p.id })} />
       )} />
-      <button className="fab" onClick={() => go({ name: 'add-product' })}><Plus size={22} />Add product</button>
+      {FEATURES.addRecords && full && <button className="fab" onClick={() => go({ name: 'add-product' })}><Plus size={22} />Add product</button>}
     </Screen>
   )
 }
