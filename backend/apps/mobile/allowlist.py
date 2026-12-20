@@ -83,7 +83,7 @@ OUT_CUSTOMER = (
 OUT_PRODUCT = (
     "id", "sku", "name", "description", "category", "category_name", "brand", "unit_of_measure",
     "product_type", "cost_price", "selling_price", "wholesale_price", "reorder_level", "barcode",
-    "is_active", "is_taxable", "vat_rate", "image", "total_stock", "quantity_incoming",
+    "is_active", "is_taxable", "vat_rate", "tax_type", "image", "total_stock", "quantity_incoming",
     "created_at", "updated_at",
 )
 OUT_STOCK_ITEM = (

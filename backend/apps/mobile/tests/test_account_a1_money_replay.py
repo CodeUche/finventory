@@ -125,7 +125,8 @@ class StaleRuleTest(PhoneMoneyBase):
         r = self.post_sale(stamp, "s-2")
         self.assertEqual(r.status_code, 201, r.content)
         inv = Invoice.objects.get(pk=body(r)["id"])
-        self.assertIn("Saved on the phone at", inv.notes)
+        self.assertRegex(inv.notes, r"^Saved on the phone at \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$")
+        self.assertNotIn("T", inv.notes.replace("Saved on the phone at", ""))
         log = AuditLog.objects.filter(model_name="Invoice", object_id=str(inv.id)).order_by("-created_at").first()
         self.assertIn("client_created_at", log.changes)
 
@@ -170,3 +171,30 @@ class CapsTest(PhoneMoneyBase):
         self.assertEqual((r.status_code, code(r)), (422, "above_phone_limit"))
         self.assertEqual(body(r)["error"]["message"],
                          "This amount is above the phone limit of 500,000.00 for one payment. Record it on the desktop.")
+
+
+class ReadableNoteTest(PhoneMoneyBase):
+    def test_note_is_in_lagos_time_without_seconds_or_microseconds(self):
+        from django.test import override_settings
+        stamp = timezone.now().replace(microsecond=907000) - timedelta(hours=1)
+        with override_settings(TIME_ZONE="Africa/Lagos"):
+            r = self.client_.post(SALES, self.sale_body(), format="json", HTTP_IDEMPOTENCY_KEY="note-1",
+                                  HTTP_X_CLIENT_CREATED_AT=stamp.isoformat())
+            self.assertEqual(r.status_code, 201, r.content)
+            local = timezone.localtime(stamp)
+            expected = f"Saved on the phone at {local.day} {local:%b %Y, %H:%M}"
+        self.assertEqual(Invoice.objects.get(pk=body(r)["id"]).notes, expected)
+        self.assertNotIn(".907", expected)
+
+
+class ProductTaxTypeTest(PhoneMoneyBase):
+    def test_tax_type_is_on_the_phone_product_output_and_nothing_else_leaks(self):
+        from apps.mobile import allowlist
+        self.assertIn("tax_type", allowlist.OUT_PRODUCT)
+        r = self.client_.get("/api/v1/inventory/products/")
+        self.assertEqual(r.status_code, 200, r.content)
+        row = body(r)["results"][0]
+        self.assertIn("tax_type", row)
+        self.assertTrue(set(row) <= set(allowlist.OUT_PRODUCT), set(row) - set(allowlist.OUT_PRODUCT))
+        self.assertNotIn("organisation", row)
+        self.assertNotIn("inventory_account", row)
