@@ -484,6 +484,7 @@ MOBILE_SESSION_MAX_DAYS = 30                    # hard limit from the full sign-
 MOBILE_REFRESH_GRACE_SECONDS = 30               # one re-issue for a lost reply
 MOBILE_REFRESH_PER_SESSION_PER_HOUR = 20        # brake per phone session (a busy phone uses ~6)
 MOBILE_LEVEL_RAISE_PER_HOUR = 5                 # password-checked level raises per person per hour
+MOBILE_CORS_ORIGINS = config("MOBILE_CORS_ORIGINS", default="https://localhost,capacitor://localhost", cast=Csv())  # the Android app's page address; allowed for /api/v1/mobile/ only (apps/mobile/cors.py)
 MOBILE_REVOKED_SESSION_KEEP_DAYS = 90           # revoked or expired sessions are deleted after this
 
 # ─── CORS ─────────────────────────────────────────────────────────────────────
@@ -535,6 +536,8 @@ CORS_ALLOW_HEADERS = [
     # Sent on every money-moving call (void, refund, payment, sale, top-up) so a
     # retry is safe. If it is not listed the browser refuses before the call leaves.
     "idempotency-key",
+    # The phone app stamps each queued sale or payment with the device time it was saved.
+    "x-client-created-at",
 ]
 
 # Trusted origins for CSRF — mirrors CORS list so packaged apps can POST
