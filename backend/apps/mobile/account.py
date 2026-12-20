@@ -48,22 +48,22 @@ DELETED_LAST_NAME = "user"
 
 
 def sole_owner_businesses(user) -> list[str]:
-    """Names of businesses where `user` is the only active owner."""
+    """Names of businesses where `user` is the only active owner. Each business is looked at inside
+    organisation_context, which puts the neutral setting back even if something fails."""
     from apps.core.middleware import SENTINEL, _set_org, _set_user
-    from apps.tenancy.models import Membership
+    from apps.core.tenant_context import organisation_context
+    from apps.tenancy.models import Membership, Organisation
 
     _set_user(str(user.pk))
     _set_org(SENTINEL)
     mine = list(Membership.objects.filter(user=user, role="owner", is_active=True).values_list("organisation_id", flat=True))
     names = []
     for org_id in mine:
-        _set_org(str(org_id))
-        others = Membership.objects.filter(organisation_id=org_id, role="owner", is_active=True).exclude(user=user)
-        if not others.exists():
-            from apps.tenancy.models import Organisation
-            org = Organisation.objects.filter(pk=org_id).first()
-            names.append(org.name if org else "")
-    _set_org(SENTINEL)
+        with organisation_context(org_id):
+            others = Membership.objects.filter(organisation_id=org_id, role="owner", is_active=True).exclude(user=user)
+            if not others.exists():
+                org = Organisation.objects.filter(pk=org_id).first()
+                names.append(org.name if org else "")
     return names
 
 
@@ -133,6 +133,14 @@ def request_deletion(request, user, password: str, mfa_code: str, acknowledge_bu
     if not password or not isinstance(password, str) or not user.check_password(password):
         services.record_failed_password(user)
         raise Refusal(400, "wrong_password", "Your password is required to delete your account.")
+    # The sole-owner question comes BEFORE any code is spent, so a 409 never burns a good code.
+    sole = sole_owner_businesses(user)
+    if sole and not acknowledge_business_kept:
+        raise Refusal(409, "sole_owner_confirmation_needed",
+                      "You are the only owner of: " + ", ".join(sole) +
+                      ". Deleting your account does not delete the business or its records. "
+                      "Confirm to go on.")
+
     if user.mfa_enabled:
         if not services.check_second_factor(user, mfa_code):
             services.record_failed_password(user)       # a wrong code counts toward the same lock
@@ -141,13 +149,6 @@ def request_deletion(request, user, password: str, mfa_code: str, acknowledge_bu
         if not _check_delete_code(user, email_code):
             services.record_failed_password(user)
             raise Refusal(400, "invalid_code", "That code is wrong or has expired. Ask for a new one.")
-
-    sole = sole_owner_businesses(user)
-    if sole and not acknowledge_business_kept:
-        raise Refusal(409, "sole_owner_confirmation_needed",
-                      "You are the only owner of: " + ", ".join(sole) +
-                      ". Deleting your account does not delete the business or its records. "
-                      "Confirm to go on.")
 
     if not user.mfa_enabled and not str(email_code or "").strip():
         send_delete_code(user)
@@ -239,10 +240,10 @@ def anonymise_user(user) -> None:
     _set_user(str(user.pk))
     _set_org(SENTINEL)
     org_ids = list(Membership.objects.filter(user=user, is_active=True).values_list("organisation_id", flat=True))
+    from apps.core.tenant_context import organisation_context
     for org_id in org_ids:               # one business at a time, so row-level security lets the update through
-        _set_org(str(org_id))
-        Membership.objects.filter(user=user, organisation_id=org_id, is_active=True).update(is_active=False)
-    _set_org(SENTINEL)
+        with organisation_context(org_id):       # puts the neutral setting back even on an error
+            Membership.objects.filter(user=user, organisation_id=org_id, is_active=True).update(is_active=False)
 
 
 def finalize_due_deletions(now=None) -> int:

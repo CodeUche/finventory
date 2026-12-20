@@ -126,7 +126,7 @@ class MobileAuthentication(BaseAuthentication):
         # 6. phone account endpoints need no business
         if entry.needs_org:
             self._business_checks(request, user, entry)
-            self._write_checks(request, entry)
+            self._write_checks(request, entry, user)
         self._mark_used(request, session)
         return (user, session)
 
@@ -190,7 +190,7 @@ class MobileAuthentication(BaseAuthentication):
             if key not in ALLOWED_QUERY_KEYS:
                 raise _bad("mobile_endpoint_not_allowed", "That option is not available in the phone app.", 403)
 
-    def _write_checks(self, request, entry):
+    def _write_checks(self, request, entry, user=None):
         if entry.input_fields is None and not entry.needs_key:
             return
         # 12. Idempotency-Key, then the input whitelist, foreign keys and any extra rule
@@ -223,11 +223,11 @@ class MobileAuthentication(BaseAuthentication):
             self._expense_rule(request.data)
         elif entry.rule == "sale_create":
             from . import money
-            money.sale_pre(request, request._request._mobile_org)
+            money.sale_pre(request, request._request._mobile_org, user)
         elif entry.rule == "payment_create":
             from . import money
             kwargs = (request.parser_context or {}).get("kwargs", {})
-            money.payment_pre(request, request._request._mobile_org, kwargs.get("pk"))
+            money.payment_pre(request, request._request._mobile_org, kwargs.get("pk"), user)
 
     @staticmethod
     def _expense_rule(data):

@@ -139,6 +139,49 @@ class ResetByCodeTest(TestCase):
         self.assertEqual(delay.call_count, 1)
         self.assertEqual(len(mail.outbox), 0)                       # nothing was sent inside the request
 
+    def test_a_weak_password_is_refused_in_plain_words_and_does_not_burn_the_code(self):
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        c = sent_code()
+        for weak in ("1234567890", "qwertyuiop", "password123"):
+            r = self.confirm(c, pw=weak)
+            self.assertEqual((r.status_code, code(r)), (400, "password_too_weak"), weak)
+            self.assertNotIn("Invalid", body(r)["error"]["message"])
+        unknown = self.api.post(CONFIRM, {"email": "nobody@example.com", "code": "123456", "new_password": "1234567890",
+                                          "confirm_password": "1234567890"}, format="json")
+        self.assertEqual(code(unknown), "password_too_weak")        # same answer for every address
+        self.assertEqual(self.confirm(c).status_code, 200)          # the code still works with a good password
+
+    def test_older_codes_stay_valid_if_the_new_one_could_not_be_sent(self):
+        from unittest import mock
+        from apps.authentication.models import PasswordResetOTP
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        first = sent_code()
+        cache.delete(f"mobile:reset_cooldown:{self.user.email}")
+        with mock.patch("apps.mobile.tasks.enqueue_email", side_effect=RuntimeError("queue and thread both failed")):
+            r = self.api.post(RESET, {"email": self.user.email}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(PasswordResetOTP.objects.filter(user=self.user, used=False).count(), 1)
+        self.assertEqual(self.confirm(first).status_code, 200)
+
+    def test_a_new_code_that_is_sent_retires_the_older_one(self):
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        first = sent_code()
+        cache.delete(f"mobile:reset_cooldown:{self.user.email}")
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        second = sent_code()
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.confirm(first).status_code, 400)
+        self.assertEqual(self.confirm(second).status_code, 200)
+
+    def test_only_five_sent_codes_an_hour_per_email(self):
+        cache.set(f"mobile:reset_sent:{self.user.email}", 5, timeout=3600)
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        self.assertEqual(len(mail.outbox), 0)
+        cache.delete(f"mobile:reset_sent:{self.user.email}")
+        self.api.post(RESET, {"email": self.user.email}, format="json")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(cache.get(f"mobile:reset_sent:{self.user.email}"), 1)
+
     def test_bad_bodies_are_refused_not_500(self):
         for payload in ({}, {"email": 5}, {"email": ["a"]}, [1]):
             r = self.api.post(RESET, payload, format="json")
@@ -294,6 +337,46 @@ class DeleteAccountTest(TestCase):
         self.assertIn("Ada Shop", body(r)["error"]["message"])
         self.assertFalse(AccountDeletionRequest.objects.exists())
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_a_sole_owner_409_never_burns_a_good_code_or_counts_as_a_failed_password(self):
+        self.post({"password": PASSWORD, "acknowledge_business_kept": True})
+        good = mail_code()
+        r = self.post({"password": PASSWORD, "email_code": good})                 # forgot to confirm the business
+        self.assertEqual((r.status_code, code(r)), (409, "sole_owner_confirmation_needed"))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.failed_login_attempts, 0)
+        from apps.mobile.account_models import AccountDeletionCode
+        row = AccountDeletionCode.objects.get(user=self.user)
+        self.assertEqual((row.used, row.attempts), (False, 0))
+        r = self.post({"password": PASSWORD, "acknowledge_business_kept": True, "email_code": good})
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_an_error_inside_the_business_lookup_still_puts_the_neutral_setting_back(self):
+        from unittest import mock
+        from apps.core.middleware import SENTINEL
+        with mock.patch("apps.core.tenant_context._set_org") as set_org, \
+                mock.patch("apps.tenancy.models.Organisation.objects") as orgs:
+            orgs.filter.side_effect = RuntimeError("boom")
+            with self.assertRaises(RuntimeError):
+                account.sole_owner_businesses(self.user)
+        self.assertEqual(set_org.call_args_list[-1].args[0], SENTINEL)
+
+    def test_an_error_inside_anonymise_still_puts_the_neutral_setting_back(self):
+        from unittest import mock
+        from apps.core.middleware import SENTINEL
+        from django.db.models.query import QuerySet
+        real_update = QuerySet.update
+
+        def update(qs, **kw):
+            if qs.model.__name__ == "Membership":
+                raise RuntimeError("boom")
+            return real_update(qs, **kw)
+
+        with mock.patch("apps.core.tenant_context._set_org") as set_org, \
+                mock.patch.object(QuerySet, "update", update):
+            with self.assertRaises(RuntimeError):
+                account.anonymise_user(self.user)
+        self.assertEqual(set_org.call_args_list[-1].args[0], SENTINEL)
 
     def test_success_signs_out_everything_and_locks_the_account(self):
         r = self.go()

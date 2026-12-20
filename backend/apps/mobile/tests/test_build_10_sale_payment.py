@@ -399,8 +399,9 @@ class PaymentTest(PhoneMoneyBase):
         self.assertEqual(code(self.pay(inv, "2000.01")), "exceeds_balance")
         for method in ("cheque", "credit_applied", "card", ""):
             self.assertEqual(code(self.pay(inv, "10.00", method)), "invalid_payment_method", method)
-        for amount in ("100.005", "0", "-5", "abc", "500000.01"):
+        for amount in ("100.005", "0", "-5", "abc"):
             self.assertEqual(code(self.pay(inv, amount)), "invalid_amount", amount)
+        self.assertEqual(code(self.pay(inv, "500000.01")), "above_phone_limit")
         self.assertEqual(SalePayment.objects.filter(invoice=inv).count(), 0)
         self.assertEqual(self.pay(inv, "2000.00").status_code, 201)
         r = self.pay(inv, "1.00")
@@ -456,7 +457,9 @@ class PaymentTest(PhoneMoneyBase):
     @override_settings(MOBILE_PAYMENT_MAX_AMOUNT="1000", MOBILE_DAILY_MAX_AMOUNT="1500")
     def test_payment_limits(self):
         inv = self.credit_invoice("5000")
-        self.assertEqual(code(self.pay(inv, "1000.01")), "invalid_amount")
+        r = self.pay(inv, "1000.01")
+        self.assertEqual((r.status_code, code(r)), (422, "above_phone_limit"))
+        self.assertIn("phone limit of 1,000.00 for one payment", body(r)["error"]["message"])
         self.assertEqual(self.pay(inv, "1000.00").status_code, 201)
         r = self.pay(inv, "1000.00")
         self.assertEqual(r.status_code, 422, r.content)

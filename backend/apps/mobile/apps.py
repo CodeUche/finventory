@@ -6,3 +6,9 @@ class MobileConfig(AppConfig):
     name = "apps.mobile"
     label = "mobile"
     verbose_name = "Phone app access"
+
+    def ready(self):
+        from corsheaders.signals import check_request_enabled
+
+        from .cors import allow_phone_origin
+        check_request_enabled.connect(allow_phone_origin, dispatch_uid="mobile_cors_phone_origin")

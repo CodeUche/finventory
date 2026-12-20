@@ -40,6 +40,7 @@ class MobileResetConfirmThrottle(AnonRateThrottle):
 
 RESET_COOLDOWN_SECONDS = 60
 RESET_MAX_GUESSES = 5
+RESET_MAX_SENT_PER_HOUR = 5
 _DUMMY_HASH = "pbkdf2_sha256$870000$audity_dummy_reset$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 INVALID = ("invalid_code", "Invalid or expired reset code.")
 
@@ -66,8 +67,7 @@ class MobileResetRequestView(APIView):
 
     def post(self, request):
         from django.contrib.auth.hashers import check_password
-        from apps.authentication.models import PasswordResetOTP, User
-        from .tasks import enqueue_email
+        from apps.authentication.models import User
 
         blocked = _off()
         if blocked:
@@ -80,19 +80,49 @@ class MobileResetRequestView(APIView):
         if user is None:
             check_password("x", _DUMMY_HASH)
             return Response(GENERIC_RESET_REPLY)
-        # 60 seconds between codes for one address; only codes that are really sent start the clock
-        if not cache.add(f"mobile:reset_cooldown:{email}", 1, timeout=RESET_COOLDOWN_SECONDS):
+        # at most 5 codes an hour and 60 seconds between codes for one address; only codes that are
+        # really sent count (unknown addresses and skipped requests never move either clock)
+        sent_key = f"mobile:reset_sent:{email}"
+        if (cache.get(sent_key) or 0) >= RESET_MAX_SENT_PER_HOUR:
+            return Response(GENERIC_RESET_REPLY)
+        cooldown_key = f"mobile:reset_cooldown:{email}"
+        if not cache.add(cooldown_key, 1, timeout=RESET_COOLDOWN_SECONDS):
             return Response(GENERIC_RESET_REPLY)
         try:
-            code = PasswordResetOTP.generate(user)
+            self._send(user)
+        except Exception:
+            cache.delete(cooldown_key)                       # nothing was sent, so no cooldown
+            logger.exception("mobile password reset request failed")
+            return Response(GENERIC_RESET_REPLY)
+        cache.add(sent_key, 0, timeout=3600)
+        try:
+            cache.incr(sent_key)
+        except ValueError:
+            cache.set(sent_key, 1, timeout=3600)
+        return Response(GENERIC_RESET_REPLY)
+
+
+    @staticmethod
+    def _send(user):
+        """Make the new code, queue the mail, and only THEN retire the older codes. If anything fails
+        before the mail is queued, the new code is removed and the older ones keep working."""
+        import hashlib
+        import secrets
+        from apps.authentication.models import PasswordResetOTP
+        from .tasks import enqueue_email
+
+        code = str(secrets.randbelow(900000) + 100000)
+        fresh = PasswordResetOTP.objects.create(user=user, code_hash=hashlib.sha256(code.encode()).hexdigest())
+        try:
             enqueue_email(
                 user.email, "Your Audity password reset code",
                 f"Hi {user.first_name},\n\nYour password reset code is: {code}\n\n"
                 "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.\n\n"
                 "The Audity Team")
         except Exception:
-            logger.exception("mobile password reset request failed")
-        return Response(GENERIC_RESET_REPLY)
+            fresh.delete()
+            raise
+        PasswordResetOTP.objects.filter(user=user, used=False).exclude(pk=fresh.pk).update(used=True)
 
 
 class MobileResetConfirmView(APIView):
@@ -129,6 +159,15 @@ class MobileResetConfirmView(APIView):
             return _error(Refusal(400, "password_mismatch", "Passwords do not match."))
         if len(new_password) < 10:
             return _error(Refusal(400, "password_too_short", "Password must be at least 10 characters."))
+        # Django's password rules, checked BEFORE the code, the same for every address, so the answer
+        # never hints whether a code was right. (The "too like your name or email" rule is skipped
+        # because it needs the account; length, common-password and all-numbers rules still apply.)
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(new_password)
+        except DjangoValidationError as exc:
+            return _error(Refusal(400, "password_too_weak", " ".join(exc.messages)))
         user = User.objects.filter(email=email.lower().strip(), is_active=True).first()
         otp = (PasswordResetOTP.objects.filter(user=user, used=False).order_by("-created_at").first()
                if user else None)
