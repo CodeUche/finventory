@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Smartphone, Loader2, AlertTriangle, Info, X, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { mobileAccessApi } from '@/services/api'
+import PhoneSessionsCard from './PhoneSessionsCard'
 import { confirmDialog } from '@/lib/dialog'
 import { useAuthStore } from '@/store/authStore'
 import type { MobileAccessMember, MobileLevel } from '@/types'
@@ -193,6 +194,8 @@ export default function MobileAccessPanel() {
           Partner and reseller accounts cannot use the phone app at all.
         </p>
       </div>
+
+      {state === 'ready' && members.length > 0 && <PhoneSessionsCard members={members} />}
 
       {proof && (
         <ProofDialog
