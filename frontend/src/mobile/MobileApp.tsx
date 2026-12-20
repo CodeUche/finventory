@@ -1,11 +1,11 @@
 /** Phone app shell: sign in, the five tabs and the screens above them. */
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { House } from '@phosphor-icons/react/dist/csr/House'
 import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { Users } from '@phosphor-icons/react/dist/csr/Users'
 import { Package } from '@phosphor-icons/react/dist/csr/Package'
 import { DotsThreeOutline } from '@phosphor-icons/react/dist/csr/DotsThreeOutline'
-import { chooseBusiness, useSession, type Business } from './session'
+import { chooseBusiness, refreshAccess, useSession, type Business } from './session'
 import { hasPin, usePinVersion } from './pin'
 import { LockScreen, PinPrompt, PinSetup } from './screens/Lock'
 import { SignOutButton } from './screens/SignOutButton'
@@ -78,13 +78,19 @@ function PickBusiness({ businesses }: { businesses: Business[] }) {
   )
 }
 
-function Blocked({ title, text }: { title: string; text: string }) {
+function Blocked({ title, text, recheck }: { title: string; text: string; recheck?: boolean }) {
+  const [busy, setBusy] = useState(false)
   return (
     <div className="auth">
       <div className="brand">AUDITY</div>
       <div className="card stack">
         <h1>{title}</h1>
         <p>{text}</p>
+        {recheck && (
+          <button className="btn outline" disabled={busy} onClick={() => { setBusy(true); void refreshAccess().finally(() => setBusy(false)) }}>
+            {busy && <span className="spin" />}Check again
+          </button>
+        )}
         <SignOutButton />
       </div>
     </div>
@@ -96,6 +102,17 @@ export default function MobileApp() {
   const route = useRoute()
   usePinVersion()
   const away = useAutoLock(!!session && !session.locked)
+  const signedIn = !!session
+  // The owner can change the phone level at any time: look again when the app comes forward and every 30 seconds.
+  useEffect(() => {
+    if (!signedIn) return undefined
+    const look = () => { void refreshAccess() }
+    const onVisible = () => { if (document.visibilityState === 'visible') look() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', look)
+    const timer = setInterval(look, 30_000)
+    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', look); clearInterval(timer) }
+  }, [signedIn])
   const orgKey = session?.org?.id
   useEffect(() => {
     if (!orgKey) return undefined
@@ -113,7 +130,7 @@ export default function MobileApp() {
   else if (!session.org) {
     body = <PickBusiness businesses={session.businesses} />
   } else if (session.level === 'off') {
-    body = <Blocked title="Phone access is off" text={OFF_TEXT} />
+    body = <Blocked title="Phone access is off" text={OFF_TEXT} recheck />
   } else {
     const tab = TABS.find(([id]) => id === route.name)
     body = (
