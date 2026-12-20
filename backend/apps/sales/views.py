@@ -677,9 +677,9 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 _phone_money.after_payment(request, request.organisation, payment, {
                     "invoice": str(invoice.id), "amount": str(payment.amount), "method": payment.method})
                 invoice.refresh_from_db()
-                data["invoice_amount_paid"] = invoice.amount_paid
-                data["invoice_amount_due"] = invoice.amount_due
-                data["invoice_status"] = invoice.status
+                data["invoice_amount_paid"] = str(invoice.amount_paid)
+                data["invoice_amount_due"] = str(invoice.amount_due)
+                data["invoice_status"] = str(invoice.status)
             return Response(data, status=201)
         except Exception as e:
             return _error_response(e, "record this payment")
