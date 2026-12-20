@@ -185,7 +185,7 @@ export default function MobileAccessPanel() {
           </div>
           <div className="rounded-xl border border-surface-700 p-4">
             <p className="font-medium text-white mb-1">Full</p>
-            <ul className="list-disc pl-5 text-slate-400 space-y-1"><li>Everything in View only</li><li>Can add new customers and products</li><li>Shown as made on a phone in the audit trail</li></ul>
+            <ul className="list-disc pl-5 text-slate-400 space-y-1"><li>Everything in View only</li><li>Can record sales and payments</li><li>Shown as made on a phone in the audit trail</li></ul>
           </div>
         </div>
         <p className="text-sm text-slate-400 mt-4">
