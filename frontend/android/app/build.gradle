@@ -1,5 +1,25 @@
 apply plugin: 'com.android.application'
 
+// Release signing. The key never lives in the repo. It comes from environment variables
+// (AUDITY_KEYSTORE_FILE, AUDITY_KEYSTORE_PASSWORD, AUDITY_KEY_ALIAS, AUDITY_KEY_PASSWORD)
+// or from android/keystore.properties (gitignored) with the same four names in lower case:
+// storeFile, storePassword, keyAlias, keyPassword.
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystoreProps.load(it) }
+}
+def signingValue = { String envName, String propName ->
+    def v = System.getenv(envName) ?: keystoreProps.getProperty(propName)
+    return (v == null || v.trim().isEmpty()) ? null : v.trim()
+}
+def releaseStoreFile = signingValue('AUDITY_KEYSTORE_FILE', 'storeFile')
+def releaseStorePassword = signingValue('AUDITY_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = signingValue('AUDITY_KEY_ALIAS', 'keyAlias')
+def releaseKeyPassword = signingValue('AUDITY_KEY_PASSWORD', 'keyPassword')
+def releaseSigningReady = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword &&
+        rootProject.file(releaseStoreFile).exists()
+
 android {
     namespace "com.finventory.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,7 +27,7 @@ android {
         applicationId "com.auditytechnologies.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        versionCode 4015
         versionName "0.4.15"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -16,12 +36,66 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
+
+    buildTypes {
+        release {
+            // R8 with the default (non-optimizing) Android rules plus explicit Capacitor keeps
+            // in proguard-rules.pro. Resource shrinking is safe: the web bundle sits in assets/.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    // Play wants the AAB split by language, density and ABI. The web bundle is not affected.
+    bundle {
+        language { enableSplit = true }
+        density { enableSplit = true }
+        abi { enableSplit = true }
+    }
+
+    lint {
+        // A lint hiccup must never block a signed release; run `gradlew lint` separately.
+        checkReleaseBuilds false
+    }
+}
+
+// Refuse to build an unsigned release. Fails early with a clear message instead of
+// producing an unsigned file Play or a phone would reject later.
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { it.project == project && (it.name == 'assembleRelease' || it.name == 'bundleRelease' || it.name == 'packageRelease' || it.name == 'signReleaseBundle') }
+    if (wantsRelease && !releaseSigningReady) {
+        throw new GradleException(
+            'Release signing is not configured. Set AUDITY_KEYSTORE_FILE, AUDITY_KEYSTORE_PASSWORD, ' +
+            'AUDITY_KEY_ALIAS and AUDITY_KEY_PASSWORD (environment), or create android/keystore.properties ' +
+            'with storeFile, storePassword, keyAlias, keyPassword. The keystore file must exist. ' +
+            'Never commit the keystore or these values.')
+    }
+}
+
+// Short names for the founder and CI.
+tasks.register('releaseAab') {
+    group = 'Audity release'
+    description = 'Signed Android App Bundle for the Play Store (app/build/outputs/bundle/release).'
+    dependsOn 'bundleRelease'
+}
+tasks.register('releaseApk') {
+    group = 'Audity release'
+    description = 'Signed APK for direct install (app/build/outputs/apk/release).'
+    dependsOn 'assembleRelease'
 }
 
 // A release APK must hold only the phone bundle and must never point at a dev server.

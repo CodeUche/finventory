@@ -39,13 +39,24 @@ if (existsSync(cargo)) {
   if (after !== before) { writeFileSync(cargo, after); touched.push('src-tauri/Cargo.toml') }
 }
 
-// Mobile — android/app/build.gradle versionName (versionCode left manual: Play
-// requires a monotonic integer, bumped deliberately at each mobile release).
+// Mobile - android/app/build.gradle versionName AND versionCode.
+// Play needs versionCode to be a whole number that only ever goes up, so it is derived
+// from the version: major*1000000 + minor*1000 + patch (0.4.15 -> 4015, 0.5.0 -> 5000,
+// 1.0.0 -> 1000000). Minor and patch must stay below 1000. Because package.json only
+// moves forward, versionCode does too. Never edit versionCode by hand.
 const gradle = resolve(root, 'android/app/build.gradle')
 if (existsSync(gradle)) {
+  const [major, minor, patch] = version.split('.').map(Number)
+  if (minor > 999 || patch > 999) {
+    console.error(`[sync-version] minor/patch must be below 1000 to derive an Android versionCode`)
+    process.exit(1)
+  }
+  const versionCode = major * 1000000 + minor * 1000 + patch
   const before = readFileSync(gradle, 'utf8')
-  const after = before.replace(/(versionName\s+")[^"]*(")/, `$1${version}$2`)
-  if (after !== before) { writeFileSync(gradle, after); touched.push('android/app/build.gradle') }
+  const after = before
+    .replace(/(versionName\s+")[^"]*(")/, `$1${version}$2`)
+    .replace(/(versionCode\s+)\d+/, `$1${versionCode}`)
+  if (after !== before) { writeFileSync(gradle, after); touched.push(`android/app/build.gradle (versionCode ${versionCode})`) }
 }
 
 console.log(`[sync-version] version ${version} -> ${touched.length ? touched.join(', ') : 'all files already in sync'}`)
