@@ -19,7 +19,6 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from apps.authentication.views import PasswordResetConfirmView, PasswordResetRequestView
 from . import account
 from .eligibility import Refusal
 from .views import _PhoneView, _error
@@ -27,17 +26,22 @@ from .views import _PhoneView, _error
 logger = logging.getLogger(__name__)
 
 GENERIC_RESET_REPLY = {"message": "If that email is registered, a reset code has been sent."}
-CODES_PER_EMAIL_PER_HOUR = 3
 
 
 class MobileResetRequestThrottle(AnonRateThrottle):
     scope = "mobile_reset_request"
-    rate = "20/hour"
+    rate = "5/hour"                      # same as the desktop reset
 
 
 class MobileResetConfirmThrottle(AnonRateThrottle):
     scope = "mobile_reset_confirm"
-    rate = "30/hour"
+    rate = "10/hour"                     # same as the desktop reset
+
+
+RESET_COOLDOWN_SECONDS = 60
+RESET_MAX_GUESSES = 5
+_DUMMY_HASH = "pbkdf2_sha256$870000$audity_dummy_reset$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+INVALID = ("invalid_code", "Invalid or expired reset code.")
 
 
 def _off():
@@ -46,45 +50,120 @@ def _off():
     return None
 
 
-class MobileResetRequestView(PasswordResetRequestView):
-    """POST /api/v1/mobile/auth/password-reset/  {email}  ->  always the same 200 reply."""
+def _body_value(data, name):
+    value = data.get(name) if hasattr(data, "get") else None
+    return value if isinstance(value, str) else None
+
+
+class MobileResetRequestView(APIView):
+    """POST /api/v1/mobile/auth/password-reset/  {email}  ->  always the same 200 reply.
+
+    The code is made here but the email is sent by a background task, so a registered and an
+    unregistered address take about the same time. Unknown addresses do a dummy password check."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
     throttle_classes = [MobileResetRequestThrottle]
 
     def post(self, request):
+        from django.contrib.auth.hashers import check_password
+        from apps.authentication.models import PasswordResetOTP, User
+        from .tasks import enqueue_email
+
         blocked = _off()
         if blocked:
             return blocked
-        email = request.data.get("email") if hasattr(request.data, "get") else None
-        if not isinstance(email, str) or not email.strip():
+        email = _body_value(request.data, "email")
+        if not email or not email.strip():
             return _error(Refusal(400, "missing_fields", "Your email is required."))
-        key = f"mobile:reset_codes:{email.lower().strip()}"
-        cache.add(key, 0, timeout=3600)
+        email = email.lower().strip()
+        user = User.objects.filter(email=email, is_active=True).first()
+        if user is None:
+            check_password("x", _DUMMY_HASH)
+            return Response(GENERIC_RESET_REPLY)
+        # 60 seconds between codes for one address; only codes that are really sent start the clock
+        if not cache.add(f"mobile:reset_cooldown:{email}", 1, timeout=RESET_COOLDOWN_SECONDS):
+            return Response(GENERIC_RESET_REPLY)
         try:
-            sent = cache.incr(key)
-        except ValueError:
-            sent = 1
-        if sent > CODES_PER_EMAIL_PER_HOUR:
-            return Response(GENERIC_RESET_REPLY)            # looks the same; nothing is sent
-        try:
-            super().post(request)                             # never shows "mail failed" or "no such email"
+            code = PasswordResetOTP.generate(user)
+            enqueue_email(
+                user.email, "Your Audity password reset code",
+                f"Hi {user.first_name},\n\nYour password reset code is: {code}\n\n"
+                "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.\n\n"
+                "The Audity Team")
         except Exception:
             logger.exception("mobile password reset request failed")
         return Response(GENERIC_RESET_REPLY)
 
 
-class MobileResetConfirmView(PasswordResetConfirmView):
-    """POST /api/v1/mobile/auth/password-reset/confirm/  {email, code, new_password, confirm_password}"""
+class MobileResetConfirmView(APIView):
+    """POST /api/v1/mobile/auth/password-reset/confirm/  {email, code, new_password, confirm_password}
+
+    Same rules as the desktop reset (single use, 15 minutes, 5 wrong guesses, 10+ characters), with
+    an atomic guess counter. Success signs out every phone and the desktop."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
     throttle_classes = [MobileResetConfirmThrottle]
 
     def post(self, request):
+        import hashlib
+        import hmac
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.authentication.models import OfflineVerifier, PasswordResetOTP, User
+        from apps.authentication.views import _revoke_phone_sessions
+
         blocked = _off()
         if blocked:
             return blocked
-        data = request.data if hasattr(request.data, "get") else {}
-        for name in ("email", "code", "new_password", "confirm_password"):
-            if not isinstance(data.get(name), (str, int)) or isinstance(data.get(name), bool):
-                return _error(Refusal(400, "missing_fields", "All fields are required."))
-        return super().post(request)
+        data = request.data
+        email = _body_value(data, "email")
+        new_password = _body_value(data, "new_password")
+        confirm = _body_value(data, "confirm_password")
+        code = data.get("code") if hasattr(data, "get") else None
+        if isinstance(code, bool) or not isinstance(code, (str, int)):
+            code = None
+        code = str(code).strip() if code is not None else ""
+        if not (email and code and new_password and confirm):
+            return _error(Refusal(400, "missing_fields", "All fields are required."))
+        if new_password != confirm:
+            return _error(Refusal(400, "password_mismatch", "Passwords do not match."))
+        if len(new_password) < 10:
+            return _error(Refusal(400, "password_too_short", "Password must be at least 10 characters."))
+        user = User.objects.filter(email=email.lower().strip(), is_active=True).first()
+        otp = (PasswordResetOTP.objects.filter(user=user, used=False).order_by("-created_at").first()
+               if user else None)
+        if otp is None:
+            return _error(Refusal(400, *INVALID))
+        key = f"mobile:reset_guesses:{otp.id}"
+        cache.add(key, 0, timeout=900)
+        try:
+            guesses = cache.incr(key)                       # atomic: parallel guesses cannot undercount
+        except ValueError:
+            cache.set(key, 1, timeout=900)
+            guesses = 1
+        if guesses > RESET_MAX_GUESSES:
+            PasswordResetOTP.objects.filter(pk=otp.pk).update(used=True)
+            return _error(Refusal(400, *INVALID))
+        fresh = timezone.now() <= otp.created_at + timedelta(minutes=15)
+        right = fresh and hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), otp.code_hash)
+        if not right:
+            if guesses >= RESET_MAX_GUESSES:
+                PasswordResetOTP.objects.filter(pk=otp.pk).update(used=True)
+            return _error(Refusal(400, *INVALID))
+        if PasswordResetOTP.objects.filter(pk=otp.pk, used=False).update(used=True) != 1:
+            return _error(Refusal(400, *INVALID))           # another request used it first
+        cache.delete(key)
+        user.set_password(new_password)
+        user.token_version = (user.token_version or 0) + 1
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        user.save(update_fields=["password", "token_version", "failed_login_attempts", "locked_until"])
+        _revoke_phone_sessions(user, "password_changed")
+        try:
+            OfflineVerifier.revoke_for_user(user)
+        except Exception:
+            logger.warning("offline verifier revoke failed", exc_info=True)
+        return Response({"message": "Password reset successfully. You can now sign in."})
 
 
 class DeleteAccountView(_PhoneView):
@@ -98,6 +177,7 @@ class DeleteAccountView(_PhoneView):
             "retention_text": account.ACCOUNT_DELETION_RETENTION_TEXT,
             "grace_days": account.GRACE_DAYS,
             "needs_authenticator_code": bool(request.user.mfa_enabled),
+            "needs_email_code": not request.user.mfa_enabled,
             "sole_owner_of": account.sole_owner_businesses(request.user),
         })
 
@@ -108,9 +188,12 @@ class DeleteAccountView(_PhoneView):
         ack = data.get("acknowledge_business_kept") in (True, "true", "True", 1, "1")
         try:
             row = account.request_deletion(
-                request, request.user, data.get("password", ""), data.get("mfa_code", ""), ack)
+                request, request.user, data.get("password", ""), data.get("mfa_code", ""), ack,
+                data.get("email_code", ""))
         except Refusal as exc:
             return _error(exc)
+        if row is None:
+            return Response({"code_sent": True, "code_minutes": account.CODE_MINUTES}, status=202)
         return Response({
             "requested": True, "scheduled_for": row.scheduled_for.isoformat(), "grace_days": account.GRACE_DAYS,
         })
