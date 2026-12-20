@@ -109,3 +109,6 @@ class MobileDailyTotal(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["user", "organisation", "day"],
                                                name="mobile_one_daily_total_per_person_business_day")]
+
+
+from .account_models import AccountDeletionRequest  # noqa: E402,F401
