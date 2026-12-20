@@ -156,13 +156,42 @@ describe('waiting-to-send list', () => {
     expect(JSON.parse(window.localStorage.getItem('audity.phone.queue.v1') ?? '[]')).toEqual([])
   })
 
-  it('stops quietly when the sign-in has ended, and keeps the item', async () => {
+  it('wipes the list when the server ends the sign-in, and when the person signs out', async () => {
     await signedInSession(() => { throw new TypeError('network') })
     await queue.submit(spec('k-ended'))
-    fakeFetch((c) => c.url === '/mobile/auth/refresh/' ? reply(401, {}) : reply(401, {}))
+    fakeFetch(() => reply(401, {}))
     expect(await queue.flushQueue()).toEqual({ sent: 0, failed: 0 })
     expect(session.isSignedIn()).toBe(false)
-    expect(JSON.parse(window.localStorage.getItem('audity.phone.queue.v1') ?? '[]')).toHaveLength(1)
+    expect(JSON.parse(window.localStorage.getItem('audity.phone.queue.v1') ?? '[]')).toEqual([])
+    await signedInSession(() => { throw new TypeError('network') })
+    await queue.submit(spec('k-out'))
+    expect(queue.unsentCount(USER.id)).toBe(1)
+    await session.signOut()
+    expect(queue.unsentCount(USER.id)).toBe(0)
+  })
+
+  it('keeps the list when the app only locks', async () => {
+    await signedInSession(() => { throw new TypeError('network') })
+    await queue.submit(spec('k-lock'))
+    session.lock()
+    expect(queue.unsentCount(USER.id)).toBe(1)
+  })
+
+  it('never sends an item older than 5 days and offers only Remove', async () => {
+    const calls = await signedInSession(() => { throw new TypeError('network') })
+    await queue.submit(spec('k-old'))
+    const raw = JSON.parse(window.localStorage.getItem('audity.phone.queue.v1') ?? '[]')
+    raw[0].createdAt = Date.now() - 5 * 24 * 3600 * 1000 - 1000
+    window.localStorage.setItem('audity.phone.queue.v1', JSON.stringify(raw))
+    queue.__reloadFromStorage()
+    calls.length = 0
+    const send = fakeFetch(() => reply(201, { id: 'x' }))
+    expect(await queue.flushQueue()).toEqual({ sent: 0, failed: 1 })
+    expect(send.filter((c) => c.url === SALE)).toHaveLength(0)
+    const item = queue.queuedItems()[0]
+    expect(item).toMatchObject({ state: 'failed', expired: true, error: 'Not sent: too old. Check the Audity desktop app.' })
+    await queue.retryItem('k-old')
+    expect(send.filter((c) => c.url === SALE)).toHaveLength(0)
   })
 })
 

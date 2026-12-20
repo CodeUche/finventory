@@ -107,7 +107,7 @@ export default function NewSale() {
           // the due date of a credit sale itself, so the phone sends neither.
         },
         title: 'New sale',
-        detail: `${customer ? customer.name : 'Walk-in customer'}${estimate ? ', about ' : ', '}${money(koboText(total))}`,
+        detail: `${customer ? customer.name.replace(/[\r\n]+/g, ' ').slice(0, 40) : 'Walk-in customer'}${estimate ? ', about ' : ', '}${money(koboText(total))}`,
       })
       if (result.state === 'sent') { id = result.data.id; totalText = result.data.total_amount } else waiting = true
     })

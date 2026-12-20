@@ -1,16 +1,31 @@
 /** Privacy while away, idle lock and the check before saving. */
-import { useEffect, useState } from 'react'
-import { lock } from './session'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { currentScope, currentUserId, lock } from './session'
+import { hasPin, pinEnteredRecently } from './pin'
 
 const AWAY_MS = 60_000
 const IDLE_MS = 5 * 60_000
 
+export interface PinAsk { action: string; resolve: (ok: boolean) => void }
+let asking: PinAsk | null = null
+const askers = new Set<() => void>()
+const setAsking = (next: PinAsk | null) => { asking = next; askers.forEach((fn) => fn()) }
+
+/** What the PIN box on top of the screen shows. null when nothing is being asked. */
+export const usePinAsk = (): PinAsk | null =>
+  useSyncExternalStore((fn) => { askers.add(fn); return () => { askers.delete(fn) } }, () => asking)
+export const finishPinAsk = (ok: boolean): void => { const a = asking; setAsking(null); a?.resolve(ok) }
+
 /**
- * Every money save or delete goes through here before it is sent.
- * STUB: fingerprint, face and PIN are not built yet, so it always agrees and checks nothing.
+ * Recording a sale or a payment, signing out everywhere and removing a waiting item ask for the PIN again
+ * when it was last typed more than 60 seconds ago. Wrong tries count in the same 5-try limit as the lock screen.
+ * Returns false if the person backed out or was signed out.
  */
-export async function confirmItsYou(_action: string): Promise<boolean> {
-  return true
+export async function confirmItsYou(action: string): Promise<boolean> {
+  const user = currentScope()?.userId ?? currentUserId()
+  if (!user || !hasPin(user) || pinEnteredRecently()) return true
+  if (asking) return false
+  return new Promise<boolean>((resolve) => setAsking({ action, resolve }))
 }
 
 /** Returns true while the app is in the background, so the screen can be covered. */

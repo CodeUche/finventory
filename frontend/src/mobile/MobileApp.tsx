@@ -5,9 +5,10 @@ import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { Users } from '@phosphor-icons/react/dist/csr/Users'
 import { Package } from '@phosphor-icons/react/dist/csr/Package'
 import { DotsThreeOutline } from '@phosphor-icons/react/dist/csr/DotsThreeOutline'
-import { chooseBusiness, signOut, useSession, type Business } from './session'
+import { chooseBusiness, useSession, type Business } from './session'
 import { hasPin, usePinVersion } from './pin'
-import { LockScreen, PinSetup } from './screens/Lock'
+import { LockScreen, PinPrompt, PinSetup } from './screens/Lock'
+import { SignOutButton } from './screens/SignOutButton'
 import Phones from './screens/Phones'
 import DeleteAccount from './screens/DeleteAccount'
 import { FEATURES, OFF_TEXT } from './config'
@@ -71,7 +72,7 @@ function PickBusiness({ businesses }: { businesses: Business[] }) {
             </button>
           )
         })}
-        <button className="btn text" onClick={() => void signOut()}>Sign out</button>
+        <SignOutButton className="btn text" />
       </div>
     </div>
   )
@@ -84,7 +85,7 @@ function Blocked({ title, text }: { title: string; text: string }) {
       <div className="card stack">
         <h1>{title}</h1>
         <p>{text}</p>
-        <button className="btn primary" onClick={() => void signOut()}>Sign out</button>
+        <SignOutButton />
       </div>
     </div>
   )
@@ -135,6 +136,7 @@ export default function MobileApp() {
     <div className="app">
       <Guard>{body}</Guard>
       <Toaster />
+      <PinPrompt />
       {away && <div className="cover">AUDITY</div>}
     </div>
   )

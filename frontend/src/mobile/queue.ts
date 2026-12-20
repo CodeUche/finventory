@@ -10,7 +10,7 @@
  * live answer.
  */
 import { useMemo, useSyncExternalStore } from 'react'
-import { ApiError, currentScope, isSignedIn, request, useSession } from './session'
+import { ApiError, currentScope, isSignedIn, registerWipe, request, useSession } from './session'
 import { readJson, writeJson } from './storage'
 
 export type QueueKind = 'sale' | 'payment'
@@ -30,10 +30,15 @@ export interface QueueItem {
   state: 'waiting' | 'failed'
   attempts: number
   error?: string
+  /** Too old to send. Only Remove is offered. */
+  expired?: boolean
 }
 
 const STORE_KEY = 'audity.phone.queue.v1'
 const MAX_ATTEMPTS = 8
+/** An item older than this is never sent by itself: the figures or the stock may have changed. */
+export const MAX_AGE_MS = 5 * 24 * 60 * 60 * 1000
+export const TOO_OLD = 'Not sent: too old. Check the Audity desktop app.'
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const SALE_PATH = /^\/sales\/invoices\/$/
 const PAYMENT_PATH = new RegExp(`^/sales/invoices/${UUID}/pay/$`)
@@ -87,6 +92,7 @@ export type Outcome =
   | { kind: 'rejected'; error: ApiError }
   | { kind: 'ended' }
   | { kind: 'busy' }
+  | { kind: 'expired' }
 
 const inFlight = new Set<string>()
 
@@ -101,6 +107,7 @@ function classify(e: unknown): Outcome {
 /** One send of one item. Never throws. The same key goes out every time. */
 async function sendOne(item: QueueItem): Promise<Outcome> {
   if (inFlight.has(item.id)) return { kind: 'busy' }
+  if (Date.now() - item.createdAt > MAX_AGE_MS) return { kind: 'expired' }
   inFlight.add(item.id)
   try {
     const data = await request<unknown>(item.path, { method: 'POST', body: item.body, idempotencyKey: item.id })
@@ -154,6 +161,9 @@ export async function submit<T>(spec: SubmitSpec): Promise<SubmitResult<T>> {
     case 'later':
       commit(patch(item.id, { attempts: item.attempts + 1 }))
       return { state: 'queued', why: 'later' }
+    case 'expired':
+      commit(patch(item.id, { state: 'failed', expired: true, error: TOO_OLD }))
+      return { state: 'queued', why: 'later' }
     case 'busy':
     case 'offline':
     case 'ended':
@@ -177,6 +187,9 @@ export function flushQueue(): Promise<{ sent: number; failed: number }> {
       if (out.kind === 'sent') {
         commit(without(item.id))
         sent += 1
+      } else if (out.kind === 'expired') {
+        commit(patch(item.id, { state: 'failed', expired: true, error: TOO_OLD }))
+        failed += 1
       } else if (out.kind === 'rejected') {
         commit(patch(item.id, { state: 'failed', error: out.error.message, attempts: item.attempts + 1 }))
         failed += 1
@@ -200,6 +213,7 @@ export function flushQueue(): Promise<{ sent: number; failed: number }> {
 
 /** Put a failed item back in line and try it now. */
 export function retryItem(id: string): Promise<{ sent: number; failed: number }> {
+  if (items.find((i) => i.id === id)?.expired) return Promise.resolve({ sent: 0, failed: 0 })
   commit(patch(id, { state: 'waiting', attempts: 0, error: undefined }))
   return flushQueue()
 }
@@ -207,6 +221,12 @@ export function retryItem(id: string): Promise<{ sent: number; failed: number }>
 export function removeItem(id: string): void {
   commit(without(id))
 }
+
+/** How many items of this person are still on the phone (any business). */
+export const unsentCount = (userId: string): number => items.filter((i) => i.userId === userId).length
+
+/** Signing out for good takes the waiting list with it. Idle lock and closing the app do not. */
+registerWipe(() => commit([]))
 
 /** After the account is closed: nothing of this person stays on the phone. */
 export function clearQueueFor(userId: string): void {
