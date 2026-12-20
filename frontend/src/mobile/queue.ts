@@ -36,9 +36,9 @@ export interface QueueItem {
 
 const STORE_KEY = 'audity.phone.queue.v1'
 const MAX_ATTEMPTS = 8
-/** An item older than this is never sent by itself: the figures or the stock may have changed. */
-export const MAX_AGE_MS = 5 * 24 * 60 * 60 * 1000
-export const TOO_OLD = 'Not sent: too old. Check the Audity desktop app.'
+/** An item older than 72 hours is never sent by itself: the figures or the stock may have changed. */
+export const MAX_AGE_MS = 72 * 60 * 60 * 1000
+export const TOO_OLD = 'Not sent: saved more than 3 days ago, check the Audity desktop app.'
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const SALE_PATH = /^\/sales\/invoices\/$/
 const PAYMENT_PATH = new RegExp(`^/sales/invoices/${UUID}/pay/$`)
@@ -110,7 +110,11 @@ async function sendOne(item: QueueItem): Promise<Outcome> {
   if (Date.now() - item.createdAt > MAX_AGE_MS) return { kind: 'expired' }
   inFlight.add(item.id)
   try {
-    const data = await request<unknown>(item.path, { method: 'POST', body: item.body, idempotencyKey: item.id })
+    const data = await request<unknown>(item.path, {
+      method: 'POST', body: item.body, idempotencyKey: item.id,
+      // When this was saved on the phone (UTC). The server refuses anything older than 72 hours.
+      headers: { 'X-Client-Created-At': new Date(item.createdAt).toISOString() },
+    })
     return { kind: 'sent', data }
   } catch (e) {
     return classify(e)

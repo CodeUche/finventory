@@ -139,6 +139,8 @@ export interface RequestOptions {
   params?: Record<string, string | number | undefined>
   /** One key per save attempt, the same key again on a retry. */
   idempotencyKey?: string
+  /** Extra headers for this call only (for example when a waiting item was first saved). */
+  headers?: Record<string, string>
 }
 
 async function send(path: string, opts: RequestOptions, anonymous = false): Promise<Response> {
@@ -153,6 +155,7 @@ async function send(path: string, opts: RequestOptions, anonymous = false): Prom
     if (orgId) headers['X-Organisation-ID'] = orgId
   }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
+  Object.assign(headers, opts.headers)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30_000)
   try {
