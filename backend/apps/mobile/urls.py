@@ -16,5 +16,8 @@ urlpatterns = [
     path("account/delete/", views_account.DeleteAccountView.as_view(), name="mobile-account-delete"),
     path("plan/", views_account.PlanStatusView.as_view(), name="mobile-plan"),
     path("access/", views.AccessListView.as_view(), name="mobile-access-list"),
+    path("access/<uuid:pk>/sessions/", views_account.PersonSessionListView.as_view(), name="mobile-person-sessions"),
+    path("access/<uuid:pk>/sessions/revoke-all/", views_account.PersonSessionRevokeAllView.as_view(), name="mobile-person-sessions-revoke-all"),
+    path("access/<uuid:pk>/sessions/<uuid:session_id>/", views_account.PersonSessionDetailView.as_view(), name="mobile-person-session-detail"),
     path("access/<uuid:pk>/", views.AccessDetailView.as_view(), name="mobile-access-detail"),
 ]

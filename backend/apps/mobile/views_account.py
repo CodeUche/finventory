@@ -121,3 +121,102 @@ class PlanStatusView(_PhoneView):
 
     def get(self, request):
         return Response(account.plan_status(request._request._mobile_org))
+
+
+# ── owner/admin view of one person's phones (desktop token only; a phone pass is refused) ──
+
+from django.utils import timezone  # noqa: E402
+from rest_framework import status as http  # noqa: E402
+
+from apps.core.models import AuditLog  # noqa: E402
+from . import services  # noqa: E402
+from .models import MobileSession  # noqa: E402
+from .views import _AccessBase  # noqa: E402
+from .views import _session_json  # noqa: E402
+
+
+def _not_found():
+    return Response({"error": {"code": "not_found", "message": "Not found.", "detail": None}},
+                    status=http.HTTP_404_NOT_FOUND)
+
+
+def _desk_session_json(session):
+    out = _session_json(session, None)
+    out.pop("is_this_phone", None)
+    return out
+
+
+class _PersonPhonesBase(_AccessBase):
+    """The person must be an active member of THIS business (the header's business), else 404."""
+
+    def person(self, request, pk):
+        from apps.tenancy.models import Membership
+        return (Membership.objects.filter(pk=pk, organisation=request.organisation, is_active=True)
+                .select_related("user").first())
+
+    @staticmethod
+    def admin_may_not(request, target):
+        """Same rule as the level endpoint: an admin cannot act on an owner or another admin."""
+        actor = request._mobile_actor_membership
+        if actor.role == "admin" and target.role in ("owner", "admin"):
+            return _error(Refusal(403, "only_owner_can_change",
+                                  "Only the owner can sign out the phones of an owner or admin."))
+        return None
+
+    @staticmethod
+    def live_sessions(user):
+        return MobileSession.objects.filter(
+            user=user, state=MobileSession.State.ACTIVE, absolute_expires_at__gt=timezone.now())
+
+    def record(self, request, target, what, extra):
+        AuditLog.log(
+            action=AuditLog.UPDATE, user=request.user, organisation=request.organisation,
+            model_name="mobile/session", object_id=str(target.id), object_repr=what,
+            changes={"for_user": str(target.user_id), **extra}, request=request,
+            is_owner_action=(request._mobile_actor_membership.role == "owner"),
+        )
+
+
+class PersonSessionListView(_PersonPhonesBase):
+    """GET /api/v1/mobile/access/<membership_id>/sessions/"""
+
+    def get(self, request, pk):
+        target = self.person(request, pk)
+        if target is None:
+            return _not_found()
+        rows = self.live_sessions(target.user).order_by("-created_at")
+        return Response({"results": [_desk_session_json(s) for s in rows]})
+
+
+class PersonSessionDetailView(_PersonPhonesBase):
+    """DELETE /api/v1/mobile/access/<membership_id>/sessions/<session_id>/"""
+
+    def delete(self, request, pk, session_id):
+        target = self.person(request, pk)
+        if target is None:
+            return _not_found()
+        refused = self.admin_may_not(request, target)
+        if refused:
+            return refused
+        session = self.live_sessions(target.user).filter(pk=session_id).first()
+        if session is None:
+            return _not_found()
+        services.revoke_session(session, "owner_revoked")
+        self.record(request, target, "phone signed out by owner or admin",
+                    {"session": str(session.id), "platform": session.platform})
+        return Response({"signed_out": True})
+
+
+class PersonSessionRevokeAllView(_PersonPhonesBase):
+    """POST /api/v1/mobile/access/<membership_id>/sessions/revoke-all/"""
+
+    def post(self, request, pk):
+        target = self.person(request, pk)
+        if target is None:
+            return _not_found()
+        refused = self.admin_may_not(request, target)
+        if refused:
+            return refused
+        count = services.revoke_all_for_user(target.user, "owner_revoked")
+        self.record(request, target, "all phones signed out by owner or admin", {"count": count})
+        return Response({"signed_out": count})
