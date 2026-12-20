@@ -478,7 +478,8 @@ class PaymentTest(PhoneMoneyBase):
 class LagosBootCheckTest(TestCase):
     def test_phone_api_refuses_to_boot_on_a_non_lagos_clock(self):
         from .test_build_07_config import boot
-        key = {"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50}
+        key = {"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50,
+               "MOBILE_CODE_HMAC_KEY": "h" * 50}
         bad = boot({**key, "TIME_ZONE": "UTC"})
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("TIME_ZONE", bad.stderr)
