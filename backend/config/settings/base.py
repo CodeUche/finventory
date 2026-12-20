@@ -464,7 +464,7 @@ SIMPLE_JWT = {
 MOBILE_SALE_MAX_AMOUNT = config("MOBILE_SALE_MAX_AMOUNT", default="500000")
 MOBILE_PAYMENT_MAX_AMOUNT = config("MOBILE_PAYMENT_MAX_AMOUNT", default="500000")
 MOBILE_DAILY_MAX_AMOUNT = config("MOBILE_DAILY_MAX_AMOUNT", default="2000000")
-MOBILE_DAILY_MAX_COUNT = config("MOBILE_DAILY_MAX_COUNT", default=30, cast=int)
+MOBILE_DAILY_MAX_COUNT = config("MOBILE_DAILY_MAX_COUNT", default=100, cast=int)
 # Credit and part-paid phone sales stay off until the founder answers the credit-limit question (Q4).
 MOBILE_ALLOW_CREDIT_SALE = config("MOBILE_ALLOW_CREDIT_SALE", default=False, cast=bool)
 MOBILE_API_ENABLED = config("MOBILE_API_ENABLED", default=False, cast=bool)

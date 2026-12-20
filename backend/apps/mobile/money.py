@@ -16,6 +16,7 @@ idempotency wrapper rolls the whole transaction back, key row included.
 """
 
 import uuid
+from datetime import datetime, timedelta, timezone as dt_tz
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
@@ -78,6 +79,60 @@ def _refuse_other_currency(org):
                    "This business does not sell in naira. Use the desktop app for sales.", 422)
 
 
+STALE_HOURS = 72
+FUTURE_SLACK_MINUTES = 5
+STALE_MESSAGE = ("This was saved on the phone more than 3 days ago. "
+                 "Check the Audity desktop app before recording it again.")
+
+
+def _limit_text(limit, what) -> str:
+    return f"This amount is above the phone limit of {_money_text(limit)} for one {what}. Record it on the desktop."
+
+
+def _saved_answer_exists(request, org, user, action) -> bool:
+    """True if this person already has a live saved answer for this Idempotency-Key and action.
+    Then the request is a RETRY: the old answer decides, and the state rules below (balance, status,
+    locked month, age) are not applied to it. The same key with another body is still refused (409)
+    by the saved-answer code itself."""
+    from django.utils import timezone as tz
+    from apps.core.idempotency import _plain_key, scoped_key
+    from apps.core.models import IdempotencyRecord
+
+    raw = request.headers.get("Idempotency-Key", "").strip()
+    if not raw or user is None:
+        return False
+    keys = [scoped_key(action, org.id, raw, user.id), scoped_key(action, org.id, raw),
+            _plain_key(action, org.id, raw), _plain_key(action, org.id, raw, user.id)]
+    now = tz.now()
+    for row in IdempotencyRecord.objects.filter(user_id=user.id, organisation_id=org.id, key__in=keys):
+        if row.expires_at > now or row.response_status == 0:
+            return True
+    return False
+
+
+def _client_time(request):
+    """The phone's own save time (X-Client-Created-At, ISO with a zone). None when not sent.
+    Remembered on the request so the audit line and the invoice note can carry it."""
+    raw = request.headers.get("X-Client-Created-At", "").strip()
+    if not raw:
+        return None
+    try:
+        when = datetime.fromisoformat(raw)
+    except ValueError:
+        when = None
+    if when is None or when.tzinfo is None:
+        raise _bad("invalid_client_time", "The date on your phone looks wrong. "
+                   "Check your phone's date and time, then try again.")
+    now = timezone.now()
+    if when > now + timedelta(minutes=FUTURE_SLACK_MINUTES):
+        raise _bad("invalid_client_time", "The date on your phone looks wrong. "
+                   "Check your phone's date and time, then try again.")
+    if now - when > timedelta(hours=STALE_HOURS):
+        raise _bad("stale_offline_request", STALE_MESSAGE, 422)
+    request._request._mobile_client_time = when.astimezone(dt_tz.utc).isoformat()
+    return when
+
+
 def _is_uuid(value) -> bool:
     try:
         uuid.UUID(str(value))
@@ -88,7 +143,7 @@ def _is_uuid(value) -> bool:
 
 # ── before the view runs ──────────────────────────────────────────────────────
 
-def sale_pre(request, org):
+def sale_pre(request, org, user=None):
     from apps.inventory.models import Product
 
     data = request.data
@@ -128,16 +183,20 @@ def sale_pre(request, org):
     if not isinstance(notes, str) or len(notes) > 200:
         raise _bad("invalid_notes", "notes must be text of at most 200 characters.")
 
+    if _saved_answer_exists(request, org, user, "invoice:create"):
+        return                                   # a retry: the saved answer decides
+    _client_time(request)
     _refuse_other_currency(org)
     _refuse_locked_month(org)
 
 
-def payment_pre(request, org, pk):
+def payment_pre(request, org, pk, user=None):
     from apps.sales.models import Invoice
 
     data = request.data
-    amount = _two_dp(data.get("amount"), "amount", low=TWO_DP,
-                     high=Decimal(str(settings.MOBILE_PAYMENT_MAX_AMOUNT)))
+    amount = _two_dp(data.get("amount"), "amount", low=TWO_DP)
+    if amount > Decimal(str(settings.MOBILE_PAYMENT_MAX_AMOUNT)):
+        raise _bad("above_phone_limit", _limit_text(settings.MOBILE_PAYMENT_MAX_AMOUNT, "payment"), 422)
     if data.get("method") not in PAYMENT_METHODS:
         raise _bad("invalid_payment_method", "method must be cash, bank_transfer or pos.")
     reference = data.get("reference", "")
@@ -149,6 +208,9 @@ def payment_pre(request, org, pk):
         invoice = Invoice.objects.filter(pk=pk, organisation=org).first()
     if invoice is None:
         raise _bad("not_found", "Invoice not found.", 404)
+    if _saved_answer_exists(request, org, user, f"invoice:pay:{pk}"):
+        return                                   # a retry after a lost reply: judged by the saved answer
+    _client_time(request)
     if invoice.status not in PAYABLE_STATES:
         raise _bad("invoice_not_payable", "This invoice cannot take a payment on the phone.", 422)
     if amount > (invoice.amount_due or Decimal("0")):
@@ -164,8 +226,7 @@ def _check_ceilings(user, org, amount, one_limit, what):
     from .models import MobileDailyTotal
 
     if amount > Decimal(str(one_limit)):
-        raise MoneyRefused(f"This amount is above the phone limit of {_money_text(one_limit)} for one {what}. "
-                           "Record it on the desktop.")
+        raise MoneyRefused(_limit_text(one_limit, what))
     row, _ = MobileDailyTotal.objects.select_for_update().get_or_create(
         user=user, organisation=org, day=_today(), defaults={"total": Decimal("0"), "entries": 0},
     )
@@ -182,6 +243,9 @@ def _write_marked_audit(request, org, *, model_name, obj, changes):
     phone marker, the whole transaction is refused."""
     from apps.core.models import AuditLog
 
+    when = getattr(request, "_mobile_client_time", None)
+    if when:
+        changes = {**changes, "client_created_at": when}          # the phone's own save time
     AuditLog.log(
         action=AuditLog.CREATE, user=request.user, organisation=org, model_name=model_name,
         object_id=str(obj.id), object_repr=str(obj), changes=changes, request=request,
@@ -209,6 +273,11 @@ def after_sale(request, org, invoice, changes):
     if (invoice.total_amount or Decimal("0")) <= Decimal("0"):
         raise MoneyRefused("A sale of nothing cannot be recorded.")
     _check_ceilings(request.user, org, Decimal(invoice.total_amount), settings.MOBILE_SALE_MAX_AMOUNT, "sale")
+    when = getattr(request, "_mobile_client_time", None)
+    if when:
+        note = f"Saved on the phone at {when}"
+        invoice.notes = f"{invoice.notes}\n{note}".strip() if invoice.notes else note
+        invoice.save(update_fields=["notes"])
     _write_marked_audit(request, org, model_name="Invoice", obj=invoice, changes=changes)
 
 
