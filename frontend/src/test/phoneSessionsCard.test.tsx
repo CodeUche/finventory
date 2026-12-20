@@ -10,6 +10,8 @@ vi.mock('@/services/api', () => ({
 }))
 const confirm = vi.fn()
 vi.mock('@/lib/dialog', () => ({ confirmDialog: (...a: unknown[]) => confirm(...a) }))
+const auth = { memberRole: 'owner' }
+vi.mock('@/store/authStore', () => ({ useAuthStore: () => auth }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
 import PhoneSessionsCard from '@/components/settings/PhoneSessionsCard'
@@ -27,6 +29,7 @@ beforeEach(() => {
   revoke.mockResolvedValue({ data: { signed_out: true } })
   revokeAll.mockResolvedValue({ data: { signed_out: 2 } })
   confirm.mockResolvedValue(true)
+  auth.memberRole = 'owner'
 })
 
 describe('PhoneSessionsCard', () => {
@@ -45,6 +48,15 @@ describe('PhoneSessionsCard', () => {
     await screen.findByText('Tecno One')
     await userEvent.click(screen.getAllByRole('button', { name: /^Sign out$/ })[0])
     await waitFor(() => expect(revoke).toHaveBeenCalledWith('m1', 'a'))
+  })
+
+  it('asks the server again after a sign out instead of trusting its own guess', async () => {
+    render(<PhoneSessionsCard members={members} />)
+    await userEvent.selectOptions(screen.getByLabelText('Person'), 'm1')
+    await screen.findByText('Tecno One')
+    list.mockResolvedValue({ data: { results: [sess('b', 'Samsung Two')] } })
+    await userEvent.click(screen.getAllByRole('button', { name: /^Sign out$/ })[0])
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByText('Tecno One')).toBeNull())
     expect(screen.getByText('Samsung Two')).toBeTruthy()
   })
@@ -62,6 +74,7 @@ describe('PhoneSessionsCard', () => {
     render(<PhoneSessionsCard members={members} />)
     await userEvent.selectOptions(screen.getByLabelText('Person'), 'm1')
     await screen.findByText('Tecno One')
+    list.mockResolvedValue({ data: { results: [] } })
     await userEvent.click(screen.getByRole('button', { name: /Sign out of all phones/ }))
     await waitFor(() => expect(revokeAll).toHaveBeenCalledWith('m1'))
     expect(await screen.findByText(/not signed in on any phone/)).toBeTruthy()
@@ -75,5 +88,25 @@ describe('PhoneSessionsCard', () => {
     expect(screen.getByText(/problem on the server/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Try again/ }))
     expect(await screen.findByText('Tecno One')).toBeTruthy()
+  })
+
+  it('disables sign out up front when an admin looks at an owner', async () => {
+    auth.memberRole = 'admin'
+    const withOwner = [{ ...members[0], role: 'owner' }]
+    render(<PhoneSessionsCard members={withOwner} />)
+    await userEvent.selectOptions(screen.getByLabelText('Person'), 'm1')
+    await screen.findByText('Tecno One')
+    expect(screen.getAllByText(/Only the owner can sign out the phones of an owner or an admin\./).length).toBeGreaterThan(0)
+    for (const b of screen.getAllByRole('button', { name: /Sign out/ })) expect((b as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('uses sign out wording when the server says only the owner can', async () => {
+    revokeAll.mockRejectedValueOnce({ response: { status: 403, data: { error: { code: 'only_owner_can_change', message: 'x' } } } })
+    const toast = (await import('react-hot-toast')).default
+    render(<PhoneSessionsCard members={members} />)
+    await userEvent.selectOptions(screen.getByLabelText('Person'), 'm1')
+    await screen.findByText('Tecno One')
+    await userEvent.click(screen.getByRole('button', { name: /Sign out of all phones/ }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only the owner can sign out the phones of an owner or an admin.'))
   })
 })

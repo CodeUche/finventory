@@ -3,14 +3,16 @@ import { Smartphone, Loader2, AlertTriangle, RefreshCw, LogOut } from 'lucide-re
 import toast from 'react-hot-toast'
 import { mobileSessionsApi } from '@/services/api'
 import { confirmDialog } from '@/lib/dialog'
+import { useAuthStore } from '@/store/authStore'
 import type { MobileAccessMember, MobilePhoneSession } from '@/types'
 import {
-  displayName, deviceLabel, platformLabel, lastUsedText, mobileAccessErrorMessage,
+  displayName, deviceLabel, platformLabel, lastUsedText, sessionsErrorMessage, sessionBlockReason,
   revokeOneConfirmText, revokeAllConfirmText,
 } from '@/lib/mobileAccess'
 
 /** Settings > Mobile access: see one person's signed-in phones, sign one out, or sign them all out. */
 export default function PhoneSessionsCard({ members }: { members: MobileAccessMember[] }) {
+  const { memberRole } = useAuthStore()
   const [personId, setPersonId] = useState('')
   const [sessions, setSessions] = useState<MobilePhoneSession[]>([])
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -18,6 +20,7 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
   const [busy, setBusy] = useState<string | null>(null)
 
   const person = members.find((m) => m.membership_id === personId) ?? null
+  const blocked = person ? sessionBlockReason(memberRole, person) : null
 
   const load = useCallback(async (id: string) => {
     setState('loading')
@@ -26,7 +29,7 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
       setSessions(Array.isArray(data?.results) ? data.results : [])
       setState('ready')
     } catch (err) {
-      setError(mobileAccessErrorMessage(err, 'Could not load the phones for this person.'))
+      setError(sessionsErrorMessage(err, 'Could not load the phones for this person.'))
       setState('error')
     }
   }, [])
@@ -37,15 +40,15 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
   }, [personId, load])
 
   const revokeOne = async (s: MobilePhoneSession) => {
-    if (!person || busy) return
+    if (!person || busy || blocked) return
     if (!(await confirmDialog(revokeOneConfirmText(displayName(person), s), { title: 'Sign this phone out?', confirmText: 'Sign it out' }))) return
     setBusy(s.id)
     try {
       await mobileSessionsApi.revoke(person.membership_id, s.id)
-      setSessions((prev) => prev.filter((x) => x.id !== s.id))
       toast.success(`${deviceLabel(s)} was signed out.`)
+      await load(person.membership_id)
     } catch (err) {
-      toast.error(mobileAccessErrorMessage(err))
+      toast.error(sessionsErrorMessage(err))
       void load(person.membership_id)
     } finally {
       setBusy(null)
@@ -53,15 +56,15 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
   }
 
   const revokeAll = async () => {
-    if (!person || busy || sessions.length === 0) return
+    if (!person || busy || blocked || sessions.length === 0) return
     if (!(await confirmDialog(revokeAllConfirmText(displayName(person), sessions.length), { title: 'Sign out all phones?', confirmText: 'Sign them all out' }))) return
     setBusy('all')
     try {
       await mobileSessionsApi.revokeAll(person.membership_id)
-      setSessions([])
       toast.success(`${displayName(person)} was signed out of every phone.`)
+      await load(person.membership_id)
     } catch (err) {
-      toast.error(mobileAccessErrorMessage(err))
+      toast.error(sessionsErrorMessage(err))
       void load(person.membership_id)
     } finally {
       setBusy(null)
@@ -113,6 +116,7 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
 
       {state === 'ready' && sessions.length > 0 && (
         <>
+          {blocked && <p className="text-sm text-slate-400">{blocked}</p>}
           <ul className="divide-y divide-surface-700 border border-surface-700 rounded-xl">
             {sessions.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-3 p-3" data-testid={`phone-session-${s.id}`}>
@@ -123,7 +127,8 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
                   </div>
                 </div>
                 <button
-                  type="button" className="btn-secondary flex items-center gap-2" disabled={!!busy}
+                  type="button" className="btn-secondary flex items-center gap-2" disabled={!!busy || !!blocked}
+                  title={blocked ?? undefined}
                   onClick={() => void revokeOne(s)}
                 >
                   {busy === s.id ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />} Sign out
@@ -131,7 +136,7 @@ export default function PhoneSessionsCard({ members }: { members: MobileAccessMe
               </li>
             ))}
           </ul>
-          <button type="button" className="btn-secondary flex items-center gap-2" disabled={!!busy} onClick={() => void revokeAll()}>
+          <button type="button" className="btn-secondary flex items-center gap-2" disabled={!!busy || !!blocked} title={blocked ?? undefined} onClick={() => void revokeAll()}>
             {busy === 'all' ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />} Sign out of all phones
           </button>
         </>
