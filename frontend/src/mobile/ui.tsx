@@ -46,7 +46,7 @@ export function useLoad<T>(key: string, load: () => Promise<T>): Loaded<T> {
     )
     return () => { live = false }
     // `load` is rebuilt on every render; the key says when the request really changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [key, turn])
   const reload = useCallback(() => setTurn((t) => t + 1), [])
   return { data: state.data, error: state.error, loading: state.loading, reload }

@@ -48,7 +48,7 @@ export function useRoute(): Route {
  * Called by the Android shell when the phone back button is pressed. Returns true when it
  * went back a screen, false when the app should close (already on Home).
  */
-;(window as unknown as { __phoneBack: () => boolean }).__phoneBack = () => {
+(window as unknown as { __phoneBack: () => boolean }).__phoneBack = () => {
   if (current.name === 'home') return false
   const isTab = ['sales', 'customers', 'stock', 'more'].includes(current.name)
   if (isTab || window.history.length <= 1) replace(HOME)

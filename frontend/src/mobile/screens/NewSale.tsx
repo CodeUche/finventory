@@ -5,13 +5,14 @@ import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import { X } from '@phosphor-icons/react/dist/csr/X'
 import type { Customer, Invoice, Warehouse } from '@/types'
 import type { PhoneProduct } from '@/types/phone'
-import { list, request } from '../session'
+import { list } from '../session'
+import { submit } from '../queue'
 import { replace } from '../nav'
 import { Chips, Screen, Search, toast, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, usePaged } from '../bits'
 import { useSaver } from '../save'
 import { money, qty } from '../format'
-import { koboText, quantityProblem, scaled, totalKobo, type Line } from '../saleTotal'
+import { bumpQuantity, koboText, quantityProblem, scaled, totalKobo, type Line } from '../saleTotal'
 import { FEATURES } from '../config'
 
 type Method = 'cash' | 'bank_transfer' | 'pos' | 'credit'
@@ -74,7 +75,7 @@ export default function NewSale() {
 
   function add(p: PhoneProduct) {
     setEntries((list0) => list0.some((e) => e.product.id === p.id)
-      ? list0.map((e) => e.product.id === p.id ? { ...e, quantity: String(Number(e.quantity) + 1) } : e)
+      ? list0.map((e) => e.product.id === p.id ? { ...e, quantity: bumpQuantity(e.quantity, 1) } : e)
       : [...list0, { product: p, quantity: '1' }])
     setPicker(null)
   }
@@ -91,24 +92,33 @@ export default function NewSale() {
     if (method === 'credit' && !customer) return saver.setError('Pick a customer to sell on credit.')
     let id = ''
     let totalText = ''
+    let waiting = false
     const done = await saver.run('Save a sale', async (idempotencyKey) => {
-      const inv = await request<Invoice>('/sales/invoices/', {
-        method: 'POST',
-        idempotencyKey,
+      const result = await submit<Invoice>({
+        key: idempotencyKey,
+        path: '/sales/invoices/',
         body: {
           warehouse_id: store.id,
           payment_method: method,
           ...(customer ? { customer_id: customer.id } : {}),
-          items: entries.map((e) => ({ product_id: e.product.id, quantity: e.quantity })),
+          items: entries.map((e) => ({ product_id: e.product.id, quantity: e.quantity.trim() })),
           notes: note.trim(),
           // No amount_paid: the server takes a phone sale as paid in full (or on credit), and works out
           // the due date of a credit sale itself, so the phone sends neither.
         },
+        title: 'New sale',
+        detail: `${customer ? customer.name : 'Walk-in customer'}${estimate ? ', about ' : ', '}${money(koboText(total))}`,
       })
-      id = inv.id
-      totalText = inv.total_amount
+      if (result.state === 'sent') { id = result.data.id; totalText = result.data.total_amount } else waiting = true
     })
-    if (done) { toast(`Sale saved. Total ${money(totalText)}`); replace({ name: 'invoice', id }) }
+    if (!done) return
+    if (waiting) {
+      toast('Saved on this phone. It will send when you are back online.')
+      replace({ name: 'waiting' })
+    } else {
+      toast(`Sale saved. Total ${money(totalText)}`)
+      replace({ name: 'invoice', id })
+    }
   }
 
   if (picker === 'item') return <ProductPicker onPick={add} onClose={() => setPicker(null)} />
@@ -126,9 +136,9 @@ export default function NewSale() {
                 <span className="d amt" style={{ display: 'block' }}>{money(e.product.selling_price)} each</span>
               </span>
               <span className="stepper">
-                <button type="button" aria-label="Less" onClick={() => Number(e.quantity) > 1 ? setQty(e.product.id, String(Number(e.quantity) - 1)) : remove(e.product.id)}><Minus size={18} /></button>
+                <button type="button" aria-label="Less" onClick={() => scaled(e.quantity, 2) > BigInt(100) ? setQty(e.product.id, bumpQuantity(e.quantity, -1)) : remove(e.product.id)}><Minus size={18} /></button>
                 <input aria-label={`Quantity of ${e.product.name}`} inputMode="decimal" value={e.quantity} onChange={(ev) => setQty(e.product.id, ev.target.value)} />
-                <button type="button" aria-label="More" onClick={() => setQty(e.product.id, String(Number(e.quantity) + 1))}><Plus size={18} /></button>
+                <button type="button" aria-label="More" onClick={() => setQty(e.product.id, bumpQuantity(e.quantity, 1))}><Plus size={18} /></button>
               </span>
             </div>
           ))}

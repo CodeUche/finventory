@@ -10,6 +10,7 @@ import type { PhoneInvoice, SalesPeriodRow } from '@/types/phone'
 import { list, request, useSession } from '../session'
 import { FEATURES, VIEW_TEXT } from '../config'
 import { go, replace } from '../nav'
+import { useQueue } from '../queue'
 import { Busy, Failed, Screen, useLoad } from '../ui'
 import { Row, StatusPill } from '../bits'
 import { day, money, todayIso } from '../format'
@@ -18,6 +19,7 @@ export default function Home() {
   const session = useSession()
   const today = todayIso()
   const full = session?.level === 'full'
+  const waiting = useQueue()
   const sales = useLoad('home-sales', () => request<SalesPeriodRow[]>('/reports/sales/', { params: { date_from: today, date_to: today } }))
   const low = useLoad('home-low', () => list<StockItem>('/inventory/products/low-stock/'))
   const recent = useLoad('home-recent', () => list<PhoneInvoice>('/sales/invoices/', { page_size: 5, ordering: '-created_at' }))
@@ -30,6 +32,11 @@ export default function Home() {
         <div className="v amt">{sales.data ? money(String(todayRow?.total_revenue ?? 0)) : sales.loading ? '...' : 'Not shown'}</div>
         <div className="cap">{sales.data ? `${todayRow?.invoice_count ?? 0} sale${todayRow?.invoice_count === 1 ? '' : 's'}` : sales.error}</div>
       </section>
+      {waiting.length > 0 && (
+        <button type="button" className="note" style={{ width: '100%' }} onClick={() => go({ name: 'waiting' })}>
+          {waiting.length} saved on this phone, waiting to send. Tap to see.
+        </button>
+      )}
       <div className="tiles">
         <button type="button" className="card tile" onClick={() => replace({ name: 'customers' })}>
           <span className="cap">Your customers</span>

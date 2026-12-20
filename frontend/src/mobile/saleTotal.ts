@@ -58,3 +58,11 @@ export function quantityProblem(quantity: string): string | null {
   return null
 }
 
+
+/** Add (or take away) whole units from a typed quantity, in whole hundredths, with no floating point. */
+export function bumpQuantity(quantity: string, by: number): string {
+  const next = scaled(quantity, 2) + BigInt(by * 100)
+  const whole = next / BigInt(100)
+  const hundredths = (next % BigInt(100)).toString().padStart(2, '0').replace(/0+$/, '')
+  return hundredths ? `${whole}.${hundredths}` : `${whole}`
+}

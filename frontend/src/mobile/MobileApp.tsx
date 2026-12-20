@@ -1,5 +1,5 @@
 /** Phone app shell: sign in, the five tabs and the screens above them. */
-import { type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { House } from '@phosphor-icons/react/dist/csr/House'
 import { Receipt } from '@phosphor-icons/react/dist/csr/Receipt'
 import { Users } from '@phosphor-icons/react/dist/csr/Users'
@@ -9,7 +9,9 @@ import { chooseBusiness, signOut, unlock, useSession, type Business } from './se
 import { FEATURES, OFF_TEXT } from './config'
 import { useAutoLock } from './guard'
 import { replace, useRoute, type Route, type Tab } from './nav'
-import { Guard, Toaster } from './ui'
+import { Guard, Toaster, toast } from './ui'
+import { startQueueRunner } from './queue'
+import { warmForSales } from './warm'
 import SignIn from './screens/SignIn'
 import Home from './screens/Home'
 import { InvoiceView, SalesList } from './screens/Sales'
@@ -17,6 +19,8 @@ import { ProductView, StockList } from './screens/Stock'
 import { CustomerList, CustomerView } from './screens/Customers'
 import More from './screens/More'
 import NewSale from './screens/NewSale'
+import RecordPayment from './screens/RecordPayment'
+import Waiting from './screens/Waiting'
 import { AddCustomer, AddExpense, AddProduct } from './screens/Forms'
 
 const TABS: [Tab, string, typeof House][] = [
@@ -37,6 +41,8 @@ function screenFor(route: Route): ReactNode {
     case 'customer': return <CustomerView id={route.id} />
     case 'more': return <More />
     case 'new-sale': return <NewSale />
+    case 'record-payment': return <RecordPayment id={route.id} />
+    case 'waiting': return <Waiting />
     case 'add-customer': return FEATURES.addRecords ? <AddCustomer /> : <Home />
     case 'add-product': return FEATURES.addRecords ? <AddProduct /> : <Home />
     case 'add-expense': return FEATURES.addRecords ? <AddExpense /> : <Home />
@@ -82,6 +88,15 @@ export default function MobileApp() {
   const session = useSession()
   const route = useRoute()
   const away = useAutoLock(!!session && !session.locked)
+  const orgKey = session?.org?.id
+  useEffect(() => {
+    if (!orgKey) return undefined
+    warmForSales()
+    return startQueueRunner((r) => {
+      if (r.sent) toast(r.sent === 1 ? '1 saved item was sent.' : `${r.sent} saved items were sent.`)
+      if (r.failed) toast('Something saved on this phone could not be sent. Open Waiting to send.')
+    })
+  }, [orgKey])
 
   let body: ReactNode
   if (!session) body = <SignIn />

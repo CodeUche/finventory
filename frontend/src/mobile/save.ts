@@ -12,6 +12,7 @@ function saveError(e: unknown): string {
   return errorText(e)
 }
 
+/** The key of the attempt in progress, for the screens that save through the waiting-to-send list. */
 export function useSaver() {
   // The same key goes out again on a retry of the same attempt, and a fresh one after a save worked.
   const key = useRef(newIdempotencyKey())
@@ -27,6 +28,11 @@ export function useSaver() {
       key.current = newIdempotencyKey()
       return true
     } catch (e) {
+      // A clear "no" from the server means nothing was saved, so the next try is a new attempt
+      // (the person may have changed the form). A dropped connection keeps the key.
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status)) {
+        key.current = newIdempotencyKey()
+      }
       setError(saveError(e))
       return false
     } finally {

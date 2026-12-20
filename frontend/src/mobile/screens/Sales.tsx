@@ -2,9 +2,12 @@
 import { useState } from 'react'
 import { Plus } from '@phosphor-icons/react/dist/csr/Plus'
 import type { PhoneInvoice } from '@/types/phone'
-import { request, useLevel } from '../session'
+import { request, useLevel, useSession } from '../session'
+import { toKobo } from '@/lib/decimalMoney'
+import { receiptText, shareReceipt } from '../receipt'
+import { PAYABLE } from './RecordPayment'
 import { go } from '../nav'
-import { Busy, Chips, Failed, Screen, Search, useDebounced, useLoad } from '../ui'
+import { Busy, Chips, Failed, Screen, Search, toast, useDebounced, useLoad } from '../ui'
 import { KV, PagedList, Row, StatusPill, usePaged } from '../bits'
 import { day, money, qty } from '../format'
 
@@ -33,8 +36,26 @@ const METHOD: Record<string, string> = {
   cash: 'Cash', bank_transfer: 'Bank transfer', pos: 'Card (POS)', cheque: 'Cheque', credit: 'On credit', mixed: 'Mixed',
 }
 
+const TAX_STATUS: Record<string, string> = {
+  submitted: 'Sent to the tax authority, waiting for approval.',
+  cleared: 'Approved by the tax authority.',
+  reported: 'Approved by the tax authority.',
+  bypassed: 'Will be reported to the tax authority in the daily batch.',
+  failed: 'Not yet accepted by the tax authority. Ask your accountant to check this in the Audity desktop app.',
+}
+
 export function InvoiceView({ id }: { id: string }) {
+  const level = useLevel()
+  const session = useSession()
+  const [text, setText] = useState('')
   const { data: inv, error, reload } = useLoad(`invoice-${id}`, () => request<PhoneInvoice>(`/sales/invoices/${id}/`))
+  async function share(sale: PhoneInvoice) {
+    const body = receiptText(sale, session?.org?.name ?? '')
+    const result = await shareReceipt(`Receipt ${sale.invoice_number}`, body)
+    if (result === 'copied') toast('Receipt copied. Paste it into WhatsApp or a message.')
+    else if (result === 'show') setText(body)
+  }
+
   return (
     <Screen title={inv?.invoice_number ?? 'Invoice'} backButton noTabs>
       {error ? <Failed error={error} retry={reload} /> : !inv ? <Busy /> : (
@@ -60,7 +81,30 @@ export function InvoiceView({ id }: { id: string }) {
             <KV label="How" value={METHOD[inv.payment_method] ?? inv.payment_method} />
             {inv.due_date && <KV label="Due" value={day(inv.due_date)} />}
           </div>
+          {inv.firs_status && TAX_STATUS[inv.firs_status] && <div className="note" role="status">{TAX_STATUS[inv.firs_status]}</div>}
+          {inv.payments && inv.payments.length > 0 && (
+            <>
+              <div className="sec-h"><h2>Payments</h2></div>
+              <div className="card">
+                {inv.payments.map((p) => (
+                  <Row key={p.id} title={METHOD[p.method] ?? p.method} detail={day(p.received_at)} end={<span className="amt">{money(p.amount)}</span>} />
+                ))}
+              </div>
+            </>
+          )}
           {inv.notes && <div className="card pad">{inv.notes}</div>}
+          {level === 'full' && PAYABLE.includes(inv.status) && toKobo(inv.amount_due) > BigInt(0) && (
+            <button className="btn primary" onClick={() => go({ name: 'record-payment', id: inv.id })}>Record payment</button>
+          )}
+          <button className="btn outline" onClick={() => void share(inv)}>Share receipt</button>
+          {text && (
+            <div className="stack">
+              <p className="cap">Press and hold the text to copy it, then paste it into WhatsApp or a message.</p>
+              <textarea className="inp" readOnly rows={10} value={text} aria-label="Receipt text" onFocus={(e) => e.currentTarget.select()} />
+            </div>
+          )}
+          {level === 'view' && <p className="cap">Recording a payment needs Full phone access.</p>}
+          <p className="cap">Corrections and cancelling a sale are done in the Audity desktop app.</p>
         </>
       )}
     </Screen>

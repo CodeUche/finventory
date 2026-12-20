@@ -4,6 +4,7 @@ import type { Invoice } from '@/types'
 import { list } from './session'
 import { errorText, Busy } from './ui'
 import { initials } from './format'
+import { PAGE_SIZE } from './warm'
 
 const STATUS: Record<Invoice['status'], [string, string]> = {
   draft: ['Draft', 'n'],
@@ -47,7 +48,6 @@ export function KV({ label, value, total }: { label: string; value: ReactNode; t
   )
 }
 
-const PAGE_SIZE = 25
 
 /** A server list shown a page at a time. Changing `params` starts again from the first page. */
 export function usePaged<T>(path: string, params: Record<string, string | undefined>) {
@@ -67,7 +67,7 @@ export function usePaged<T>(path: string, params: Record<string, string | undefi
     )
     return () => { live = false }
     // `key` stands for path and params.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [key, page, want.turn])
   const more = useCallback(() => setWant({ key, page: state.page + 1, turn: 0 }), [key, state.page])
   const retry = useCallback(() => setWant((w) => ({ key, page, turn: w.turn + 1 })), [key, page])

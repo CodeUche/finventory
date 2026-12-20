@@ -8,12 +8,11 @@ const memory = new Map<string, string>()
 
 export function readText(key: string): string | null {
   try {
-    const v = window.localStorage.getItem(key)
-    if (v !== null) return v
+    return window.localStorage.getItem(key)
   } catch {
-    // Storage refused: fall through to memory.
+    // Storage refused: the in-memory copy is all there is.
+    return memory.get(key) ?? null
   }
-  return memory.get(key) ?? null
 }
 
 export function writeText(key: string, value: string): void {

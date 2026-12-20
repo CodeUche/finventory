@@ -257,7 +257,9 @@ const lastGood = new Map<string, Page<unknown>>()
 
 /** Some list endpoints are paged and some are plain arrays. */
 export async function list<T>(path: string, params?: RequestOptions['params']): Promise<Page<T>> {
-  const cacheKey = `${orgId ?? ''} ${path} ${JSON.stringify(params ?? {})}`
+  // Same address and same real options give the same key, whatever order they were written in.
+  const used = Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== '').sort(([a], [b]) => (a < b ? -1 : 1))
+  const cacheKey = `${orgId ?? ''} ${path} ${JSON.stringify(used)}`
   let data: Page<T> | T[] | null
   try {
     data = await request<Page<T> | T[] | null>(path, { params })
