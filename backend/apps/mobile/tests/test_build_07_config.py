@@ -51,7 +51,32 @@ class BootCheckTest(TestCase):
         self.assertIn("MOBILE_SIGNING_KEY", r.stderr)
 
     def test_a_good_separate_key_boots(self):
+        r = boot({"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50,
+                  "MOBILE_CODE_HMAC_KEY": "h" * 50})
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+
+    def test_switch_on_without_the_code_key_refuses_to_boot(self):
         r = boot({"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MOBILE_CODE_HMAC_KEY", r.stderr)
+
+    def test_switch_on_with_a_short_code_key_refuses_to_boot(self):
+        r = boot({"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50, "MOBILE_CODE_HMAC_KEY": "short"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MOBILE_CODE_HMAC_KEY", r.stderr)
+
+    def test_the_code_key_may_not_reuse_another_key(self):
+        r = boot({"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50, "MOBILE_CODE_HMAC_KEY": "m" * 50})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MOBILE_CODE_HMAC_KEY", r.stderr)
+
+    def test_the_boot_message_never_shows_the_key(self):
+        secret = "z" * 7 + "UNIQUE-KEY-TEXT"
+        r = boot({"MOBILE_API_ENABLED": "True", "MOBILE_SIGNING_KEY": "m" * 50, "MOBILE_CODE_HMAC_KEY": secret})
+        self.assertNotIn(secret, r.stderr + r.stdout)
+
+    def test_switch_off_needs_no_code_key(self):
+        r = boot({"MOBILE_SIGNING_KEY": "m" * 50})
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
 
     def test_switch_off_and_no_key_still_boots_so_deploys_are_safe(self):
