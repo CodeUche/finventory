@@ -166,3 +166,22 @@ export function revokeOneConfirmText(who: string, s: { device_name: string; plat
 export function revokeAllConfirmText(who: string, count: number): string {
   return `Sign ${who} out of ${count === 1 ? 'their 1 phone' : `all ${count} phones`}?\n\nEvery phone will be signed out within seconds and must sign in again. Their phone access level stays the same. To stop them using the phone app, set their access to Off.`
 }
+
+/**
+ * Why the actor cannot sign out this person's phones, or null when they can.
+ * Same rule as the level buttons: an admin cannot act on an owner or another admin.
+ */
+export function sessionBlockReason(actorRole: string | null | undefined, target: Pick<MobileAccessMember, 'role'>): string | null {
+  if (actorRole === 'admin' && (target.role === 'owner' || target.role === 'admin')) {
+    return 'Only the owner can sign out the phones of an owner or an admin.'
+  }
+  return null
+}
+
+/** Error text for the sign out calls (the shared text talks about changing access, which does not fit here). */
+export function sessionsErrorMessage(err: unknown, fallback?: string): string {
+  if (errorBody(err).code === 'only_owner_can_change') {
+    return 'Only the owner can sign out the phones of an owner or an admin.'
+  }
+  return mobileAccessErrorMessage(err, fallback)
+}
