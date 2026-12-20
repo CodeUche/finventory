@@ -10,20 +10,28 @@ What deleting does
   * businesses and their sales, tax and accounting records are NEVER deleted or edited here
 """
 
+import hashlib
+import hmac
 import logging
 import secrets
 from datetime import timedelta
 
-from django.db import transaction
+from django.conf import settings
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
-from .account_models import AccountDeletionRequest
+from .account_models import AccountDeletionCode, AccountDeletionRequest
 from .eligibility import Refusal
 from . import services
 
 logger = logging.getLogger(__name__)
 
 GRACE_DAYS = 30
+DELETE_TRIES_PER_HOUR = 5          # every try counts, right or wrong
+CODE_MINUTES = 15
+CODE_MAX_GUESSES = 5
 
 # The wording the app shows before the person confirms. One place, easy to change. The tax adviser
 # confirms the retention sentence before launch (see the report).
@@ -59,19 +67,80 @@ def sole_owner_businesses(user) -> list[str]:
     return names
 
 
-def request_deletion(request, user, password: str, mfa_code: str, acknowledge_business_kept: bool):
-    """Raises Refusal. Returns the AccountDeletionRequest. Everything that ends sessions happens in
-    one transaction with the request row, so there is never a half-done state."""
+def _code_hash(user, code: str) -> str:
+    key = f"{settings.SECRET_KEY}:mobile-delete:{user.pk}".encode()
+    return hmac.new(key, str(code).encode(), hashlib.sha256).hexdigest()
+
+
+def _spend_try(user):
+    """One try of the delete screen (right or wrong), 5 an hour per person. Atomic."""
+    key = f"mobile:delete_attempts:{user.pk}"
+    cache.add(key, 0, timeout=3600)
+    try:
+        tries = cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, timeout=3600)
+        tries = 1
+    if tries > DELETE_TRIES_PER_HOUR:
+        raise Refusal(429, "too_many_attempts", "Too many tries. Please wait an hour.")
+
+
+def send_delete_code(user) -> None:
+    """Make a fresh code (older ones die) and email it from a background task."""
+    code = str(secrets.randbelow(900000) + 100000)
+    AccountDeletionCode.objects.filter(user=user, used=False).update(used=True)
+    AccountDeletionCode.objects.create(user=user, code_hash=_code_hash(user, code))
+    subject = "Your Audity account deletion code"
+    text = (f"Hi {user.first_name},\n\nYour code to delete your Audity account is: {code}\n\n"
+            f"It works once and expires in {CODE_MINUTES} minutes. If this was not you, "
+            "change your password now.\n\nThe Audity Team")
+    from .tasks import enqueue_email
+    enqueue_email(user.email, subject, text)
+
+
+def _check_delete_code(user, code) -> bool:
+    """True once, for the newest unused code, if it is right. Wrong guesses are counted in the
+    database (atomic) and the 5th kills the code."""
+    code = str(code or "").strip()
+    row = AccountDeletionCode.objects.filter(user=user, used=False).order_by("-created_at").first()
+    if row is None or not code:
+        return False
+    if timezone.now() > row.created_at + timedelta(minutes=CODE_MINUTES):
+        return False
+    AccountDeletionCode.objects.filter(pk=row.pk).update(attempts=F("attempts") + 1)
+    row.refresh_from_db(fields=["attempts"])
+    if row.attempts > CODE_MAX_GUESSES:
+        AccountDeletionCode.objects.filter(pk=row.pk).update(used=True)
+        return False
+    if not hmac.compare_digest(_code_hash(user, code), row.code_hash):
+        if row.attempts >= CODE_MAX_GUESSES:
+            AccountDeletionCode.objects.filter(pk=row.pk).update(used=True)
+        return False
+    # claim it: only one request can win
+    return AccountDeletionCode.objects.filter(pk=row.pk, used=False).update(used=True) == 1
+
+
+def request_deletion(request, user, password: str, mfa_code: str, acknowledge_business_kept: bool,
+                     email_code: str = ""):
+    """Raises Refusal. Returns the AccountDeletionRequest, or None when an emailed code was just sent
+    (the person has no 2-step, so the call must be repeated with that code)."""
     from apps.authentication.views import LOCKOUT_MINUTES
     from apps.authentication.models import OfflineVerifier
 
+    _spend_try(user)
     if user.is_locked:
         raise Refusal(429, "account_locked", f"Too many failed attempts. Try again in {LOCKOUT_MINUTES} minutes.")
     if not password or not isinstance(password, str) or not user.check_password(password):
         services.record_failed_password(user)
         raise Refusal(400, "wrong_password", "Your password is required to delete your account.")
-    if user.mfa_enabled and not services.check_second_factor(user, mfa_code):
-        raise Refusal(400, "invalid_code", "A valid authenticator code is required.")
+    if user.mfa_enabled:
+        if not services.check_second_factor(user, mfa_code):
+            services.record_failed_password(user)       # a wrong code counts toward the same lock
+            raise Refusal(400, "invalid_code", "A valid authenticator code is required.")
+    elif str(email_code or "").strip():
+        if not _check_delete_code(user, email_code):
+            services.record_failed_password(user)
+            raise Refusal(400, "invalid_code", "That code is wrong or has expired. Ask for a new one.")
 
     sole = sole_owner_businesses(user)
     if sole and not acknowledge_business_kept:
@@ -80,22 +149,34 @@ def request_deletion(request, user, password: str, mfa_code: str, acknowledge_bu
                       ". Deleting your account does not delete the business or its records. "
                       "Confirm to go on.")
 
+    if not user.mfa_enabled and not str(email_code or "").strip():
+        send_delete_code(user)
+        return None
+
     now = timezone.now()
-    with transaction.atomic():
-        if AccountDeletionRequest.objects.filter(user=user, state=AccountDeletionRequest.State.PENDING).exists():
-            raise Refusal(409, "already_requested", "Your account is already waiting to be deleted.")
-        row = AccountDeletionRequest.objects.create(
-            user=user, requested_at=now, scheduled_for=now + timedelta(days=GRACE_DAYS), sole_owner_of=sole,
-        )
-        user.is_active = False
-        user.token_version = (user.token_version or 0) + 1
-        user.failed_login_attempts = 0
-        user.save(update_fields=["is_active", "token_version", "failed_login_attempts"])
-        services.revoke_all_for_user(user, "account_deleted")
-        try:
-            OfflineVerifier.revoke_for_user(user)
-        except Exception:
-            logger.warning("offline verifier revoke failed for user=%s", user.pk, exc_info=True)
+    try:
+        with transaction.atomic():
+            if AccountDeletionRequest.objects.filter(user=user, state=AccountDeletionRequest.State.PENDING).exists():
+                raise Refusal(409, "already_requested", "Your account is already waiting to be deleted.")
+            try:
+                with transaction.atomic():
+                    row = AccountDeletionRequest.objects.create(
+                        user=user, requested_at=now, scheduled_for=now + timedelta(days=GRACE_DAYS),
+                        sole_owner_of=sole,
+                    )
+            except IntegrityError:           # a second request raced in
+                raise Refusal(409, "already_requested", "Your account is already waiting to be deleted.")
+            user.is_active = False
+            user.token_version = (user.token_version or 0) + 1
+            user.failed_login_attempts = 0
+            user.save(update_fields=["is_active", "token_version", "failed_login_attempts"])
+            services.revoke_all_for_user(user, "account_deleted")
+            try:
+                OfflineVerifier.revoke_for_user(user)
+            except Exception:
+                logger.warning("offline verifier revoke failed for user=%s", user.pk, exc_info=True)
+    except IntegrityError:
+        raise Refusal(409, "already_requested", "Your account is already waiting to be deleted.")
     services.audit(request, user, "account deletion requested",
                    {"scheduled_for": row.scheduled_for.isoformat(), "sole_owner_of": sole})
     _email_confirmation(user, row)
@@ -103,22 +184,13 @@ def request_deletion(request, user, password: str, mfa_code: str, acknowledge_bu
 
 
 def _email_confirmation(user, row):
-    try:
-        from django.conf import settings
-        from django.core.mail import send_mail
-        send_mail(
-            subject="Your Audity account will be deleted",
-            message=(
-                f"Hi {user.first_name},\n\nYou asked us to delete your Audity account. "
-                f"It is closed now and will be removed on {row.scheduled_for:%d %B %Y}.\n\n"
-                f"{ACCOUNT_DELETION_RETENTION_TEXT}\n\nIf this was not you, contact support straight away.\n\n"
-                "The Audity Team"
-            ),
-            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@auditytechnologies.com"),
-            recipient_list=[user.email], fail_silently=True,
-        )
-    except Exception:
-        logger.warning("could not send deletion email", exc_info=True)
+    from .tasks import enqueue_email
+    enqueue_email(
+        user.email, "Your Audity account will be deleted",
+        f"Hi {user.first_name},\n\nYou asked us to delete your Audity account. "
+        f"It is closed now and will be removed on {row.scheduled_for:%d %B %Y}.\n\n"
+        f"{ACCOUNT_DELETION_RETENTION_TEXT}\n\nIf this was not you, contact support straight away.\n\n"
+        "The Audity Team")
 
 
 def cancel_deletion(user) -> bool:
@@ -166,7 +238,11 @@ def anonymise_user(user) -> None:
     MobileSession.objects.filter(user=user).delete()
     _set_user(str(user.pk))
     _set_org(SENTINEL)
-    Membership.objects.filter(user=user, is_active=True).update(is_active=False)
+    org_ids = list(Membership.objects.filter(user=user, is_active=True).values_list("organisation_id", flat=True))
+    for org_id in org_ids:               # one business at a time, so row-level security lets the update through
+        _set_org(str(org_id))
+        Membership.objects.filter(user=user, organisation_id=org_id, is_active=True).update(is_active=False)
+    _set_org(SENTINEL)
 
 
 def finalize_due_deletions(now=None) -> int:
@@ -187,8 +263,13 @@ def finalize_due_deletions(now=None) -> int:
                 row.finished_at = timezone.now()
                 row.save(update_fields=["state", "finished_at"])
                 done += 1
-        except Exception:
-            logger.exception("account deletion failed for request=%s", pk)
+        except Exception as exc:
+            logger.error("account deletion FAILED for request=%s", pk, exc_info=True)
+            try:
+                import sentry_sdk
+                sentry_sdk.capture_exception(exc)
+            except Exception:
+                pass
     return done
 
 
