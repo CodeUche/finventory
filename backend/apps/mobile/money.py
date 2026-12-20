@@ -275,7 +275,8 @@ def after_sale(request, org, invoice, changes):
     _check_ceilings(request.user, org, Decimal(invoice.total_amount), settings.MOBILE_SALE_MAX_AMOUNT, "sale")
     when = getattr(request, "_mobile_client_time", None)
     if when:
-        note = f"Saved on the phone at {when}"
+        local = timezone.localtime(datetime.fromisoformat(when))          # business time (Africa/Lagos)
+        note = f"Saved on the phone at {local.day} {local:%b %Y, %H:%M}"
         invoice.notes = f"{invoice.notes}\n{note}".strip() if invoice.notes else note
         invoice.save(update_fields=["notes"])
     _write_marked_audit(request, org, model_name="Invoice", obj=invoice, changes=changes)
