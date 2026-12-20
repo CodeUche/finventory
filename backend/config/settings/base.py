@@ -478,6 +478,8 @@ MOBILE_EXPENSE_MAX_AMOUNT = config("MOBILE_EXPENSE_MAX_AMOUNT", default="500000"
 # refuses to start with the switch on and no real key (config/settings/production.py); the test
 # settings derive one.
 MOBILE_SIGNING_KEY = config("MOBILE_SIGNING_KEY", default="")
+# Key for the emailed 6-digit codes (reset, account deletion): HMAC-SHA256, apps/mobile/codes.py. Its own key, never SECRET_KEY.
+MOBILE_CODE_HMAC_KEY = config("MOBILE_CODE_HMAC_KEY", default="")
 MOBILE_ACCESS_SECONDS = 10 * 60                 # access pass life
 MOBILE_REFRESH_IDLE_DAYS = 14                   # refresh pass dies after this long unused
 MOBILE_SESSION_MAX_DAYS = 30                    # hard limit from the full sign-in

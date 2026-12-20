@@ -10,8 +10,6 @@ What deleting does
   * businesses and their sales, tax and accounting records are NEVER deleted or edited here
 """
 
-import hashlib
-import hmac
 import logging
 import secrets
 from datetime import timedelta
@@ -22,6 +20,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
+from .codes import code_digest, codes_match
 from .account_models import AccountDeletionCode, AccountDeletionRequest
 from .eligibility import Refusal
 from . import services
@@ -67,11 +66,6 @@ def sole_owner_businesses(user) -> list[str]:
     return names
 
 
-def _code_hash(user, code: str) -> str:
-    key = f"{settings.SECRET_KEY}:mobile-delete:{user.pk}".encode()
-    return hmac.new(key, str(code).encode(), hashlib.sha256).hexdigest()
-
-
 def _spend_try(user):
     """One try of the delete screen (right or wrong), 5 an hour per person. Atomic."""
     key = f"mobile:delete_attempts:{user.pk}"
@@ -89,7 +83,7 @@ def send_delete_code(user) -> None:
     """Make a fresh code (older ones die) and email it from a background task."""
     code = str(secrets.randbelow(900000) + 100000)
     AccountDeletionCode.objects.filter(user=user, used=False).update(used=True)
-    AccountDeletionCode.objects.create(user=user, code_hash=_code_hash(user, code))
+    AccountDeletionCode.objects.create(user=user, code_hash=code_digest("delete", user, code))
     subject = "Your Audity account deletion code"
     text = (f"Hi {user.first_name},\n\nYour code to delete your Audity account is: {code}\n\n"
             f"It works once and expires in {CODE_MINUTES} minutes. If this was not you, "
@@ -112,7 +106,7 @@ def _check_delete_code(user, code) -> bool:
     if row.attempts > CODE_MAX_GUESSES:
         AccountDeletionCode.objects.filter(pk=row.pk).update(used=True)
         return False
-    if not hmac.compare_digest(_code_hash(user, code), row.code_hash):
+    if not codes_match(row.code_hash, "delete", user, code):
         if row.attempts >= CODE_MAX_GUESSES:
             AccountDeletionCode.objects.filter(pk=row.pk).update(used=True)
         return False

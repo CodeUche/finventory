@@ -51,3 +51,4 @@ LOGGING["root"]["level"] = "CRITICAL"  # noqa: F405
 # Phone app: a key that exists ONLY in the test settings. The switches stay at their base
 # defaults (off); tests turn them on with override_settings.
 MOBILE_SIGNING_KEY = "test-only-mobile-signing-key-not-for-any-real-environment-0123456789"
+MOBILE_CODE_HMAC_KEY = "test-only-mobile-code-hmac-key-not-for-any-real-environment-9876543210"

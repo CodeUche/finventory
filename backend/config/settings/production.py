@@ -52,6 +52,17 @@ if _mobile_on or _mobile_key:
             "Phone passes get their own key."
         )
 
+# The emailed 6-digit codes (reset, account deletion) are stored as HMAC-SHA256 under their own key.
+# Required only while the phone switch is ON, so deploying the code before the key exists is safe.
+_mobile_code_key = _config("MOBILE_CODE_HMAC_KEY", default="")
+if _mobile_on:
+    _check_required("MOBILE_CODE_HMAC_KEY", _mobile_code_key, min_length=40)
+    if _mobile_code_key in (_secret_key, _mobile_key):
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            "[PRODUCTION] MOBILE_CODE_HMAC_KEY must be its own key (not SECRET_KEY, not MOBILE_SIGNING_KEY)."
+        )
+
 # Without this, EncryptedCharField (apps/core/fields.py) silently falls back to
 # deriving the encryption key from SECRET_KEY instead — a weaker guarantee,
 # since that key already has a different job (session/JWT signing, CSRF) and

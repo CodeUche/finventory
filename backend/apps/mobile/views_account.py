@@ -20,6 +20,7 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from . import account
+from .codes import code_digest, codes_match
 from .eligibility import Refusal
 from .views import _PhoneView, _error
 
@@ -106,13 +107,12 @@ class MobileResetRequestView(APIView):
     def _send(user):
         """Make the new code, queue the mail, and only THEN retire the older codes. If anything fails
         before the mail is queued, the new code is removed and the older ones keep working."""
-        import hashlib
         import secrets
         from apps.authentication.models import PasswordResetOTP
         from .tasks import enqueue_email
 
         code = str(secrets.randbelow(900000) + 100000)
-        fresh = PasswordResetOTP.objects.create(user=user, code_hash=hashlib.sha256(code.encode()).hexdigest())
+        fresh = PasswordResetOTP.objects.create(user=user, code_hash=code_digest("reset", user, code))
         try:
             enqueue_email(
                 user.email, "Your Audity password reset code",
@@ -135,8 +135,6 @@ class MobileResetConfirmView(APIView):
     throttle_classes = [MobileResetConfirmThrottle]
 
     def post(self, request):
-        import hashlib
-        import hmac
         from datetime import timedelta
         from django.utils import timezone
         from apps.authentication.models import OfflineVerifier, PasswordResetOTP, User
@@ -184,7 +182,7 @@ class MobileResetConfirmView(APIView):
             PasswordResetOTP.objects.filter(pk=otp.pk).update(used=True)
             return _error(Refusal(400, *INVALID))
         fresh = timezone.now() <= otp.created_at + timedelta(minutes=15)
-        right = fresh and hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), otp.code_hash)
+        right = fresh and codes_match(otp.code_hash, "reset", user, code)
         if not right:
             if guesses >= RESET_MAX_GUESSES:
                 PasswordResetOTP.objects.filter(pk=otp.pk).update(used=True)
