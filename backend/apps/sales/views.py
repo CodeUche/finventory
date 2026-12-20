@@ -5,6 +5,7 @@ import logging
 import datetime
 import django_filters
 from django.core.exceptions import PermissionDenied, ValidationError as DjangoValidationError
+from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -364,7 +365,9 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 issue_date=d.get("issue_date"),
                 due_date=d.get("due_date"),
                 is_proforma=d.get("is_proforma", False),
-                amount_paid=d.get("amount_paid"),
+                # A phone that sends no amount_paid pays in full (None); the web form always sends one.
+                amount_paid=(d.get("amount_paid") if (getattr(request, "mobile_session", None) is None
+                                                       or "amount_paid" in request.data) else None),
                 amount_tendered=d.get("amount_tendered"),
                 credit_applied=d.get("credit_applied"),
                 location=location,
@@ -380,20 +383,26 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                 strict_walk_in=not (d.get("allow_unpaid_walk_in") and can_override),
                 put_balance_on_customer=True,
             )
-            try:
-                from apps.core.models import AuditLog as _AL
-                _AL.log(
-                    action=_AL.CREATE,
-                    user=request.user,
-                    organisation=request.organisation,
-                    model_name='Invoice',
-                    object_id=str(invoice.id),
-                    object_repr=str(invoice),
-                    changes=_create_audit_changes(invoice),
-                    request=request,
-                )
-            except Exception:
-                pass
+            if getattr(request, "mobile_session", None) is not None:
+                # Phone sale: ceilings and a mandatory "made on phone" audit line, inside this
+                # transaction. A refusal (ValueError) rolls the whole sale back.
+                from apps.mobile import money as _phone_money
+                _phone_money.after_sale(request, request.organisation, invoice, _create_audit_changes(invoice))
+            else:
+                try:
+                    from apps.core.models import AuditLog as _AL
+                    _AL.log(
+                        action=_AL.CREATE,
+                        user=request.user,
+                        organisation=request.organisation,
+                        model_name='Invoice',
+                        object_id=str(invoice.id),
+                        object_repr=str(invoice),
+                        changes=_create_audit_changes(invoice),
+                        request=request,
+                    )
+                except Exception:
+                    pass
             return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
 
         except (Warehouse.DoesNotExist, Customer.DoesNotExist) as e:
@@ -407,6 +416,16 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
             # (this was the POS "An unexpected error occurred" bug on locked periods).
             msg = "; ".join(e.messages) if isinstance(e, DjangoValidationError) else str(e)
             return Response({"error": msg}, status=422)
+        except IntegrityError as e:
+            if "invoice_number" in str(e) or "unique" in str(e).lower():
+                # Two sales saved at the same instant read the same next number. Nothing was kept
+                # (this reply rolls the transaction back); the same request can simply be sent again.
+                return Response(
+                    {"error": "Another sale was saved at the same moment. Nothing was recorded. "
+                              "Please try again.", "retry": True},
+                    status=409,
+                )
+            return _error_response(e, "complete the sale")
         except Exception as e:
             return _error_response(e, "complete the sale")
 
@@ -653,6 +672,14 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
             data = dict(SalePaymentSerializer(payment).data)
             if getattr(payment, "wht_warning", ""):
                 data["wht_warning"] = payment.wht_warning
+            if getattr(request, "mobile_session", None) is not None:
+                from apps.mobile import money as _phone_money
+                _phone_money.after_payment(request, request.organisation, payment, {
+                    "invoice": str(invoice.id), "amount": str(payment.amount), "method": payment.method})
+                invoice.refresh_from_db()
+                data["invoice_amount_paid"] = str(invoice.amount_paid)
+                data["invoice_amount_due"] = str(invoice.amount_due)
+                data["invoice_status"] = str(invoice.status)
             return Response(data, status=201)
         except Exception as e:
             return _error_response(e, "record this payment")

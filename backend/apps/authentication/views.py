@@ -90,6 +90,15 @@ def _password_reset_attempts_key(otp_id) -> str:
     return f"auth:password_reset_attempts:{otp_id}"
 
 
+def _revoke_phone_sessions(user, reason: str) -> None:
+    """Sign every phone of this person out (password changed or reset, 2-step turned off)."""
+    try:
+        from apps.mobile.services import revoke_all_for_user
+        revoke_all_for_user(user, reason)
+    except Exception:
+        logger.exception("could not revoke phone sessions for user=%s", user.pk)
+
+
 def _issue_tokens(user):
     """Return {access, refresh} JWT strings for a user, with memberships claim."""
     refresh = RefreshToken.for_user(user)
@@ -1261,6 +1270,7 @@ class MFADisableView(APIView):
         user.mfa_secret_pending = ""
         user.mfa_backup_codes = []
         user.save(update_fields=["mfa_enabled", "mfa_secret", "mfa_secret_pending", "mfa_backup_codes"])
+        _revoke_phone_sessions(user, "mfa_disabled")
         logger.info("MFA disabled for user: %s", user.email)
         return Response({"message": "MFA disabled successfully."})
 
@@ -1477,6 +1487,7 @@ class ChangePasswordView(APIView):
             user.must_change_password = False
             update_fields.append("must_change_password")
         user.save(update_fields=update_fields)
+        _revoke_phone_sessions(user, "password_changed")
 
         # Invalidate any offline verifier.  The token_version bump above is the
         # primary invalidation signal (the verifier snapshots it at issuance);
@@ -1644,6 +1655,7 @@ class PasswordResetConfirmView(APIView):
         user.failed_login_attempts = 0
         user.locked_until = None
         user.save(update_fields=["password", "token_version", "failed_login_attempts", "locked_until"])
+        _revoke_phone_sessions(user, "password_changed")
 
         # Same invalidation as ChangePasswordView: token_version bump is the
         # primary signal; explicit revoke keeps the status endpoint definitive.

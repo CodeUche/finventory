@@ -1,0 +1,217 @@
+"""
+Phone sale and payment rules (phone_sale_payment_rules.md, Part A and Part B).
+
+Two writes only: a new sale (POST sales/invoices/) and a payment on an open invoice
+(POST sales/invoices/<id>/pay/). They run through the SAME view code, SaleService.create_sale
+and SaleService.record_payment as the desktop, so there is exactly one posting path. This module
+adds only checks around that path and posts nothing itself:
+
+  before the view runs (called by the gate)  : the input rules, the locked month with NO posting
+                                               grant, the currency, the credit and part-paid refusal
+  inside the view's transaction (after the   : the ceilings (per sale, per payment, per person per
+  service has priced the sale)                 day), the mandatory "made on phone" audit line
+
+A refusal after pricing raises MoneyRefused (a ValueError), which the view turns into a 422 and the
+idempotency wrapper rolls the whole transaction back, key row included.
+"""
+
+import uuid
+from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
+from django.utils import timezone
+
+from .authentication import _bad
+
+TWO_DP = Decimal("0.01")
+SALE_METHODS = ("cash", "bank_transfer", "pos", "credit")
+PAYMENT_METHODS = ("cash", "bank_transfer", "pos")
+PAYABLE_STATES = ("confirmed", "partially_paid", "credit", "overdue")
+MAX_LINES = 50
+MAX_QTY = Decimal("10000")
+SALE_ITEM_KEYS = frozenset({"product_id", "quantity"})
+
+
+class MoneyRefused(ValueError):
+    """A phone money rule said no after pricing. Becomes a 422 with this plain message."""
+
+
+def _money_text(value) -> str:
+    return f"{Decimal(value):,.2f}"
+
+
+def _two_dp(value, field, *, low, high=None):
+    """A plain decimal with at most 2 decimals. Refused, never rounded."""
+    if isinstance(value, bool) or value is None or isinstance(value, (list, dict)):
+        raise _bad("invalid_amount", f"{field}: a valid number is required.")
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise _bad("invalid_amount", f"{field}: a valid number is required.")
+    if not number.is_finite():
+        raise _bad("invalid_amount", f"{field}: a valid number is required.")
+    if number != number.quantize(TWO_DP):
+        raise _bad("invalid_amount", f"{field}: use at most 2 decimal places.")
+    if number < low or (high is not None and number > high):
+        raise _bad("invalid_amount", f"{field}: out of range.")
+    return number
+
+
+def _today():
+    return timezone.localdate()
+
+
+def _refuse_locked_month(org):
+    """A locked month is locked on a phone even for a person holding a posting grant (user=None)."""
+    from apps.accounting.services import AccountingService
+
+    today = _today()
+    if AccountingService.is_period_locked(org, today, user=None):
+        message = AccountingService.closed_year_message(org, today) or (
+            "This month is closed. Ask your accountant to use the desktop app.")
+        raise _bad("period_locked", message, 422)
+
+
+def _refuse_other_currency(org):
+    if (org.currency or "NGN").upper() != "NGN":
+        raise _bad("currency_not_supported_on_phone",
+                   "This business does not sell in naira. Use the desktop app for sales.", 422)
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+# ── before the view runs ──────────────────────────────────────────────────────
+
+def sale_pre(request, org):
+    from apps.inventory.models import Product
+
+    data = request.data
+    method = data.get("payment_method")
+    if method not in SALE_METHODS:
+        raise _bad("invalid_payment_method", "payment_method must be cash, bank_transfer, pos or credit.")
+    if method == "credit" and not getattr(settings, "MOBILE_ALLOW_CREDIT_SALE", False):
+        raise _bad("credit_sale_not_on_phone",
+                   "Credit sales cannot be made on the phone. Record this sale on the desktop.", 422)
+    if method == "credit" and not data.get("customer_id"):
+        raise _bad("customer_required", "A customer is required for a credit sale.")
+    if not data.get("warehouse_id"):
+        raise _bad("warehouse_required", "warehouse_id is required.")
+
+    items = data.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_LINES:
+        raise _bad("invalid_items", f"Send between 1 and {MAX_LINES} items.")
+    wanted = set()
+    for line in items:
+        if not isinstance(line, dict):
+            raise _bad("invalid_items", "Each item must be an object.")
+        extra = sorted(set(line.keys()) - SALE_ITEM_KEYS)
+        if extra:
+            raise _bad("field_not_allowed_on_phone",
+                       "These item fields cannot be sent from the phone app: " + ", ".join(extra))
+        if not _is_uuid(line.get("product_id")) or "quantity" not in line:
+            raise _bad("invalid_items", "Each item needs product_id and quantity.")
+        _two_dp(line["quantity"], "quantity", low=TWO_DP, high=MAX_QTY)
+        wanted.add(str(uuid.UUID(str(line["product_id"]))))
+    found = Product.objects.filter(organisation=org, pk__in=wanted).count()
+    if found != len(wanted):
+        raise _bad("invalid_reference", "product_id: not found in this business.")
+
+    if "amount_paid" in data:
+        _two_dp(data["amount_paid"], "amount_paid", low=Decimal("0"))
+    notes = data.get("notes", "")
+    if not isinstance(notes, str) or len(notes) > 200:
+        raise _bad("invalid_notes", "notes must be text of at most 200 characters.")
+
+    _refuse_other_currency(org)
+    _refuse_locked_month(org)
+
+
+def payment_pre(request, org, pk):
+    from apps.sales.models import Invoice
+
+    data = request.data
+    amount = _two_dp(data.get("amount"), "amount", low=TWO_DP,
+                     high=Decimal(str(settings.MOBILE_PAYMENT_MAX_AMOUNT)))
+    if data.get("method") not in PAYMENT_METHODS:
+        raise _bad("invalid_payment_method", "method must be cash, bank_transfer or pos.")
+    reference = data.get("reference", "")
+    if not isinstance(reference, str) or len(reference) > 100:
+        raise _bad("invalid_reference_text", "reference must be text of at most 100 characters.")
+
+    invoice = None
+    if _is_uuid(pk):
+        invoice = Invoice.objects.filter(pk=pk, organisation=org).first()
+    if invoice is None:
+        raise _bad("not_found", "Invoice not found.", 404)
+    if invoice.status not in PAYABLE_STATES:
+        raise _bad("invoice_not_payable", "This invoice cannot take a payment on the phone.", 422)
+    if amount > (invoice.amount_due or Decimal("0")):
+        raise _bad("exceeds_balance",
+                   f"The payment is more than the balance of {_money_text(invoice.amount_due)}.", 422)
+    _refuse_other_currency(org)
+    _refuse_locked_month(org)
+
+
+# ── inside the view's transaction ─────────────────────────────────────────────
+
+def _check_ceilings(user, org, amount, one_limit, what):
+    from .models import MobileDailyTotal
+
+    if amount > Decimal(str(one_limit)):
+        raise MoneyRefused(f"This amount is above the phone limit of {_money_text(one_limit)} for one {what}. "
+                           "Record it on the desktop.")
+    row, _ = MobileDailyTotal.objects.select_for_update().get_or_create(
+        user=user, organisation=org, day=_today(), defaults={"total": Decimal("0"), "entries": 0},
+    )
+    if (row.total + amount > Decimal(str(settings.MOBILE_DAILY_MAX_AMOUNT))
+            or row.entries + 1 > int(settings.MOBILE_DAILY_MAX_COUNT)):
+        raise MoneyRefused("You have reached the phone limit for today. Record this on the desktop.")
+    row.total = row.total + amount
+    row.entries = row.entries + 1
+    row.save(update_fields=["total", "entries"])
+
+
+def _write_marked_audit(request, org, *, model_name, obj, changes):
+    """The audit line is part of the money write: if it cannot be saved, or comes out without the
+    phone marker, the whole transaction is refused."""
+    from apps.core.models import AuditLog
+
+    AuditLog.log(
+        action=AuditLog.CREATE, user=request.user, organisation=org, model_name=model_name,
+        object_id=str(obj.id), object_repr=str(obj), changes=changes, request=request,
+    )
+    saved = AuditLog.objects.filter(
+        organisation_id=org.id, model_name=model_name, object_id=str(obj.id)).order_by("-created_at").first()
+    marker = (saved.changes or {}).get("_made_on_phone") if saved is not None else None
+    if not marker:
+        raise MoneyRefused("This could not be recorded safely. Nothing was saved. Try again.")
+
+
+def after_sale(request, org, invoice, changes):
+    paid_in_full = invoice.status == "paid" or (invoice.amount_due or Decimal("0")) == Decimal("0")
+    if not paid_in_full:
+        if not getattr(settings, "MOBILE_ALLOW_CREDIT_SALE", False):
+            raise MoneyRefused("Part payment and credit sales cannot be recorded on the phone. "
+                               "Record this sale on the desktop.")
+        # Switch on (founder decision Q4 pending): stricter than the desktop on purpose. A limit of 0
+        # means no phone credit, and the customer's balance, which already holds this sale's unpaid
+        # part, may not pass the limit.
+        customer = invoice.customer
+        limit = Decimal(str(getattr(customer, "credit_limit", 0) or 0))
+        if customer is None or limit <= 0 or Decimal(str(customer.outstanding_balance or 0)) > limit:
+            raise MoneyRefused("Credit limit reached. Record this sale on the desktop.")
+    if (invoice.total_amount or Decimal("0")) <= Decimal("0"):
+        raise MoneyRefused("A sale of nothing cannot be recorded.")
+    _check_ceilings(request.user, org, Decimal(invoice.total_amount), settings.MOBILE_SALE_MAX_AMOUNT, "sale")
+    _write_marked_audit(request, org, model_name="Invoice", obj=invoice, changes=changes)
+
+
+def after_payment(request, org, payment, changes):
+    _check_ceilings(request.user, org, Decimal(payment.amount), settings.MOBILE_PAYMENT_MAX_AMOUNT, "payment")
+    _write_marked_audit(request, org, model_name="SalePayment", obj=payment, changes=changes)

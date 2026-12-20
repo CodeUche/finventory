@@ -72,7 +72,8 @@ def custom_exception_handler(exc, context):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    error_code = EXCEPTION_CODE_MAP.get(type(exc), "error")
+    # An exception may carry its own stable code (the phone gate does); otherwise use the map.
+    error_code = getattr(exc, "error_code", None) or EXCEPTION_CODE_MAP.get(type(exc), "error")
 
     # Build a human-readable message from the detail.
     # For ValidationError the detail is a dict of field → [ErrorDetail, ...]

@@ -39,6 +39,10 @@ class NotificationViewSet(TenantFilterMixin, viewsets.ReadOnlyModelViewSet):
         org = self._get_organisation()
         # recipient=request.user is the whole access rule: your bell is yours.
         qs = Notification.objects.filter(organisation=org, recipient=self.request.user)
+        if getattr(self.request, "mobile_session", None) is not None:
+            # A phone never sees payroll or leave notices (those areas are not on phones).
+            from apps.mobile.allowlist import NOTIFICATION_EXCLUDED_CATEGORIES
+            qs = qs.exclude(category__in=NOTIFICATION_EXCLUDED_CATEGORIES)
         if self.request.query_params.get("unread") == "true":
             qs = qs.filter(is_read=False)
         if category := self.request.query_params.get("category"):
