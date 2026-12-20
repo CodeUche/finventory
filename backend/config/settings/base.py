@@ -634,6 +634,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "mobile.cleanup_mobile_sessions",
         "schedule": crontab(hour=0, minute=50),
     },
+    # Phone app: anonymise people whose 30-day account deletion wait is over, daily at 01:10
+    "finalize-account-deletions-daily": {
+        "task": "mobile.finalize_account_deletions",
+        "schedule": crontab(hour=1, minute=10),
+    },
     # Generate recurring invoices daily at 00:10
     "generate-recurring-invoices-daily": {
         "task": "sales.generate_recurring_invoices",

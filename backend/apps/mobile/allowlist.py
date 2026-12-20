@@ -162,6 +162,7 @@ _E = "apps.expenses.views."
 _R = "apps.reports.views."
 _N = "apps.notifications.views."
 _M = "apps.mobile.views."
+_MA = "apps.mobile.views_account."
 
 ALLOWLIST: dict = dict([
     # ── phone account endpoints (no business needed) ──
@@ -170,6 +171,11 @@ ALLOWLIST: dict = dict([
     _mine(_M + "SessionListView", "get", GET),
     _mine(_M + "SessionDetailView", "delete", DELETE),
     _mine(_M + "SessionRevokeAllView", "post", POST),
+    # delete my account (SECURITY SENSITIVE: password + 2-step checked inside; never needs a business)
+    _mine(_MA + "DeleteAccountView", "get", GET),
+    _mine(_MA + "DeleteAccountView", "post", POST),
+    # read-only plan status of one business (no prices, no upgrade)
+    ((_MA + "PlanStatusView", "get"), Entry(level="view", methods=GET, output=PASS_THROUGH)),
 
     # ── reads (View and Full) ──
     _read(_S + "InvoiceViewSet", "list", OUT_INVOICE),
@@ -239,7 +245,7 @@ def validate_allowlist() -> list[str]:
         if entry.level == "full" and not entry.input_fields:
             problems.append(f"{path}.{action}: a write needs an input whitelist")
         if entry.output is PASS_THROUGH or entry.output == PASS_THROUGH:
-            ok = path.startswith(_M)
+            ok = path.startswith((_M, _MA))
             if not ok:
                 problems.append(f"{path}.{action}: PASS_THROUGH is only for phone account views")
     return problems

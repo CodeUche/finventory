@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_account
 
 urlpatterns = [
     path("auth/login/", views.LoginView.as_view(), name="mobile-login"),
@@ -11,6 +11,10 @@ urlpatterns = [
     path("sessions/", views.SessionListView.as_view(), name="mobile-sessions"),
     path("sessions/revoke-all/", views.SessionRevokeAllView.as_view(), name="mobile-sessions-revoke-all"),
     path("sessions/<uuid:pk>/", views.SessionDetailView.as_view(), name="mobile-session-detail"),
+    path("auth/password-reset/", views_account.MobileResetRequestView.as_view(), name="mobile-password-reset"),
+    path("auth/password-reset/confirm/", views_account.MobileResetConfirmView.as_view(), name="mobile-password-reset-confirm"),
+    path("account/delete/", views_account.DeleteAccountView.as_view(), name="mobile-account-delete"),
+    path("plan/", views_account.PlanStatusView.as_view(), name="mobile-plan"),
     path("access/", views.AccessListView.as_view(), name="mobile-access-list"),
     path("access/<uuid:pk>/", views.AccessDetailView.as_view(), name="mobile-access-detail"),
 ]

@@ -14,3 +14,14 @@ def cleanup_mobile_sessions_task():
     if result["refresh_rows"] or result["sessions"]:
         logger.info("Phone cleanup removed %s", result)
     return result
+
+
+@shared_task(name="mobile.finalize_account_deletions")
+def finalize_account_deletions_task():
+    """Daily: anonymise people whose 30-day deletion wait is over. Business records are not touched."""
+    from .account import finalize_due_deletions
+
+    count = finalize_due_deletions()
+    if count:
+        logger.info("Anonymised %s accounts after the 30-day wait", count)
+    return count
