@@ -485,3 +485,55 @@ class LagosBootCheckTest(TestCase):
         self.assertIn("TIME_ZONE", bad.stderr)
         good = boot({**key, "TIME_ZONE": "Africa/Lagos"})
         self.assertEqual(good.returncode, 0, good.stderr[-600:])
+
+
+class PeerReviewFixesTest(PhoneMoneyBase):
+    def test_product_read_reply_carries_tax_type(self):
+        p = self.product("INC", price="1075", taxable=True)
+        Product.objects.filter(pk=p.pk).update(tax_type="inclusive")
+        r = self.client_.get(f"/api/v1/inventory/products/{p.id}/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(body(r)["tax_type"], "inclusive")
+
+    def test_inclusive_product_total_is_the_price_with_vat_inside(self):
+        p = self.product("INC2", price="1075", taxable=True)
+        Product.objects.filter(pk=p.pk).update(tax_type="inclusive")
+        r = self.sell(self.sale_body(p, qty="1"))
+        self.assertEqual(r.status_code, 201, r.content)
+        d = body(r)
+        self.assertEqual((D(str(d["total_amount"])), D(str(d["tax_amount"]))), (D("1075.00"), D("75.00")))
+
+    def test_reply_says_vat_charged_and_each_line_treatment(self):
+        taxed = self.product("TX", price="1000", taxable=True)
+        d = body(self.sell(self.sale_body(taxed, qty="1")))
+        self.assertIs(d["vat_charged"], True)
+        self.assertEqual(d["items"][0]["tax_treatment"], "Standard rate")
+        d2 = body(self.sell(self.sale_body(self.goods, qty="1")))
+        self.assertEqual(d2["items"][0]["tax_treatment"], "No VAT")
+
+    def test_inactive_product_is_refused_and_nothing_is_written(self):
+        Product.objects.filter(pk=self.goods.pk).update(is_active=False)
+        r = self.sell()
+        self.assertEqual(r.status_code, 422, r.content)
+        self.assertEqual(code(r), "product_inactive")
+        self.nothing_written()
+
+    def test_an_error_in_the_lock_check_counts_as_locked(self):
+        with mock.patch("apps.accounting.services.AccountingService.is_period_locked",
+                        side_effect=RuntimeError("db hiccup")):
+            r = self.sell()
+        self.assertEqual(r.status_code, 422, r.content)
+        self.assertEqual(code(r), "period_locked")
+        self.nothing_written()
+
+    def test_cleanup_removes_old_daily_totals_only(self):
+        from django.core.management import call_command
+        today = timezone.localdate()
+        old = MobileDailyTotal.objects.create(user=self.owner, organisation=self.org,
+                                              day=today - timedelta(days=100), total=D("5"), entries=1)
+        recent = MobileDailyTotal.objects.create(user=self.owner, organisation=self.org,
+                                                 day=today - timedelta(days=10), total=D("5"), entries=1)
+        call_command("cleanup_mobile_sessions")
+        ids = set(MobileDailyTotal.objects.values_list("id", flat=True))
+        self.assertNotIn(old.id, ids)
+        self.assertIn(recent.id, ids)

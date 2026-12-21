@@ -8,4 +8,5 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         result = cleanup_mobile_sessions()
-        self.stdout.write(f"Removed {result['refresh_rows']} refresh rows and {result['sessions']} sessions.")
+        self.stdout.write(f"Removed {result['refresh_rows']} refresh rows and {result['sessions']} sessions "
+                          f"and {result['daily_totals']} old daily totals.")

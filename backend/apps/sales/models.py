@@ -274,7 +274,8 @@ class Invoice(TenantAwareModel):
         prefix derived from its UUID).
         """
         from django.db.models import Max
-        # 4-char hex prefix from org UUID — unique per org, collision-proof
+        # 4-char hex prefix from org UUID. Only 65,536 values exist, so two orgs CAN share one;
+        # the sequence is still per org (see the filter below) and the unique constraint is the backstop.
         org_prefix = str(organisation.id).replace('-', '')[:4].upper()
         prefix = f"INV-{org_prefix}"
         # Use all_objects so voided/deleted invoices don't reset the counter

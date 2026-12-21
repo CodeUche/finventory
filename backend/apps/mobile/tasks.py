@@ -11,7 +11,7 @@ def cleanup_mobile_sessions_task():
     from .cleanup import cleanup_mobile_sessions
 
     result = cleanup_mobile_sessions()
-    if result["refresh_rows"] or result["sessions"]:
+    if any(result.values()):
         logger.info("Phone cleanup removed %s", result)
     return result
 

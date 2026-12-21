@@ -53,7 +53,7 @@ DELETE = frozenset({"DELETE"})
 # (keep as is) or to a nested spec for a list of records or one nested record.
 
 _INVOICE_ITEM = ("id", "product", "product_name", "product_sku", "quantity", "quantity_returned",
-                 "unit_price", "discount_percent", "tax_rate", "tax_amount", "line_total")
+                 "unit_price", "discount_percent", "tax_rate", "tax_amount", "line_total", "tax_treatment")
 _INVOICE_PAYMENT = ("id", "amount", "method", "reference", "received_at")
 OUT_INVOICE = {
     **{k: None for k in (
@@ -62,6 +62,7 @@ OUT_INVOICE = {
         "tax_amount", "shipping_amount", "shipping_tax_amount", "adjustment_amount",
         "total_amount", "delivery_charge", "credit_applied", "amount_paid", "amount_due",
         "notes", "created_at", "refund_status", "returns_amount", "firs_status", "firs_irn",
+        "vat_charged",
     )},
     "items": _INVOICE_ITEM,
     "payments": _INVOICE_PAYMENT,

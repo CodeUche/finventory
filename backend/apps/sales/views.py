@@ -403,7 +403,11 @@ class InvoiceViewSet(IdempotencyMixin, ExportMixin, TenantFilterMixin, viewsets.
                     )
                 except Exception:
                     pass
-            return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+            reply = InvoiceSerializer(invoice).data
+            if getattr(request, "mobile_session", None) is not None:
+                from apps.mobile import money as _phone_money
+                reply = _phone_money.decorate_sale_reply(reply, invoice, request.organisation)
+            return Response(reply, status=status.HTTP_201_CREATED)
 
         except (Warehouse.DoesNotExist, Customer.DoesNotExist) as e:
             return Response({"error": str(e)}, status=404)

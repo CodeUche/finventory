@@ -11,7 +11,9 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import MobileRefreshToken, MobileSession
+from apps.core.tenant_context import organisation_context
+
+from .models import MobileDailyTotal, MobileRefreshToken, MobileSession
 
 _BATCH = 1000
 
@@ -35,4 +37,19 @@ def cleanup_mobile_sessions(now=None) -> dict:
         state=MobileSession.State.ACTIVE, absolute_expires_at__lt=sessions_cut,
     )
     sessions_removed = _delete_in_batches(MobileSession.objects.filter(ended))
-    return {"refresh_rows": tokens_removed, "sessions": sessions_removed}
+
+    return {"refresh_rows": tokens_removed, "sessions": sessions_removed,
+            "daily_totals": _delete_old_daily_totals(now)}
+
+
+def _delete_old_daily_totals(now) -> int:
+    """Daily cap rows older than the keep window. The table is under row-level security, so each
+    business is cleaned inside its own business context (no context would match no rows)."""
+    from apps.tenancy.models import Organisation
+
+    cut_day = (now - timedelta(days=settings.MOBILE_REVOKED_SESSION_KEEP_DAYS)).date()
+    removed = 0
+    for org_id in Organisation.objects.values_list("pk", flat=True).iterator():
+        with organisation_context(org_id):
+            removed += _delete_in_batches(MobileDailyTotal.objects.filter(organisation_id=org_id, day__lt=cut_day))
+    return removed

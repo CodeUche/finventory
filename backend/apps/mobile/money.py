@@ -67,10 +67,14 @@ def _refuse_locked_month(org):
     from apps.accounting.services import AccountingService
 
     today = _today()
-    if AccountingService.is_period_locked(org, today, user=None):
-        message = AccountingService.closed_year_message(org, today) or (
-            "This month is closed. Ask your accountant to use the desktop app.")
-        raise _bad("period_locked", message, 422)
+    # Fail closed: if the check itself errors, the month is treated as locked.
+    try:
+        locked = AccountingService.is_period_locked(org, today, user=None)
+        message = (AccountingService.closed_year_message(org, today) if locked else None)
+    except Exception:
+        locked, message = True, None
+    if locked:
+        raise _bad("period_locked", message or "This month is closed. Ask your accountant to use the desktop app.", 422)
 
 
 def _refuse_other_currency(org):
@@ -185,6 +189,8 @@ def sale_pre(request, org, user=None):
 
     if _saved_answer_exists(request, org, user, "invoice:create"):
         return                                   # a retry: the saved answer decides
+    if Product.objects.filter(organisation=org, pk__in=wanted, is_active=False).exists():
+        raise _bad("product_inactive", "One of these products is switched off and cannot be sold.", 422)
     _client_time(request)
     _refuse_other_currency(org)
     _refuse_locked_month(org)
@@ -218,6 +224,27 @@ def payment_pre(request, org, pk, user=None):
                    f"The payment is more than the balance of {_money_text(invoice.amount_due)}.", 422)
     _refuse_other_currency(org)
     _refuse_locked_month(org)
+
+
+def _treatment_label(item):
+    """How a line was taxed, in words. Read from the product's VAT class at sale time."""
+    if (item.tax_rate or 0) > 0:
+        return "Standard rate"
+    product = item.product
+    cls = getattr(product, "tax_class", None)
+    if cls is not None and product.is_taxable and item.invoice.organisation.charges_vat:
+        return "Exempt" if cls.treatment == "exempt" else "Zero-rated"
+    return "No VAT"
+
+
+def decorate_sale_reply(reply, invoice, org):
+    """Add vat_charged and a per-line tax_treatment to the phone's sale reply (rules R-VAT-3, B11)."""
+    reply = dict(reply)
+    reply["vat_charged"] = bool(org.charges_vat)
+    labels = {str(i.pk): _treatment_label(i) for i in invoice.items.select_related("product__tax_class")}
+    reply["items"] = [{**line, "tax_treatment": labels.get(str(line.get("id")), "No VAT")}
+                      for line in reply.get("items", [])]
+    return reply
 
 
 # ── inside the view's transaction ─────────────────────────────────────────────

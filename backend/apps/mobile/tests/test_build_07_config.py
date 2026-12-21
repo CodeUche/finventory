@@ -154,4 +154,4 @@ class CleanupTest(TestCase):
 
     def test_the_task_runs(self):
         from apps.mobile.tasks import cleanup_mobile_sessions_task
-        self.assertEqual(cleanup_mobile_sessions_task(), {"refresh_rows": 0, "sessions": 0})
+        self.assertEqual(cleanup_mobile_sessions_task(), {"refresh_rows": 0, "sessions": 0, "daily_totals": 0})
