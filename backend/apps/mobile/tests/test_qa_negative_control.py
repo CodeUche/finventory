@@ -31,8 +31,8 @@ CONTROLS = {
         f"{HERE}test_qa_writes.py::AuditMarkerTest::test_a_real_phone_request_logged_only_by_the_middleware_carries_the_marker",
         "test_a_real_phone_request_logged_only_by_the_middleware_carries_the_marker"),
     "key_not_required": (
-        f"{HERE}test_qa_writes.py::IdempotencyTest::test_a_create_without_a_key_or_with_an_oversized_key_is_refused_and_saves_nothing",
-        "test_a_create_without_a_key_or_with_an_oversized_key_is_refused_and_saves_nothing"),
+        f"{HERE}test_qa_phone_sale.py::OnePostingPerKeyTest::test_missing_blank_and_oversized_keys_are_refused_and_write_nothing",
+        "test_missing_blank_and_oversized_keys_are_refused_and_write_nothing"),
     "revocation_ignored": (
         f"{HERE}test_qa_sessions.py::RevocationTest::test_logout_and_sign_out_all",
         "test_logout_and_sign_out_all"),
@@ -40,8 +40,8 @@ CONTROLS = {
         f"{HERE}test_qa_sessions.py::RefusedAccountsTest::test_partner_plan_business_is_refused_on_every_request_not_only_at_sign_in",
         "test_partner_plan_business_is_refused_on_every_request_not_only_at_sign_in"),
     "fk_unchecked": (
-        f"{HERE}test_qa_writes.py::CreateRulesTest::test_a_product_category_from_another_business_is_refused",
-        "test_a_product_category_from_another_business_is_refused"),
+        f"{HERE}test_qa_phone_sale.py::TenantIsolationSaleTest::test_b_cannot_name_a_warehouse_or_a_customer_that_belongs_to_a",
+        "test_b_cannot_name_a_warehouse_or_a_customer_that_belongs_to_a"),
 }
 
 
@@ -87,10 +87,3 @@ class NegativeControlTest(SimpleTestCase):
 
     def test_skipping_the_foreign_key_check_makes_the_cross_business_guard_go_red(self):
         self._check("fk_unchecked")
-
-
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.skip(
-    reason="Stale: written for phone record creation (customers, products, expenses), which the phone server now keeps read-only. Rewrite before using as a gate."
-)

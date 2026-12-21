@@ -41,32 +41,37 @@ class LevelsTest(PhoneCase):
         res = phone.get(CUSTOMERS)
         self.assertEqual((res.status_code, error_code(res)), (403, "mobile_access_off"))
 
+    def _sale(self):
+        """A sale body that passes the gate only if the level allows it (the ids need not exist: the level check
+        runs first). Real sales are tested in test_qa_phone_sale."""
+        return {"warehouse_id": str(DUMMY_UUID), "payment_method": "cash",
+                "items": [{"product_id": str(DUMMY_UUID), "quantity": 1}]}
+
     def test_view_only_reads_and_every_write_is_refused(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "view")
         self.assertEqual(phone.get(CUSTOMERS).status_code, 200)
         self.assertEqual(phone.get(PRODUCTS).status_code, 200)
+        for path, body in ((INVOICES, self._sale()), (f"{INVOICES}{DUMMY_UUID}/pay/", {"amount": "1.00", "method": "cash"})):
+            res = phone.post(path, body, format="json", **key())
+            self.assertEqual((res.status_code, error_code(res)), (403, "mobile_level_too_low"), path)
         for path, body in ((CUSTOMERS, {"name": "Blocked Customer"}),
                            (PRODUCTS, {"sku": "BLK-1", "name": "Blocked", "selling_price": "10.00"})):
             res = phone.post(path, body, format="json", **key())
-            self.assertEqual((res.status_code, error_code(res)), (403, "mobile_level_too_low"), path)
+            self.assertEqual(res.status_code, 403, path)
         self.assertFalse(Customer.objects.filter(name="Blocked Customer").exists())
         self.assertFalse(Product.objects.filter(sku="BLK-1").exists())
 
-    def test_full_can_create_and_the_saved_row_is_in_the_right_business(self):
+    def test_full_passes_the_gate_for_a_sale(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(CUSTOMERS, {"name": "Mama Nkechi", "phone": "08031234567"}, format="json", **key())
-        self.assertEqual(res.status_code, 201, res.content)
-        row = Customer.objects.get(name="Mama Nkechi")
-        self.assertEqual(row.organisation_id, self.org_a.id)
-        self.assertEqual(row.phone, "08031234567")
+        res = phone.post(INVOICES, self._sale(), format="json", **key())
+        self.assertNotEqual(res.status_code, 403, res.content)      # refused later for the made-up ids, not by the gate
 
     def test_lowering_full_to_view_takes_effect_on_the_next_request_without_a_new_pass(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        self.assertEqual(phone.post(CUSTOMERS, {"name": "First"}, format="json", **key()).status_code, 201)
+        self.assertNotEqual(phone.post(INVOICES, self._sale(), format="json", **key()).status_code, 403)
         Membership.objects.filter(user=self.owner_a, organisation=self.org_a).update(mobile_level="view")
-        res = phone.post(CUSTOMERS, {"name": "Second"}, format="json", **key())
+        res = phone.post(INVOICES, self._sale(), format="json", **key())
         self.assertEqual((res.status_code, error_code(res)), (403, "mobile_level_too_low"))
-        self.assertFalse(Customer.objects.filter(name="Second").exists())
 
     def test_a_person_at_full_in_one_business_is_off_in_another(self):
         join(self.org_b, self.owner_a, "manager", level="off")
@@ -265,10 +270,15 @@ EXPECTED_WRITES = {
     ("apps.mobile.views.SessionRevokeAllView", "post"),
     ("apps.notifications.views.NotificationViewSet", "mark_read"),
     ("apps.notifications.views.NotificationViewSet", "mark_all_read"),
-    ("apps.customers.views.CustomerViewSet", "create"),
-    ("apps.inventory.views.ProductViewSet", "create"),
-    ("apps.expenses.views.ExpenseViewSet", "create"),               # held behind MOBILE_ALLOW_EXPENSE_CREATE (off)
+    # founder 2026-12-19: the phone may create a sale and record a payment; nothing else writes a business record.
+    # Customer, product and expense create are read-only again (on hold).
+    ("apps.sales.views.InvoiceViewSet", "create"),
+    ("apps.sales.views.InvoiceViewSet", "pay"),
+    # v1.0 account screen: delete MY OWN account. Password (and the 2-step or emailed code) is checked inside;
+    # it never edits a business record. Covered below and in test_account_a1.
+    ("apps.mobile.views_account.DeleteAccountView", "post"),
 }
+THE_TWO_MONEY_WRITES = {("apps.sales.views.InvoiceViewSet", "create"), ("apps.sales.views.InvoiceViewSet", "pay")}
 MONEY_WORDS = ("invoice", "payment", "expense", "bill", "receipt", "journal", "refund", "return", "credit", "payroll",
                "ledger", "account", "budget", "asset", "tax", "vat", "wht", "quote", "order", "pos", "till", "payout")
 EDIT_ACTIONS = {"update", "partial_update", "destroy", "put", "patch", "delete"}
@@ -285,7 +295,7 @@ class NoMoneyEditsTest(PhoneCase):
 
     def test_no_entry_uses_put_patch_or_delete_on_a_business_record(self):
         for (cls, action), entry in ALLOWLIST.items():
-            if cls.startswith("apps.mobile.views."):
+            if cls.startswith("apps.mobile.views.") or (cls, action) in THE_TWO_MONEY_WRITES:
                 continue
             self.assertTrue(entry.methods <= {"GET", "POST"}, (cls, action))
             self.assertNotIn(action, EDIT_ACTIONS, (cls, action))
@@ -312,6 +322,8 @@ class NoMoneyEditsTest(PhoneCase):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
         bad = []
         for method, path, cls, action in candidates:
+            if (cls, action) in THE_TWO_MONEY_WRITES:
+                continue          # the founder's two allowed writes; their rules are in test_qa_phone_sale
             if (cls, action) in ALLOWLIST:
                 bad.append(("ON THE LIST", cls, action))
                 continue
@@ -343,9 +355,7 @@ class NoMoneyEditsTest(PhoneCase):
             ("put", f"{EXPENSES}{eid}/", {"amount": "1.00"}),
             ("patch", f"{EXPENSES}{eid}/", {"amount": "1.00"}),
             ("delete", f"{EXPENSES}{eid}/", None),
-            ("post", f"{INVOICES}", {"customer": cid}),
             ("post", f"{INVOICES}{DUMMY_UUID}/delete_invoice/", {}),
-            ("post", f"{INVOICES}{DUMMY_UUID}/pay/", {"amount": "1.00"}),
             ("delete", f"{INVOICES}{DUMMY_UUID}/", None),
             ("patch", f"{INVOICES}{DUMMY_UUID}/", {"status": "cancelled"}),
         ]
@@ -359,9 +369,6 @@ class NoMoneyEditsTest(PhoneCase):
         from apps.expenses.models import Expense
         e = Expense.objects.get(pk=eid)
         self.assertEqual(e.amount, Decimal("1500.00"))
-
-
-DELETE_ACCOUNT_VIEW = "apps.mobile.views_account.DeleteAccountView"
 
 
 @override_settings(**PHONE_ON)
@@ -382,23 +389,21 @@ class NoPasswordResetOrAccountDeletionTest(PhoneCase):
     def test_there_are_such_routes_and_none_is_on_the_allow_list(self):
         found = self._routes()
         names = {c for _p, c, _a in found}
+        self.assertIn("apps.mobile.views_account.MobileResetRequestView", names)
+        self.assertIn("apps.mobile.views_account.MobileResetConfirmView", names)
+        self.assertIn("apps.mobile.views_account.DeleteAccountView", names)
         self.assertIn("apps.authentication.views.PasswordResetRequestView", names)
         self.assertIn("apps.authentication.views.PasswordResetConfirmView", names)
         self.assertIn("apps.authentication.views.ChangePasswordView", names)
-        on_list = set()
         for path, cls, actions in found:
+            if cls == "apps.mobile.views_account.DeleteAccountView":
+                continue          # the phone's own delete-my-account screen, on the list on purpose (tested below)
             for method in ("get", "post", "put", "patch", "delete"):
-                if (cls, action_for(method, actions)) in ALLOWLIST:
-                    on_list.add((cls, action_for(method, actions)))
-        # 2026-12-20: the phone's own delete-my-account screen is the one allowed exception.
-        self.assertEqual(on_list, {(DELETE_ACCOUNT_VIEW, "get"), (DELETE_ACCOUNT_VIEW, "post")})
-
-    def test_the_new_account_entries_are_exactly_these_three(self):
-        mine = {k for k in ALLOWLIST if k[0].startswith("apps.mobile.views_account.")}
-        self.assertEqual(mine, {(DELETE_ACCOUNT_VIEW, "get"), (DELETE_ACCOUNT_VIEW, "post"),
-                                ("apps.mobile.views_account.PlanStatusView", "get")})
-        self.assertEqual(ALLOWLIST[(DELETE_ACCOUNT_VIEW, "post")].level, "any")
-        self.assertEqual(ALLOWLIST[("apps.mobile.views_account.PlanStatusView", "get")].level, "view")
+                self.assertNotIn((cls, action_for(method, actions)), ALLOWLIST, (path, method))
+        on_list = {k for k in ALLOWLIST if "reset" in k[0].lower() or "password" in k[0].lower()
+                   or "DeleteAccount" in k[0]}
+        self.assertEqual(on_list, {("apps.mobile.views_account.DeleteAccountView", "get"),
+                                   ("apps.mobile.views_account.DeleteAccountView", "post")})
 
     def test_a_phone_pass_cannot_use_the_signed_in_ones(self):
         """Change-password and any deletion route need a signed-in person: the phone pass is refused."""
@@ -411,13 +416,42 @@ class NoPasswordResetOrAccountDeletionTest(PhoneCase):
         self.owner_a.refresh_from_db()
         self.assertEqual(self.owner_a.password, before)
         for path, cls, actions in self._routes():
-            if cls == "apps.authentication.views.PasswordResetRequestView" or cls == "apps.authentication.views.PasswordResetConfirmView":
+            if cls.endswith(("PasswordResetRequestView", "PasswordResetConfirmView", "MobileResetRequestView",
+                             "MobileResetConfirmView", "DeleteAccountView")):
                 continue          # public by design: they never use the pass (checked in the next test)
-            if cls == DELETE_ACCOUNT_VIEW:
-                continue          # the phone's own delete-my-account screen (own tests in test_account_a1.py)
             for method in ("post", "delete"):
                 r = getattr(phone, method)(path, {} if method == "post" else None, **({"format": "json"} if method == "post" else {}))
                 self.assertIn(r.status_code, (400, 401, 403, 404, 405, 429) if _public(cls) else (401, 403, 404, 405), (method, path))
+
+    def test_phone_delete_my_account_needs_the_password_and_changes_nothing_without_it(self):
+        from apps.mobile.account_models import AccountDeletionRequest
+        phone, _ = phone_for(self.owner_a, self.org_a, "view")           # the screen is open at any level
+        url = "/api/v1/mobile/account/delete/"
+        self.assertEqual(phone.get(url).status_code, 200)
+        for body in ({}, {"password": "wrong-password-1"}, {"password": 12345}):      # 5 tries an hour are allowed
+            res = phone.post(url, body, format="json")
+            self.assertIn(res.status_code, (400, 401, 403, 429), (body, res.content))
+        self.owner_a.refresh_from_db()
+        self.assertTrue(self.owner_a.is_active)
+        self.assertEqual(AccountDeletionRequest.objects.filter(user=self.owner_a).count(), 0)
+        # a business record is never touched by this screen
+        from apps.tenancy.models import Organisation
+        self.assertTrue(Organisation.objects.filter(pk=self.org_a.pk).exists())
+        # the right password alone (no 2-step on this account) only mails a code: nothing is requested yet
+        res = phone.post(url, {"password": PASSWORD}, format="json")
+        self.assertEqual((res.status_code, error_code(res)), (409, "sole_owner_confirmation_needed"), res.content)
+        res = phone.post(url, {"password": PASSWORD, "acknowledge_business_kept": True}, format="json")
+        self.assertEqual(res.status_code, 202, res.content)
+        self.assertEqual(AccountDeletionRequest.objects.filter(user=self.owner_a).count(), 0)
+        self.owner_a.refresh_from_db()
+        self.assertTrue(self.owner_a.is_active)
+
+    def test_the_mobile_reset_routes_are_public_and_ignore_the_pass(self):
+        phone, _ = phone_for(self.owner_a, self.org_a, "full")
+        anon = APIClient()
+        for path in ("/api/v1/mobile/auth/password-reset/", "/api/v1/mobile/auth/password-reset/confirm/"):
+            self.assertEqual(phone.post(path, {}, format="json").status_code,
+                             anon.post(path, {}, format="json").status_code, path)
 
     def test_public_reset_routes_ignore_the_pass_and_do_nothing_for_it(self):
         """The reset screens are public on the server. A phone pass changes nothing about them, and a reset still
@@ -432,10 +466,3 @@ class NoPasswordResetOrAccountDeletionTest(PhoneCase):
 def _public(cls_path):
     from .test_qa_deny_by_default import _sees_phone_pass
     return not _sees_phone_pass(cls_path)
-
-
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.skip(
-    reason="Stale: written for phone record creation (customers, products, expenses), which the phone server now keeps read-only. Rewrite before using as a gate."
-)

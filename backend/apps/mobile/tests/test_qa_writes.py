@@ -52,268 +52,35 @@ CREATES = {
 }
 
 
-class IdempotencyTest(PhoneCase):
-    """One key, one row. For customer, product and expense."""
+class CreatesHeldTest(PhoneCase):
+    """Founder 2026-12-19: customer, product and expense create are read only on the phone. The phone's only
+    business writes are a sale and a payment (test_qa_phone_sale.py)."""
 
-    def _cases(self):
-        yield "customer", CUSTOMERS, customer_body("Idem Customer"), customer_body("Idem Customer 2"), \
-            lambda body: Customer.objects.filter(name=body["name"])
-        yield "product", PRODUCTS, product_body("IDEM-1", "Idem P1"), product_body("IDEM-2", "Idem P2"), \
-            lambda body: Product.objects.filter(sku=body["sku"])
-        yield "expense", EXPENSES, expense_body("100.00", "Idem E1"), expense_body("200.00", "Idem E2"), \
-            lambda body: Expense.objects.filter(description=body["description"])
-
-    @override_settings(**M_ON)
-    def test_same_key_same_body_gives_the_same_answer_and_exactly_one_row(self):
+    def test_customer_product_and_expense_create_are_refused_at_full_and_save_nothing(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        for name, path, body, _other, rows in self._cases():
-            k = uuid.uuid4().hex
-            first = phone.post(path, body, format="json", **hdr(k))
-            second = phone.post(path, body, format="json", **hdr(k))
-            third = phone.post(path, body, format="json", **hdr(k))
-            self.assertEqual(first.status_code, 201, (name, first.content))
-            self.assertEqual((second.status_code, third.status_code), (201, 201), name)
-            self.assertEqual(first.json(), second.json(), name)
-            self.assertEqual(first.json(), third.json(), name)
-            self.assertEqual(rows(body).count(), 1, f"{name}: a retry must not create a second row")
+        before = (Customer.objects.count(), Product.objects.count(), Expense.objects.count(),
+                  IdempotencyRecord.objects.count())
+        for path, body in ((CUSTOMERS, customer_body("Held C")), (PRODUCTS, product_body("HELD-1")),
+                           (EXPENSES, expense_body(desc="Held E"))):
+            for settings_on in (False, True):
+                with override_settings(MOBILE_ALLOW_EXPENSE_CREATE=settings_on):
+                    res = phone.post(path, body, format="json", **hdr())
+                self.assertEqual((res.status_code, error_code(res)), (403, "mobile_endpoint_not_allowed"), path)
+        after = (Customer.objects.count(), Product.objects.count(), Expense.objects.count(),
+                 IdempotencyRecord.objects.count())
+        self.assertEqual(before, after)
 
-    @override_settings(**M_ON)
-    def test_different_key_makes_a_new_row(self):
+    def test_the_reads_still_work_and_the_desktop_can_still_create(self):
         phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        for name, path, body, other, rows in self._cases():
-            a = phone.post(path, body, format="json", **hdr())
-            b = phone.post(path, other, format="json", **hdr())
-            self.assertEqual((a.status_code, b.status_code), (201, 201), name)
-            self.assertNotEqual(a.json()["id"], b.json()["id"], name)
-            self.assertEqual(rows(body).count() + rows(other).count(), 2, name)
-
-    @override_settings(**M_ON)
-    def test_same_key_with_a_different_body_is_a_conflict_and_changes_nothing(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        for name, path, body, other, rows in self._cases():
-            k = uuid.uuid4().hex
-            self.assertEqual(phone.post(path, body, format="json", **hdr(k)).status_code, 201)
-            res = phone.post(path, other, format="json", **hdr(k))
-            self.assertEqual(res.status_code, 409, (name, res.content))
-            self.assertEqual(rows(other).count(), 0, name)
-            self.assertEqual(rows(body).count(), 1, name)
-
-    @override_settings(**M_ON)
-    def test_a_create_without_a_key_or_with_an_oversized_key_is_refused_and_saves_nothing(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        for name, path, body, _o, rows in self._cases():
-            none = phone.post(path, body, format="json")
-            self.assertEqual((none.status_code, error_code(none)), (400, "idempotency_key_required"), name)
-            blank = phone.post(path, body, format="json", HTTP_IDEMPOTENCY_KEY="   ")
-            self.assertEqual(blank.status_code, 400, name)
-            big = phone.post(path, body, format="json", HTTP_IDEMPOTENCY_KEY="k" * 129)
-            self.assertEqual(big.status_code, 400, name)
-            ok_edge = phone.post(path, body, format="json", HTTP_IDEMPOTENCY_KEY="k" * 128)
-            self.assertEqual(ok_edge.status_code, 201, name)
-            self.assertEqual(rows(body).count(), 1, name)
-
-    @override_settings(**M_ON)
-    def test_a_key_is_private_to_the_person_and_the_business(self):
-        phone_owner, _ = phone_for(self.owner_a, self.org_a, "full")
-        phone_admin, _ = phone_for(self.admin_a, self.org_a, "full")
-        phone_b, _ = phone_for(self.owner_b, self.org_b, "full")
-        for name, path, body, other, rows in self._cases():
-            k = uuid.uuid4().hex
-            mine = phone_owner.post(path, body, format="json", **hdr(k))
-            # same business, other person, same key. A different body (a product SKU is unique in a business), so
-            # if the key leaked across people this would be a 409 or a replay of the first person's answer.
-            colleague = phone_admin.post(path, other, format="json", **hdr(k))
-            stranger = phone_b.post(path, body, format="json", **hdr(k))           # other business
-            self.assertEqual((mine.status_code, colleague.status_code, stranger.status_code), (201, 201, 201), name)
-            ids = {mine.json()["id"], colleague.json()["id"], stranger.json()["id"]}
-            self.assertEqual(len(ids), 3, f"{name}: a key must never replay another person's or business's answer")
-            self.assertEqual(rows(body).count() + rows(other).count(), 3, name)
-
-    @override_settings(**M_ON)
-    def test_a_failed_validation_frees_the_key_for_a_corrected_retry(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        k = uuid.uuid4().hex
-        bad = phone.post(CUSTOMERS, {"phone": "0800"}, format="json", **hdr(k))        # no name
-        self.assertEqual(bad.status_code, 400)
-        good = phone.post(CUSTOMERS, customer_body("Corrected"), format="json", **hdr(k))
-        self.assertEqual(good.status_code, 201, good.content)
-        self.assertEqual(Customer.objects.filter(name="Corrected").count(), 1)
-
-    def test_the_desktop_is_unchanged_and_needs_no_key(self):
         web = web_client(self.owner_a, self.org_a)
-        res = web.post(CUSTOMERS, customer_body("Desktop One"), format="json")
-        self.assertEqual(res.status_code, 201)
-
-    @override_settings(**M_ON)
-    def test_the_key_row_and_the_record_are_written_together(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        before = IdempotencyRecord.objects.count()
-        phone.post(CUSTOMERS, customer_body("Atomic"), format="json", **hdr())
-        self.assertEqual(IdempotencyRecord.objects.count(), before + 1)
-        rec = IdempotencyRecord.objects.latest("created_at") if hasattr(IdempotencyRecord, "created_at") \
-            else IdempotencyRecord.objects.last()
-        self.assertEqual(rec.organisation_id, self.org_a.id)
-        self.assertEqual(rec.user_id, self.owner_a.id)
-
-
-class CreateRulesTest(PhoneCase):
-    def test_customer_saved_values_round_trip(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(CUSTOMERS, customer_body(), format="json", **hdr())
-        self.assertEqual(res.status_code, 201, res.content)
-        row = Customer.objects.get(name="Mama Nkechi")
-        self.assertEqual((row.email, row.phone, row.address, row.payment_terms_days),
-                         ("n@example.com", "08031234567", "Lagos", 14))
-        self.assertEqual(row.organisation_id, self.org_a.id)
-        got = phone.get(f"{CUSTOMERS}{row.id}/").json()
-        self.assertEqual((got["name"], got["phone"]), ("Mama Nkechi", "08031234567"))
-
-    def test_product_saved_values_round_trip_exactly(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(PRODUCTS, product_body(), format="json", **hdr())
-        self.assertEqual(res.status_code, 201, res.content)
-        row = Product.objects.get(sku="QA-001")
-        self.assertEqual(row.selling_price, Decimal("1500.50"))
-        self.assertEqual(row.cost_price, Decimal("1000.25"))
-        self.assertEqual(row.organisation_id, self.org_a.id)
-        got = phone.get(f"{PRODUCTS}{row.id}/").json()
-        self.assertEqual(Decimal(str(got["selling_price"])), Decimal("1500.50"))
-
-    def test_fields_a_phone_may_not_send_are_refused_and_nothing_is_saved(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        bad_customer = {**customer_body("Greedy"), "credit_limit": "99999999", "store_credit": "5000"}
-        res = phone.post(CUSTOMERS, bad_customer, format="json", **hdr())
-        self.assertEqual((res.status_code, error_code(res)), (400, "field_not_allowed_on_phone"))
-        self.assertIn("credit_limit", res.json()["error"]["message"])
-        self.assertFalse(Customer.objects.filter(name="Greedy").exists())
-        for extra in ({"opening_stock": 50}, {"quantity_on_hand": 50}, {"tax_class": str(uuid.uuid4())},
-                      {"parent_product": str(uuid.uuid4())}, {"is_published": True}, {"organisation": str(self.org_b.id)},
-                      {"organisation_id": str(self.org_b.id)}, {"created_by": str(self.owner_b.id)}):
-            res = phone.post(PRODUCTS, {**product_body("SNEAK-1"), **extra}, format="json", **hdr())
-            self.assertEqual((res.status_code, error_code(res)), (400, "field_not_allowed_on_phone"), extra)
-        self.assertFalse(Product.objects.filter(sku="SNEAK-1").exists())
-
-    def test_the_business_comes_from_the_header_never_from_the_body(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(CUSTOMERS, {**customer_body("Wrong Org"), "organisation": str(self.org_b.id)},
-                         format="json", **hdr())
-        self.assertEqual(res.status_code, 400)
-        self.assertFalse(Customer.objects.filter(name="Wrong Org").exists())
-
-    def test_a_product_category_from_another_business_is_refused(self):
-        theirs = Category.objects.create(organisation=self.org_b, name="Their Category")
-        mine = Category.objects.create(organisation=self.org_a, name="My Category")
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(PRODUCTS, {**product_body("CAT-X"), "category": str(theirs.id)}, format="json", **hdr())
-        self.assertEqual((res.status_code, error_code(res)), (400, "invalid_reference"))
-        self.assertFalse(Product.objects.filter(sku="CAT-X").exists())
-        junk = phone.post(PRODUCTS, {**product_body("CAT-Y"), "category": "not-a-uuid"}, format="json", **hdr())
-        self.assertEqual(junk.status_code, 400)
-        ok = phone.post(PRODUCTS, {**product_body("CAT-Z"), "category": str(mine.id)}, format="json", **hdr())
-        self.assertEqual(ok.status_code, 201, ok.content)
-        self.assertEqual(Product.objects.get(sku="CAT-Z").category_id, mine.id)
-
-    def test_product_and_customer_create_post_nothing_to_the_ledger(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        before = JournalEntry.objects.filter(organisation=self.org_a).count()
-        phone.post(CUSTOMERS, customer_body("No Ledger"), format="json", **hdr())
-        phone.post(PRODUCTS, product_body("NOLEDGER"), format="json", **hdr())
-        self.assertEqual(JournalEntry.objects.filter(organisation=self.org_a).count(), before)
-
-
-@override_settings(**M_ON)
-class ExpenseWhenSwitchedOnTest(PhoneCase):
-    """Held feature. These limits must hold the day the founder flips the switch."""
-
-    def test_normal_expense_saves_exactly(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(EXPENSES, expense_body("2500.75"), format="json", **hdr())
-        self.assertEqual(res.status_code, 201, res.content)
-        row = Expense.objects.get(description="Generator fuel")
-        self.assertEqual(row.amount, Decimal("2500.75"))
-        self.assertFalse(row.is_income)
-        self.assertEqual(row.organisation_id, self.org_a.id)
-
-    def test_a_phone_cannot_record_income_or_attach_group_or_budget(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        for extra in ({"is_income": True}, {"is_income": "true"}, {"group": str(uuid.uuid4())},
-                      {"budget": str(uuid.uuid4())}, {"is_approved": True}):
-            res = phone.post(EXPENSES, {**expense_body(desc="Sneaky"), **extra}, format="json", **hdr())
-            self.assertEqual(res.status_code, 400, extra)
-        self.assertFalse(Expense.objects.filter(description="Sneaky").exists())
-
-    def test_amount_ceiling_and_floor(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        with override_settings(MOBILE_EXPENSE_MAX_AMOUNT="500000"):
-            for amount, want in (("500000.00", 201), ("500000.01", 400), ("0.01", 201), ("0.00", 400),
-                                 ("-5.00", 400), ("abc", 400), ("", 400)):
-                res = phone.post(EXPENSES, expense_body(amount, f"edge {amount or 'blank'}"), format="json", **hdr())
-                self.assertEqual(res.status_code, want, (amount, res.content))
-
-    def test_a_phone_expense_posts_the_same_ledger_lines_as_the_desktop(self):
-        web = web_client(self.owner_a, self.org_a)
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-
-        def lines_for(desc):
-            entry = JournalEntry.objects.filter(organisation=self.org_a, lines__isnull=False).exclude(
-                pk__in=self._seen).distinct().order_by("-created_at").first()
-            self.assertIsNotNone(entry, f"no journal entry posted for {desc}")
-            self._seen.add(entry.pk)
-            return sorted((l.account.code, str(l.debit), str(l.credit)) for l in entry.lines.all())
-
-        self._seen = set(JournalEntry.objects.filter(organisation=self.org_a).values_list("pk", flat=True))
-        d = web.post(EXPENSES, expense_body("1234.50", "Desk twin"), format="json")
-        self.assertIn(d.status_code, (200, 201), d.content)
-        desk = lines_for("desk")
-        p = phone.post(EXPENSES, expense_body("1234.50", "Phone twin"), format="json", **hdr())
-        self.assertEqual(p.status_code, 201, p.content)
-        self.assertEqual(lines_for("phone"), desk, "a phone expense must post exactly like a desktop one")
-
-
-class ExpenseSwitchOffTest(PhoneCase):
-    def test_switch_off_refuses_and_saves_nothing(self):
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(EXPENSES, expense_body(desc="Blocked expense"), format="json", **hdr())
-        self.assertEqual((res.status_code, error_code(res)), (403, "mobile_endpoint_not_allowed"))
-        self.assertFalse(Expense.objects.filter(description="Blocked expense").exists())
-        self.assertFalse(JournalEntry.objects.filter(organisation=self.org_a, lines__debit=Decimal("2500.75")).exists())
+        self.assertEqual(web.post(CUSTOMERS, customer_body("Desk C"), format="json").status_code, 201)
+        names = {r["name"] for r in phone.get(CUSTOMERS).json()["results"]}
+        self.assertIn("Desk C", names)
 
 
 class AuditMarkerTest(PhoneCase):
     def _entries(self):
         return AuditLog.objects.filter(organisation_id=self.org_a.id).order_by("created_at")
-
-    @override_settings(**M_ON)
-    def test_every_phone_write_carries_the_marker_built_from_the_session(self):
-        from apps.mobile.models import MobileSession
-        phone, _ = phone_for(self.owner_a, self.org_a, "full", n=1)
-        session = MobileSession.objects.get()
-        for path, body in ((CUSTOMERS, customer_body("Marked C")), (PRODUCTS, product_body("MARK-1")),
-                           (EXPENSES, expense_body(desc="Marked E"))):
-            before = set(self._entries().values_list("pk", flat=True))
-            res = phone.post(path, body, format="json", **hdr())
-            self.assertEqual(res.status_code, 201, (path, res.content))
-            fresh = [e for e in self._entries() if e.pk not in before and e.user_id == self.owner_a.id]
-            self.assertTrue(fresh, f"no audit entry written for {path}")
-            marked = [e for e in fresh if "_made_on_phone" in e.changes]
-            self.assertTrue(marked, f"{path}: no audit entry carries the phone marker")
-            for entry in marked:
-                self.assertEqual(entry.changes["_made_on_phone"], {"session": str(session.id), "platform": "android"})
-            # Entries the books write by themselves (the journal posting of an expense) are written by the
-            # accounting service with no request; they are the one thing allowed to lack the marker.
-            for entry in fresh:
-                if "_made_on_phone" not in entry.changes:
-                    self.assertTrue(entry.changes.get("auto_posted"), (path, entry.changes))
-
-    def test_the_marker_holds_no_free_text(self):
-        from apps.mobile.models import MobileSession
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        phone.post(CUSTOMERS, customer_body("Marker Text"), format="json", **hdr())
-        entry = [e for e in self._entries() if "_made_on_phone" in e.changes][-1]
-        marker = entry.changes["_made_on_phone"]
-        self.assertEqual(set(marker), {"session", "platform"})
-        self.assertNotIn("QA Phone", str(entry.changes), "device name must never enter the add-only audit table")
-        self.assertEqual(MobileSession.objects.get().device_name, "QA Phone 1")
 
     def test_a_client_cannot_forge_or_remove_the_marker(self):
         web = web_client(self.owner_a, self.org_a)
@@ -323,10 +90,7 @@ class AuditMarkerTest(PhoneCase):
         desk = [e for e in self._entries() if e.user_id == self.owner_a.id]
         self.assertTrue(desk)
         self.assertTrue(all("_made_on_phone" not in e.changes for e in desk))
-        # the same claim on a phone create is refused as a field, and a phone create stays marked by the server
-        phone, _ = phone_for(self.owner_a, self.org_a, "full")
-        res = phone.post(CUSTOMERS, {**customer_body("Phone Forger"), "_made_on_phone": None}, format="json", **hdr())
-        self.assertEqual(res.status_code, 400)
+        # the same claim on a phone sale is refused as a field (see test_qa_phone_sale)
         # a caller passing the key straight into AuditLog.log cannot plant it either
         AuditLog.log(action=AuditLog.CREATE, user=self.owner_a, organisation=self.org_a, model_name="qa/x",
                      object_id="1", object_repr="qa", changes={"_made_on_phone": {"session": "forged"}}, request=None)
@@ -441,9 +205,11 @@ class TenantIsolationTest(PhoneCase):
         for path in (CUSTOMERS, PRODUCTS, EXPENSES, f"{CUSTOMERS}{self.b_customer['id']}/", "/api/v1/notifications/"):
             res = other.get(path)
             self.assertEqual((res.status_code, error_code(res)), (403, "not_a_member"), path)
-        res = other.post(CUSTOMERS, customer_body("Planted In B"), format="json", **hdr())
+        res = other.post(INVOICES, {"warehouse_id": str(uuid.uuid4()), "payment_method": "cash",
+                                    "items": [{"product_id": str(uuid.uuid4()), "quantity": 1}]}, format="json", **hdr())
         self.assertEqual((res.status_code, error_code(res)), (403, "not_a_member"))
-        self.assertFalse(Customer.objects.filter(name="Planted In B").exists())
+        from apps.sales.models import Invoice
+        self.assertEqual(Invoice.objects.filter(organisation=self.org_b).count(), 0)
 
     def test_a_two_business_person_sees_only_the_business_in_the_header(self):
         join(self.org_b, self.owner_a, "owner", level="full")
@@ -452,11 +218,6 @@ class TenantIsolationTest(PhoneCase):
         self.assertEqual(names_b, {"B Secret Customer"})
         names_a = {r["name"] for r in self.phone_a.get(CUSTOMERS).json()["results"]}
         self.assertNotIn("B Secret Customer", names_a)
-        # writing in B lands in B, and in A lands in A
-        in_b.post(CUSTOMERS, customer_body("Lands In B"), format="json", **hdr())
-        self.phone_a.post(CUSTOMERS, customer_body("Lands In A"), format="json", **hdr())
-        self.assertEqual(Customer.objects.get(name="Lands In B").organisation_id, self.org_b.id)
-        self.assertEqual(Customer.objects.get(name="Lands In A").organisation_id, self.org_a.id)
 
     def test_business_header_must_be_one_clean_lowercase_uuid(self):
         creds = self.phone_a._credentials
@@ -583,10 +344,3 @@ class BellTest(PhoneCase):
         self.assertTrue(set(row) <= set(allowlist.OUT_NOTIFICATION), set(row) - set(allowlist.OUT_NOTIFICATION))
         for hidden in ("recipient", "organisation", "email_status", "email_error", "event_id"):
             self.assertNotIn(hidden, row)
-
-
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.skip(
-    reason="Stale: written for phone record creation (customers, products, expenses), which the phone server now keeps read-only. Rewrite before using as a gate."
-)
