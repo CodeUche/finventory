@@ -886,9 +886,8 @@ import unittest
 class PeerReviewFindingsTest(PhoneSaleCase):
     """Written first, from the peer review, so each one is red before its fix.
 
-    Three of these are fixed on feature/mobile-server (commit 4f07627) but that commit is NOT on main (0.5.1), so
-    on main they fail. They are marked expectedFailure so CI stays honest and green: the day the fix lands, the
-    test turns into an UNEXPECTED SUCCESS and the marker must be removed. Logged in status.md.
+    These were expectedFailure until the fixes (inactive product, vat_charged and tax_treatment, lock-check
+    errors) reached this branch; the markers are removed now they pass.
     """
 
     def test_inclusive_price_reply_total_is_the_price_not_the_price_plus_vat(self):
@@ -902,7 +901,6 @@ class PeerReviewFindingsTest(PhoneSaleCase):
         line = data["items"][0]
         self.assertEqual(D(str(line["line_total"])), D("1075.00"))
 
-    @unittest.expectedFailure
     def test_the_reply_says_how_each_line_was_taxed_and_whether_vat_was_charged(self):
         res = self.sell([(self.z, 1), (self.a, 1)])
         data = res.json()
@@ -912,7 +910,6 @@ class PeerReviewFindingsTest(PhoneSaleCase):
         self.assertTrue(all(treatments.values()), treatments)
         self.assertEqual(treatments["Zero thing"], "Zero-rated")
 
-    @unittest.expectedFailure
     def test_an_inactive_product_cannot_be_sold_from_the_phone(self):
         Product.objects.filter(pk=self.a.pk).update(is_active=False)
         before = self.snapshot()
@@ -937,7 +934,6 @@ class PeerReviewFindingsTest(PhoneSaleCase):
         self.assertNothingWritten(before)
         self.assertEqual(self.sell([(self.a, 1)]).status_code, 201)            # and a plain retry works
 
-    @unittest.expectedFailure
     def test_an_error_while_checking_the_period_lock_is_treated_as_locked(self):
         inv = self.credit_sale([(self.a, 1)])
         before = self.snapshot()
