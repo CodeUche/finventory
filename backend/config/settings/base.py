@@ -459,11 +459,11 @@ SIMPLE_JWT = {
 # ─── Phone app (apps/mobile) ──────────────────────────────────────────────────
 # Kill switch. Off by default in EVERY settings file: with it off, phone sign-in and every
 # phone pass are refused and nothing else changes. Turn on per environment only.
-# Phone sale and payment ceilings (naira, VAT included). Defaults are the LOWER of the two advisers'
-# estimates; the real numbers are a founder decision (Q3 in phone_sale_payment_rules.md).
-MOBILE_SALE_MAX_AMOUNT = config("MOBILE_SALE_MAX_AMOUNT", default="500000")
-MOBILE_PAYMENT_MAX_AMOUNT = config("MOBILE_PAYMENT_MAX_AMOUNT", default="500000")
-MOBILE_DAILY_MAX_AMOUNT = config("MOBILE_DAILY_MAX_AMOUNT", default="2000000")
+# Phone sale and payment ceilings (naira, VAT included). Founder decision 28 Dec 2026: the tax adviser's
+# numbers (1,000,000 per sale, 1,000,000 per payment, 3,000,000 per person per day).
+MOBILE_SALE_MAX_AMOUNT = config("MOBILE_SALE_MAX_AMOUNT", default="1000000")
+MOBILE_PAYMENT_MAX_AMOUNT = config("MOBILE_PAYMENT_MAX_AMOUNT", default="1000000")
+MOBILE_DAILY_MAX_AMOUNT = config("MOBILE_DAILY_MAX_AMOUNT", default="3000000")
 MOBILE_DAILY_MAX_COUNT = config("MOBILE_DAILY_MAX_COUNT", default=100, cast=int)
 # Credit and part-paid phone sales stay off until the founder answers the credit-limit question (Q4).
 MOBILE_ALLOW_CREDIT_SALE = config("MOBILE_ALLOW_CREDIT_SALE", default=False, cast=bool)

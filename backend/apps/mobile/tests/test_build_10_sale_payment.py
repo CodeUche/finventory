@@ -301,15 +301,15 @@ class CeilingTest(PhoneMoneyBase):
         return self.product(f"B{price}", price=price, taxable=False, cost="1", stock="5")
 
     def test_sale_at_the_limit_passes_and_one_kobo_over_is_refused(self):
-        ok = self.sell(self.sale_body(self.big("500000.00"), qty="1"))
+        ok = self.sell(self.sale_body(self.big("1000000.00"), qty="1"))
         self.assertEqual(ok.status_code, 201, ok.content)
-        over = self.sell(self.sale_body(self.big("500000.01"), qty="1"))
+        over = self.sell(self.sale_body(self.big("1000000.01"), qty="1"))
         self.assertEqual(over.status_code, 422, over.content)
         self.assertIn("phone limit", body(over)["error"])
         self.nothing_written(invoices=1)
 
     def test_vat_counts_toward_the_limit(self):
-        taxed = self.product("TV", price="480000.00", taxable=True, cost="1", stock="5")   # 516,000 with VAT
+        taxed = self.product("TV", price="940000.00", taxable=True, cost="1", stock="5")   # 1,010,500 with VAT
         r = self.sell(self.sale_body(taxed, qty="1"))
         self.assertEqual(r.status_code, 422, r.content)
         self.nothing_written()
@@ -331,10 +331,10 @@ class CeilingTest(PhoneMoneyBase):
         self.assertEqual(self.sell(self.sale_body(qty="1")).status_code, 201)
         self.assertEqual(self.sell(self.sale_body(qty="1")).status_code, 422)
 
-    def test_defaults_are_the_lower_adviser_numbers(self):
+    def test_defaults_are_the_tax_adviser_numbers(self):
         from config.settings import base
         self.assertEqual((base.MOBILE_SALE_MAX_AMOUNT, base.MOBILE_PAYMENT_MAX_AMOUNT, base.MOBILE_DAILY_MAX_AMOUNT),
-                         ("500000", "500000", "2000000"))
+                         ("1000000", "1000000", "3000000"))
         self.assertFalse(base.MOBILE_ALLOW_CREDIT_SALE)
 
 
@@ -401,7 +401,7 @@ class PaymentTest(PhoneMoneyBase):
             self.assertEqual(code(self.pay(inv, "10.00", method)), "invalid_payment_method", method)
         for amount in ("100.005", "0", "-5", "abc"):
             self.assertEqual(code(self.pay(inv, amount)), "invalid_amount", amount)
-        self.assertEqual(code(self.pay(inv, "500000.01")), "above_phone_limit")
+        self.assertEqual(code(self.pay(inv, "1000000.01")), "above_phone_limit")
         self.assertEqual(SalePayment.objects.filter(invoice=inv).count(), 0)
         self.assertEqual(self.pay(inv, "2000.00").status_code, 201)
         r = self.pay(inv, "1.00")

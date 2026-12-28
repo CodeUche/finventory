@@ -158,19 +158,19 @@ class StaleRuleTest(PhoneMoneyBase):
 
 
 class CapsTest(PhoneMoneyBase):
-    def test_daily_entry_cap_is_100_and_money_caps_are_unchanged(self):
+    def test_daily_entry_cap_is_100_and_money_caps_are_the_tax_advisers(self):
         from django.conf import settings
         self.assertEqual(settings.MOBILE_DAILY_MAX_COUNT, 100)
-        self.assertEqual(str(settings.MOBILE_SALE_MAX_AMOUNT), "500000")
-        self.assertEqual(str(settings.MOBILE_PAYMENT_MAX_AMOUNT), "500000")
-        self.assertEqual(str(settings.MOBILE_DAILY_MAX_AMOUNT), "2000000")
+        self.assertEqual(str(settings.MOBILE_SALE_MAX_AMOUNT), "1000000")
+        self.assertEqual(str(settings.MOBILE_PAYMENT_MAX_AMOUNT), "1000000")
+        self.assertEqual(str(settings.MOBILE_DAILY_MAX_AMOUNT), "3000000")
 
     def test_payment_over_the_per_entry_cap_uses_the_friendly_phone_limit_text(self):
-        inv = self.credit_invoice("900000")
-        r = self.pay(inv, "500000.01")
+        inv = self.credit_invoice("1200000")
+        r = self.pay(inv, "1000000.01")
         self.assertEqual((r.status_code, code(r)), (422, "above_phone_limit"))
         self.assertEqual(body(r)["error"]["message"],
-                         "This amount is above the phone limit of 500,000.00 for one payment. Record it on the desktop.")
+                         "This amount is above the phone limit of 1,000,000.00 for one payment. Record it on the desktop.")
 
 
 class ReadableNoteTest(PhoneMoneyBase):

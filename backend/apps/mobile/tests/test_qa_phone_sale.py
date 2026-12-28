@@ -785,40 +785,40 @@ class LevelsAndNoEditsTest(PhoneSaleCase):
 
 
 class CeilingsTest(PhoneSaleCase):
-    """Defaults: 500,000.00 per sale and per payment, 2,000,000.00 and 30 entries a day per person."""
+    """Defaults: 1,000,000.00 per sale and per payment, 3,000,000.00 a day per person (founder, 28 Dec)."""
 
     def big(self, price):
         return self._product(f"BIG{price}", "Big", price, "1.00", self.zero)
 
     def test_a_sale_exactly_at_the_limit_goes_through_and_one_kobo_over_is_refused(self):
-        ok = self.sell([(self.big("500000.00"), 1)])
+        ok = self.sell([(self.big("1000000.00"), 1)])
         self.assertEqual(ok.status_code, 201, ok.content)
-        self.assertEqual(Invoice.objects.get(pk=ok.json()["id"]).total_amount, D("500000.00"))
+        self.assertEqual(Invoice.objects.get(pk=ok.json()["id"]).total_amount, D("1000000.00"))
         before = self.snapshot()
-        over = self.sell([(self.big("500000.01"), 1)])
+        over = self.sell([(self.big("1000000.01"), 1)])
         self.assertEqual(over.status_code, 422, over.content)
         self.assertIn("phone limit", over.content.decode())
         self.assertNothingWritten(before)
 
     def test_vat_counts_toward_the_sale_limit(self):
-        taxed = self._product("TX", "Taxed", "465116.28", "1.00", self.vat)   # + 34,883.72 VAT = 500,000.00
+        taxed = self._product("TX", "Taxed", "930232.56", "1.00", self.vat)   # + 69,767.44 VAT = 1,000,000.00
         res = self.sell([(taxed, 1)])
         self.assertEqual(res.status_code, 201, res.content)
-        self.assertEqual(Invoice.objects.get(pk=res.json()["id"]).total_amount, D("500000.00"))
+        self.assertEqual(Invoice.objects.get(pk=res.json()["id"]).total_amount, D("1000000.00"))
         before = self.snapshot()
-        over = self._product("TY", "Taxed", "465116.29", "1.00", self.vat)    # total 500,000.01 after rounding
+        over = self._product("TY", "Taxed", "930232.57", "1.00", self.vat)    # total 1,000,000.01 after rounding
         res = self.sell([(over, 1)])
         self.assertEqual(res.status_code, 422, res.content)
         self.assertNothingWritten(before)
 
     def test_payment_at_the_limit_goes_through_and_one_kobo_over_is_refused(self):
-        inv = self.credit_sale([(self.big("600000.00"), 1)])
+        inv = self.credit_sale([(self.big("1200000.00"), 1)])
         url = f"{INVOICES}{inv.id}/pay/"
         before = self.snapshot()
-        over = self.phone.post(url, {"amount": "500000.01", "method": "bank_transfer"}, format="json", **key())
+        over = self.phone.post(url, {"amount": "1000000.01", "method": "bank_transfer"}, format="json", **key())
         self.assertIn(over.status_code, (400, 422), over.content)
         self.assertNothingWritten(before)
-        ok = self.phone.post(url, {"amount": "500000.00", "method": "bank_transfer"}, format="json", **key())
+        ok = self.phone.post(url, {"amount": "1000000.00", "method": "bank_transfer"}, format="json", **key())
         self.assertEqual(ok.status_code, 201, ok.content)
 
     @override_settings(MOBILE_DAILY_MAX_COUNT=2)
